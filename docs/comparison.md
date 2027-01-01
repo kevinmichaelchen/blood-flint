@@ -104,7 +104,7 @@ So the gain is about 120 times against the CLI as shipped, 36 times against the 
 
 | | MB |
 |---|---|
-| **blood-flint**, one file | **0.8** |
+| **blood-flint**, one file | **1.0** |
 | Flint library, `node_modules` | 169 |
 | Flint CLI, `node_modules` | 236 |
 | Flint library bundled and minified, without a canvas | 3.8 |
