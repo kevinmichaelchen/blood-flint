@@ -52,23 +52,26 @@ function measure() {
       const at = e.getScreenCTM();
       return [...e.getAttribute('d').matchAll(/[ML]\s*(-?[\d.e-]+)[ ,]+(-?[\d.e-]+)/g)].map((m) => new DOMPoint(+m[1], +m[2]).matrixTransform(at).y);
     });
+    const dots = [...svg.querySelectorAll('.role-mark path[aria-roledescription=point], .role-mark path[aria-roledescription=circle], .pele-points ellipse')].map((e) => e.getBoundingClientRect()).map((b) => (b.top + b.bottom) / 2);
     const hit = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
     const overlaps = [];
     texts.forEach((a, i) => texts.slice(i + 1).forEach((b) => { if (hit(a, b)) overlaps.push(`${a.text} / ${b.text}`); }));
     for (const a of texts) for (const b of bars) if (hit(a, { l: b.left, r: b.right, t: b.top, b: b.bottom })) overlaps.push(`${a.text} / a bar`);
     const clipped = texts.filter((t) => t.l < all.left - 1 || t.r > all.right + 1 || t.t < all.top - 1 || t.b > all.bottom + 1).map((t) => t.text);
     const ticks = texts.filter((t) => t.el.closest('.pele-y-label') || (t.el.getAttribute('text-anchor') === 'end' && t.el.closest('.role-axis-label')))
-      .map((t) => ({ text: t.text, v: number(t.text), y: t.mid })).filter((t) => !Number.isNaN(t.v)).sort((a, b) => a.v - b.v);
+      .map((t) => ({ text: t.text, v: number(t.text), y: t.mid, r: t.r })).filter((t) => !Number.isNaN(t.v))
+      // Labels of the value axis end at one line. The last one on x can be anchored at its end too.
+      .filter((t, _, all) => t.r < Math.min(...all.map((o) => o.r)) + 3).sort((a, b) => a.v - b.v);
     let values = [], beyond = 0;
     if (ticks.length > 1) {
       const [lo, hi] = [ticks[0], ticks.at(-1)];
       const unit = (lo.y - hi.y) / (hi.v - lo.v);
-      const zero = ticks.find((t) => t.v === 0).y;
+      const zero = lo.y + lo.v * unit;
       values = bars.map((b) => ((b.top + b.bottom) / 2 <= zero ? 1 : -1) * b.height / unit);
-      if (corners.length) values = corners.map((y) => (zero - y) / unit);
+      if (corners.length || dots.length) values = [...corners, ...dots].map((y) => (zero - y) / unit);
       beyond = bars.filter((b) => b.top < hi.y - 3 || b.bottom > lo.y + 3).length;
     }
-    results.push({ id: host.id, width: Math.round(all.width), height: Math.round(all.height), bars: bars.length, corners: corners.length, overlaps, clipped, beyond,
+    results.push({ id: host.id, width: Math.round(all.width), height: Math.round(all.height), bars: bars.length, corners: corners.length, dots: dots.length, overlaps, clipped, beyond,
       cut: texts.filter((t) => t.text.includes('…') || t.text.startsWith('...')).map((t) => t.text), ticks: ticks.map((t) => t.text), values });
   }
   document.body.innerHTML = `<pre>${JSON.stringify(results).replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>`;
@@ -82,7 +85,7 @@ for (const d of drawings) {
   const m = measured.find((r) => r.id === `${d.name}.${d.tool}`);
   console.log(`\n${d.name} — ${d.tool}${d.said ? `\n  said: ${d.said}` : ''}`);
   if (!m) { console.log('  no drawing'); continue; }
-  console.log(`  ${m.width}×${m.height}, ${m.corners ? `${m.corners} points on lines` : `${m.bars} bars`}, ticks ${m.ticks.join(' ')}`);
+  console.log(`  ${m.width}×${m.height}, ${m.dots ? `${m.dots} dots` : m.corners ? `${m.corners} points on lines` : `${m.bars} bars`}, ticks ${m.ticks.join(' ')}`);
   for (const [what, list] of [['overlaps', m.overlaps], ['outside the drawing', m.clipped], ['cut short', m.cut]]) if (list.length) console.log(`  ${what}: ${list.length}: ${list.slice(0, 4).join(' | ')}`);
   if (m.beyond) console.log(`  bars past the end of the axis: ${m.beyond}`);
 }

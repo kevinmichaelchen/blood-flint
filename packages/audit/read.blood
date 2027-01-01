@@ -23,7 +23,9 @@ pub struct Seen {
     pub swatches: Vec<Mark> = []
     pub bars: Vec<Mark> = []
     pub lines: Vec<Trace> = []
-    /// Where each small line under a time axis is.
+    /// The dots that stand alone, each in a box of its size.
+    pub dots: Vec<Mark> = []
+    /// Where each small line under an axis of time or numbers is.
     pub marks: Vec<f64> = []
     /// Height and ends of each grid line.
     pub grid: Vec<(f64, f64, f64)> = []
@@ -75,6 +77,7 @@ pub fn read(s: scene.Scene) -> Seen {
                         if open[open.len() - 1] == "line" && shape.width >= 1.5 { seen.lines[seen.lines.len() - 1].follow(segs, shape.stroke) }
                     }
                     .Ellipse { cx, cy, rx, ry } => {
+                        if open[open.len() - 1] == "points" { seen.dots.push(Mark { at: scene.Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry }, paint: shape.fill }) }
                         if open[open.len() - 1] == "line" && rx >= 2.0 && ry >= 2.0 {
                             let n = seen.lines.len() - 1
                             seen.lines[n].paint = shape.fill

@@ -68,7 +68,7 @@ priv fn squashed(data: f64, want: f64) -> f64 { 60.0 * std.f64.max(want / std.f6
 
 /// The share of the axis that the data fills.
 priv fn used(y: scale.Linear, low: f64, high: f64) -> f64 {
-    if y.ticks.len() < 2 { 1.0 } else { (std.f64.max(high, 0.0) - std.f64.min(low, 0.0)) / (y.high - y.low) }
+    if y.ticks.len() < 2 { 1.0 } else { (high - low) / (y.high - y.low) }
 }
 
 /// The ticks that suit a plot of height `h` best, from all the steps that leave room for the labels.

@@ -34,6 +34,8 @@ pub struct Form {
 priv fn category_name(l: data.Labels, i: u64) -> str {
     match l {
         .Names(names) => names[i].clone(),
+        // Bars of numbers are refused before this.
+        .Numbers { .. } => "",
         .Dates { moments, .. } => {
             if i >= moments.len() { return data.MISSING.clone() }
             let d = scale.date_label(moments[i])

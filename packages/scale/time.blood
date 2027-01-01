@@ -1,13 +1,13 @@
-/// A scale that puts dates as far apart as they are in time.
+/// A scale along x for dates and numbers, which keeps the distances between them.
 namespace scale
 
 @derive(Copy, Eq, Show)
-pub struct Time { pub first: i64, pub last: i64, pub start: f64, pub width: f64 }
+pub struct Along { pub first: f64, pub last: f64, pub start: f64, pub width: f64 }
 
-/// A single date goes in the middle.
-pub fn Time.place(t: Time, seconds: i64) -> f64 {
+/// A single value goes in the middle.
+pub fn Along.place(t: Along, v: f64) -> f64 {
     if t.first == t.last { return t.start + t.width / 2.0 }
-    t.start + t.width * (seconds - t.first).to_f64() / (t.last - t.first).to_f64()
+    t.start + t.width * ((v - t.first) / (t.last - t.first))
 }
 
 priv const DAY: i64 = 86_400
@@ -57,4 +57,35 @@ pub fn time_ticks(first: i64, last: i64, unit: data.Unit, most: u64) -> Vec<Vec<
         if ticks.len() >= 2 && ticks.len() <= most { out.push(move ticks) }
     }
     out
+}
+
+/// Every set of two to `most` round numbers from `first` to `last`, from many to few.
+pub fn number_ticks(first: f64, last: f64, most: u64) -> Vec<Vec<(f64, str)>> {
+    let out: Vec<Vec<(f64, str)>> = []
+    let top = std.f64.max(std.f64.abs(first), std.f64.abs(last))
+    if is_flat(first, last) { return out }
+    let n = most
+    while n > 0 {
+        let step = step_for(last - first, n)
+        let size = step.times(1)
+        let ticks: Vec<(f64, str)> = []
+        for i in std.f64.ceil(first / size - 1.0e-9).to_i64()..=std.f64.floor(last / size + 1.0e-9).to_i64() { ticks.push((step.times(i), number(step.times(i), step, top))) }
+        n = std.num.min(n, std.num.max(ticks.len(), 1)) - 1
+        if ticks.len() < 2 { break }
+        if ticks.len() <= most && (out.is_empty() || out[out.len() - 1].len() > ticks.len()) { out.push(move ticks) }
+    }
+    out
+}
+
+/// `v` with as few digits as it needs, and no more than ten.
+pub fn short_number(v: f64) -> str {
+    if v == 0.0 { return "0" }
+    let size = std.f64.abs(v)
+    let exponent = std.f64.floor(std.f64.log10(size)).to_i64()
+    for digits in 0i64..9 {
+        let step = Step { digit: 1, exponent: exponent - digits }
+        let near = step.times(std.f64.round(size / step.times(1)).to_i64())
+        if std.f64.abs(near - size) <= size * 1.0e-10 { return number(v, step, size) }
+    }
+    number(v, Step { digit: 1, exponent: exponent - 9 }, size)
 }

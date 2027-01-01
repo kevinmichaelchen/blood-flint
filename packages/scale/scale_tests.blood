@@ -17,10 +17,10 @@ test "ticks land on round values on both sides of zero" {
     assert s.place(-100.0) == 0.0 && s.place(250.0) == 1.0
 }
 
-test "the domain includes zero" {
-    assert linear(40.0, 50.0, 5).low == 0.0
-    assert linear(-50.0, -40.0, 5).high == 0.0
-    assert linear(-50.0, -40.0, 5).ticks == [-50.0, -40.0, -30.0, -20.0, -10.0, 0.0]
+test "the domain fits the data, with zero if all values are the same" {
+    assert linear(41.0, 50.0, 5).ticks == [40.0, 42.0, 44.0, 46.0, 48.0, 50.0]
+    assert linear(7.0, 7.0, 5).low == 0.0 && linear(-7.0, -7.0, 5).high == 0.0
+    assert linear(-50.0, 0.0, 5).ticks == [-50.0, -40.0, -30.0, -20.0, -10.0, 0.0]
 }
 
 test "zero alone has one tick" {
@@ -56,9 +56,9 @@ test "any domain holds its data, and labels differ" (seed: u64, mut random: std.
     let n = random.pick(12) + 1
     let s = linear(lo, hi, n)
     let slack = (s.high - s.low) * 1.0e-6
-    assert s.low <= lo + slack && s.high >= hi - slack && s.low <= 0.0 && s.high >= 0.0
+    assert s.low <= lo + slack && s.high >= hi - slack 
     assert s.ticks.len() <= n + 2
-    assert s.ticks.contains(0.0)
+    if lo <= 0.0 && hi >= 0.0 { assert s.ticks.contains(0.0) }
     for i in 1..s.ticks.len() { assert s.ticks[i] > s.ticks[i - 1]; assert s.labels[i] != s.labels[i - 1] }
 }
 
@@ -101,7 +101,19 @@ test "ticks on a time scale are round, and no finer than the data" {
 }
 
 test "a time scale keeps distances" {
-    let t = Time { first: 100, last: 300, start: 10.0, width: 50.0 }
-    assert t.place(100) == 10.0 && t.place(200) == 35.0 && t.place(300) == 60.0
-    assert Time { first: 5, last: 5, start: 10.0, width: 50.0 }.place(5) == 35.0
+    let t = Along { first: 100.0, last: 300.0, start: 10.0, width: 50.0 }
+    assert t.place(100.0) == 10.0 && t.place(200.0) == 35.0 && t.place(300.0) == 60.0
+    assert Along { first: 5.0, last: 5.0, start: 10.0, width: 50.0 }.place(5.0) == 35.0
+}
+
+test "ticks along numbers stay inside them" {
+    let all = number_ticks(3.0, 47.0, 10)
+    assert all[0][0] == (5.0, "5") && all[0].len() == 9
+    for ticks in all { assert ticks.len() >= 2; for (v, _) in ticks { assert v >= 3.0 && v <= 47.0 } }
+    assert number_ticks(5.0, 5.0, 10).is_empty()
+}
+
+test "a single number is written with the digits it needs" {
+    assert short_number(0.1 + 0.2) == "0.3" && short_number(-41.0) == "−41" && short_number(3.0e-20) == "3e−20"
+    assert short_number(1234.5) == "1,234.5" && short_number(0.0) == "0"
 }

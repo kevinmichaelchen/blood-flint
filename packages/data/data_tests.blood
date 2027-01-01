@@ -18,7 +18,7 @@ priv fn chart(x: [str], g: [str], y: [f64], kind: Option<spec.Kind>, aggregate: 
 }
 
 priv fn names(t: Table) -> Vec<str> {
-    match t.categories { .Names(n) => n.clone(), .Dates { .. } => [] }
+    match t.categories { .Names(n) => n.clone(), _ => [] }
 }
 
 test "dates are read as written" {

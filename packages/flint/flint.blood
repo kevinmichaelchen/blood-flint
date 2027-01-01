@@ -14,6 +14,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     match c.form {
         .Bar | .GroupedBar | .StackedBar => bar.draw(c, m)?,
         .Line => line.draw(c, m)?,
+        .Scatter => point.draw(c, m)?,
     }
 }
 

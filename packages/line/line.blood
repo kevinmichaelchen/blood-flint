@@ -60,18 +60,16 @@ priv fn draw_line(mut s: scene.Scene, name: str, series: u64, line: Vec<Point>) 
 pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
     let t = data.group(c)?
     plot.check_limits(t, "points", spec.MAX_ROWS)?
-    // A row without a date has no place in time.
-    let count = match t.categories { .Names(names) => names.len(), .Dates { moments, .. } => moments.len() }
-    let lines = points(t, count)
+    let lines = points(t, t.categories.placed())
     let (low, high) = (0.0f64, 0.0f64)
     let kept: u64 = 0
     for line in lines { for p in line { low = std.f64.min(low, p.value); high = std.f64.max(high, p.value); kept += 1 } }
     let r = plot.request(c, t, "line-chart", low, high)
-    r.timed = true
+    r.spaced = true
     let p = plot.frame(r, m)
     plot.describe(mut p, "Line chart", t, low, high)
     for line in mut lines { for q in mut line {
-        q.x = if t.categories is .Dates { moments, .. } && p.time is .Some(time) { time.place(moments[q.category].seconds) } else { p.band.middle(q.category) }
+        q.x = p.x_at(t.categories, q.category)
         q.y = p.y_at(q.value)
     } }
 
@@ -88,7 +86,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     if kept == 0 { plot.no_data(mut p, m) }
 
     let notes = plot.all_notes(t, p)
-    if t.values.len() > kept { notes.push("${t.values.len() - kept} of the values ${if t.values.len() - kept == 1 { "has" } else { "have" }} no date, so they are left out.") }
+    plot.note_lost(mut notes, t.values.len() - kept)
     let hidden: u64 = 0
     for i in 0..order.len() {
         for j in i + 1..order.len() {
