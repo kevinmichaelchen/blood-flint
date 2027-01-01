@@ -13,7 +13,8 @@ pub enum Promise {
     /// Every value has one bar or part of a stack, in its own place, as long as the axis says.
     /// Nothing else has one. A note counts the parts that are too thin to see. A bar that lies on its side shows a
     /// whole pixel of its thickness, as the SVG writes it, wherever its row or a higher drawing has the room, and a
-    /// note counts those that do not. So does the dot of a lollipop.
+    /// note counts those that do not. So does the dot of a lollipop. Each row of a Gantt chart has a bar with its own
+    /// task, series, start and end. An end gives way by up to a pixel to keep apart from the next bar in its lane.
     Bars
     /// Every value is a point on the line of its series, at its own height and its own place along
     /// the axis. A line breaks only where a row has no value. A note counts the values without a
@@ -29,7 +30,8 @@ pub enum Promise {
     /// Every value of a lollipop chart is a dot at its own height, on a line from zero, in its own category.
     Sticks
     /// Every goal of a bullet chart has a mark at its value, higher than the bar, with its quarters in even shades.
-    /// The colour of a bar says whether it reaches the goal. A note counts the bars that the marks hide.
+    /// The colour of a bar says whether it reaches the goal, give or take the error of adding up. Goals of one category
+    /// count once if they are equal, and are added up if not, which a note says. A note counts the bars that the marks hide.
     Goals
     /// A larger value never has a shorter bar, unless it is a part that a note calls too thin.
     Order
@@ -39,7 +41,8 @@ pub enum Promise {
     Distinct
     /// A bar has the colour of its legend entry. Two entries share one only if a note says so.
     Colour
-    /// The data fills a quarter of the height, and no text is under 10 px, or a note says so.
+    /// The data fills a quarter of the height, or of the width in a sideways chart, and no text is under 10 px, or a
+    /// note says so. In a Gantt chart whose tasks are all milestones, which have no length, the room for them does.
     Readable
 }
 

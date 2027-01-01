@@ -263,10 +263,15 @@ pub fn parse(source: str) -> Chart fails { Error } {
     // Flint takes color as another name for group. Both together only make sense for one field.
     let group: Option<Encoding> = .None
     if form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
+    let beside = group is .Some(_)
     if enc.get("color") is .Some(c) && !c.is_null() {
         let color = encoding(root, c, "color", mut unsupported)?
         if group is .Some(g) {
             if g.field != color.field { unsupported.push("chart_spec.encodings.color with a field other than group's") }
+            if color.aggregate != .None { unsupported.push("chart_spec.encodings.color.aggregate") }
+            // Group says both already, so these could only be dropped.
+            if c.get("title") is .Some(_) && color.title != g.title { unsupported.push("chart_spec.encodings.color.title other than group's") }
+            if c.get("type") is .Some(_) && color.kind != g.kind { unsupported.push("chart_spec.encodings.color.type other than group's") }
         } else {
             group = .Some(move color)
         }
@@ -283,7 +288,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
         other = .Some(move e)
     }
     if x.aggregate != .None && !form.turns() { unsupported.push("chart_spec.encodings.x.aggregate") }
-    if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.group.aggregate") }
+    if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.${if beside { "group" } else { "color" }}.aggregate") }
 
     let .Some(data) = object(root, "data")? else { fail invalid("data is missing.") }
     note_unknown(data, "data.", ["values"], mut unsupported)

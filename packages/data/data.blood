@@ -57,6 +57,7 @@ priv fn is_measure(e: spec.Encoding) -> bool { e.aggregate != .None || e.kind ==
 /// say what x and y hold, numbers are values.
 priv fn is_on_x(c: spec.Chart) -> bool {
     if c.form == .Gantt { return true }
+    if c.form == .Bullet { return !is_measure(c.y) && !(c.x.kind is .Some(.Name) | .Some(.Date)) && !(c.x.kind is .None && c.y.kind is .None && any_number(c.y.cells) && any_text(c.x.cells)) }
     if !c.form.turns() || is_measure(c.y) { return false }
     is_measure(c.x) || (c.x.kind is .None && any_number(c.x.cells) && !(c.y.kind is .None && any_number(c.y.cells)))
 }
@@ -185,6 +186,11 @@ priv fn any_number(cells: Vec<spec.Cell>) -> bool {
     false
 }
 
+priv fn any_text(cells: Vec<spec.Cell>) -> bool {
+    for c in cells { if c is .Text(_) { return true } }
+    false
+}
+
 priv fn rows_are(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
 
 pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
@@ -204,7 +210,7 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     if numbers && !along {
         fail .Invalid { message: "${across.field} holds numbers. Give it a semantic type such as Year or Category to use it as a category." }
     }
-    let dated = across.kind == .Some(.Date) || (across.kind is .None && all_dates(across.cells))
+    let dated = holds_dates(across)
     let (at, categories) = if numbers {
         number_numbers(across.cells, across.field)?
     } else if dated {
@@ -264,7 +270,10 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
 
     let notes: Vec<str> = []
     if empty > 0 { notes.push("${rows_are(empty)} without a value for ${up.field} ${if chart.form != .Scatter { "left a gap" } else if empty == 1 { "is left out" } else { "are left out" }}.") }
-    if repeated > 0 && up.aggregate is .None {
+    // A bullet chart takes no aggregate.
+    if repeated > 0 && chart.form == .Bullet {
+        notes.push("$repeated of the bars ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category.")
+    } else if repeated > 0 && up.aggregate is .None {
         notes.push("$repeated of the ${if chart.form is .Line | .Area { "points" } else { "bars" }} ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
     }
     Table { categories, series, values, gaps, notes, sideways }

@@ -14,21 +14,14 @@ fn check_gantt(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, mut
     let (_, left, right) = flat.grid[0]
     let (_, x0, x1) = seen.grid[0]
 
-    // Counted again from the rows.
-    let (whole, back): (u64, u64) = (0, 0)
-    let .Some(x2) = c.other else { return }
-    for i in 0..c.rows {
-        let (.Some(from), .Some(to)) = (place_in(c.x.cells[i]), place_in(x2.cells[i])) else { continue }
-        whole += 1
-        if to < from { back += 1 }
-    }
-    if whole != t.values.len() || seen.bars.len() != whole { a.add(.Bars, "$whole rows but ${seen.bars.len()} bars"); return }
-    let lost = c.rows - whole
-    if lost > 0 && !noted(notes, "$lost row${if lost == 1 { "" } else { "s" }} without a start or an end") { a.add(.Bars, "$lost rows are left out, with no note") }
-    if back > 0 && !noted(notes, "$back row${if back == 1 { " ends" } else { "s end" }} before") { a.add(.Bars, "$back rows end before they start, with no note") }
+    let rows = check_tasks(mut a, c, t, notes)
+    let whole = rows.len()
+    if seen.bars.len() != whole { a.add(.Bars, "$whole rows but ${seen.bars.len()} bars"); return }
 
     let count = t.categories.len()
     let last = 0.0
+    let first: u64 = 0
+    let extents = Vec.filled<(f64, f64)>(whole, (0.0, 0.0))
     for i in 0..whole {
         let v = t.values[i]
         let b = seen.bars[i].at
@@ -42,23 +35,69 @@ fn check_gantt(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, mut
         if i > 0 && v.category != t.values[i - 1].category {
             if from < last - SLACK { a.add(.Order, "bar $i starts before the task above it") }
         }
-        if i == 0 || v.category != t.values[i - 1].category { last = from }
-        if place_of(times, at, t.starts[i]) is .Some(x) && place_of(times, at, v.value) is .Some(y) {
-            if std.f64.abs(from - x) > 0.05 || std.f64.abs(to - std.f64.max(y, x + 2.0)) > 0.05 { a.add(.Bars, "bar $i goes from $from to $to, not $x to $y") }
+        if i == 0 || v.category != t.values[i - 1].category { last = from; first = i }
+        if place_of(times, at, rows[i].from) is .Some(x) && place_of(times, at, rows[i].to) is .Some(y) {
+            let want = std.f64.max(y, x + 2.0)
+            extents[i] = (x, want)
+            // An end may give way by a pixel, if a bar of the same task in the same lane starts there.
+            let gives = if to >= want - 0.05 { false } else { for j in first..whole {
+                if t.values[j].category != v.category { break false }
+                let next = -seen.bars[j].at.bottom()
+                if j != i && std.f64.abs(seen.bars[j].at.x - b.x) <= SLACK && next > from && next < want + 1.0 + 0.05 { break true }
+            } else { false } }
+            if std.f64.abs(from - x) > 0.05 || to > want + 0.05 || to < want - if gives { 1.05 } else { 0.05 } { a.add(.Bars, "bar $i goes from $from to $to, not $x to $y") }
         }
     }
-    let share = (right - left - 16.0) / s.width
-    if share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the width, with no note") }
+    check_lanes(mut a, c, t, s, seen, extents, notes)
+
+    // Milestones have no length, so they fill nothing wherever they are: the room for them is measured instead.
+    let (low, high) = (right - 8.0, left + 8.0)
+    let long = for r in rows { if r.to > r.from { break true } } else { false }
+    if long { for m in seen.bars { low = std.f64.min(low, -m.at.bottom()); high = std.f64.max(high, -m.at.y) } } else { low = left + 8.0; high = right - 8.0 }
+    let share = (high - low) / s.width
+    if whole > 0 && share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the width, with no note") }
 }
 
-/// The place of a start or an end, read from the row again.
-priv fn place_in(c: spec.Cell) -> Option<f64> {
-    match c {
-        // A number on an axis of dates is a year, and years are in the same order.
-        .Number(n) => .Some(n),
-        .Text(s) => data.parse_date(s).map { move m => m.seconds.to_f64() },
-        _ => .None,
+/// Checks that bars in one lane stand apart, and that each shows a pixel of its thickness if its task has the room.
+/// `extents` has where each bar would start and end if none gave way.
+priv fn check_lanes(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, seen: Seen, extents: Vec<(f64, f64)>, notes: Vec<str>) {
+    let (_, x0, x1) = seen.grid[0]
+    let part = (x1 - x0) / std.num.max(t.categories.len(), 1).to_f64()
+    let (unseen, most): (u64, u64) = (0, 1)
+    let i: u64 = 0
+    while i < t.values.len() {
+        let end = i
+        // Where each lane is, and where its last bar ends.
+        let lanes: Vec<(f64, f64)> = []
+        let events: Vec<(f64, bool)> = []
+        while end < t.values.len() && t.values[end].category == t.values[i].category {
+            let b = seen.bars[end].at
+            let k = for k in 0..lanes.len() { if std.f64.abs(lanes[k].0 - b.x) <= SLACK { break k } } else { lanes.len() }
+            if k == lanes.len() { lanes.push((b.x, -b.y)) } else {
+                // Lanes thinner than the slack cannot be told apart, and a note says that they cannot be seen.
+                if written(-b.bottom()) - written(lanes[k].1) < 0.98 && written(b.w) >= 1.0 { a.add(.Bars, "bar $end is not apart from the one before it") }
+                lanes[k].1 = -b.y
+            }
+            // Less than this is not enough to need another lane.
+            events.push((extents[end].0 + 0.0005, true))
+            events.push((extents[end].1, false))
+            end += 1
+        }
+        events.sort_by { (p: (f64, bool), q: (f64, bool)) -> Ordering => by_size(p.0, q.0) }
+        let (now, depth): (u64, u64) = (0, 0)
+        for (_, starts) in events { if starts { now += 1; depth = std.num.max(depth, now) } else if now > 0 { now -= 1 } }
+        most = std.num.max(most, depth)
+        for j in i..end {
+            if written(seen.bars[j].at.w) >= 1.0 { continue }
+            unseen += 1
+            if part >= depth.to_f64() { a.add(.Bars, "bar $j is thinner than a pixel, though its task has room for all"); return }
+        }
+        i = end
     }
+    let said = for n in notes { if n.starts_with("$unseen of the bars cannot be seen") { break true } } else { false }
+    if unseen > 0 && !said { a.add(.Bars, "$unseen of the bars are too thin to see, with no note") }
+    if unseen == 0 && noted(notes, "cannot be seen") { a.add(.Bars, "a note says that some bars cannot be seen, but all can") }
+    check_grown(mut a, .Bars, c, s, seen, (most * t.categories.len()).to_f64(), notes)
 }
 
 /// Where the axis puts `v`, which is one of its times.

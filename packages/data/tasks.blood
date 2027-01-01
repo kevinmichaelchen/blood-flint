@@ -16,6 +16,8 @@ priv fn read_ends(e: spec.Encoding, dated: bool) -> (Vec<Option<f64>>, Unit) fai
 priv fn tasks(c: spec.Chart) -> Table fails { spec.Error } {
     let .Some(x2) = c.other else { fail .Invalid { message: "A Gantt Chart needs the channel x2." } }
     if c.y.kind == .Some(.Measure) { fail .Unsupported { names: ["a Gantt chart with a number on y (chart_spec.encodings.y must name the tasks)"] } }
+    // Tasks go by when they start, so a name that is a date would not be in its place.
+    if c.y.kind == .Some(.Date) { fail .Unsupported { names: ["a Gantt chart with dates on y (chart_spec.encodings.y.type temporal, or a semantic type for dates; y must name the tasks)"] } }
     for (e, name) in [(c.x.kind, "x"), (x2.kind, "x2")] {
         if e == .Some(.Name) { fail .Unsupported { names: ["a category on $name of a Gantt chart (chart_spec.encodings.$name must hold dates or numbers)"] } }
     }

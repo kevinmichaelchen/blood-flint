@@ -595,3 +595,66 @@ test "sideways types: every mark has a pixel where there is room, and a note cou
     } } } } }
     assert t.broken(700) == ""
 }
+
+priv const TASKS: str = "\"x\":\"a\",\"x2\":\"b\",\"y\":\"n\""
+priv const TARGETS: str = "\"x\":\"a\",\"goal\":\"b\",\"y\":\"n\""
+
+test "sideways types: a start can be a year among dates" {
+    let d = drawn(side_spec("Gantt Chart", TASKS, "{\"n\":\"A\",\"a\":2024,\"b\":\"2025-03-01\"},{\"n\":\"B\",\"a\":\"2024-06-01\",\"b\":2026}").replace("{\"n\":\"Category\"", "{\"a\":\"Date\",\"b\":\"Date\",\"n\":\"Category\""))?
+    assert std.text.join(check(d)?, "; ") == "" && bars(d).len() == 2
+}
+
+test "sideways types: tasks that touch stay apart" {
+    for width in [200.0f64, 401.0, 777.0] {
+        let d = drawn(side_spec("Gantt Chart", TASKS, "{\"n\":\"A\",\"a\":0,\"b\":5},{\"n\":\"A\",\"a\":5,\"b\":10}"), .Some(width))?
+        let b = bars(d)
+        assert std.text.join(check(d)?, "; ") == "" && near(b[0].y, b[1].y) && near(b[1].x - b[0].right(), 1.0) && near(b[1].w, b[0].w + 1.0)
+        // Without the gap they look like one.
+        assert caught(d, edit(d, "bar", 0, .Shift(1.0, 0.0)), d.notes, .Bars)?
+    }
+}
+
+test "sideways types: what fills a Gantt chart is its bars, unless none has a length" {
+    let d = drawn(side_spec("Gantt Chart", TASKS, "{\"n\":\"A\",\"a\":0,\"b\":5},{\"n\":\"B\",\"a\":3,\"b\":9}"))?
+    let squeezed = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width * 5.0, height: d.scene.height }
+    for item in d.scene.items { squeezed.items.push(item.clone()) }
+    assert check(d)?.is_empty() && caught(d, squeezed, d.notes, .Readable)?
+    let points = drawn(side_spec("Gantt Chart", TASKS, "{\"n\":\"A\",\"a\":4,\"b\":4}"))?
+    assert check(points)?.is_empty()
+}
+
+test "sideways types: every part of a spec that would change nothing is named" {
+    let rows = "{\"n\":\"A\",\"a\":0,\"b\":5}"
+    assert refusal(side_spec("Gantt Chart", "\"x\":\"a\",\"x2\":\"b\",\"y\":{\"field\":\"n\",\"type\":\"temporal\"}", rows)).contains("chart_spec.encodings.y.type temporal")
+    let colour = "{\"n\":\"A\",\"s\":\"p\",\"v\":1}"
+    assert refusal(side_spec("Grouped Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"group\":\"s\",\"color\":{\"field\":\"s\",\"aggregate\":\"sum\"}", colour)) == "Not supported: chart_spec.encodings.color.aggregate"
+    assert refusal(side_spec("Grouped Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"group\":\"s\",\"color\":{\"field\":\"s\",\"title\":\"Other\",\"type\":\"quantitative\"}", colour)) == "Not supported: chart_spec.encodings.color.title other than group's, chart_spec.encodings.color.type other than group's"
+    assert refusal(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"color\":{\"field\":\"s\",\"aggregate\":\"sum\"}", colour)) == "Not supported: chart_spec.encodings.color.aggregate"
+    assert refusal(side_spec("Grouped Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"group\":\"s\",\"color\":\"s\"", colour)) == "drew it, with 0 notes"
+}
+
+test "sideways types: a bullet chart needs no value to know which way it lies" {
+    for (rows, goals) in [("", 0u64), ("{\"n\":\"A\",\"a\":null,\"b\":5}", 1)] {
+        let d = drawn(side_spec("Bullet Chart", TARGETS, rows).replace("\"n\":\"Category\",", ""))?
+        assert std.text.join(check(d)?, "; ") == "" && audit.read(d.scene).goals.len() == goals && texts(d, "y-title") == ["n"]
+    }
+}
+
+test "sideways types: a goal is met by a sum that is off by less than can be seen" {
+    for (rows, label) in [("{\"n\":\"A\",\"a\":0.15,\"b\":0.1},{\"n\":\"A\",\"a\":0.15,\"b\":0.2}", "Meets b"), ("{\"n\":\"A\",\"a\":0.3,\"b\":0.3}", "Meets b"), ("{\"n\":\"A\",\"a\":0.2999,\"b\":0.3}", "Below b")] {
+        let d = drawn(side_spec("Bullet Chart", TARGETS, rows))?
+        let seen = audit.read(d.scene)
+        assert check(d)?.is_empty() && seen.bars.len() == 1
+        assert seen.bars[0].paint == seen.swatches[if label == "Meets b" { 0 } else { 1 }].paint
+    }
+}
+
+test "sideways types: equal goals of one category count once, and others are added up with a note" {
+    let same = drawn(side_spec("Bullet Chart", TARGETS, "{\"n\":\"A\",\"a\":4,\"b\":12},{\"n\":\"A\",\"a\":3,\"b\":12}"))?
+    assert check(same)?.is_empty() && same.notes == ["1 of the bars adds up several rows with the same category."]
+    let other = drawn(side_spec("Bullet Chart", TARGETS, "{\"n\":\"A\",\"a\":4,\"b\":12},{\"n\":\"A\",\"a\":null,\"b\":14}"))?
+    assert check(other)?.is_empty() && other.notes == ["1 row without a value for a left a gap.", "1 goal is the sum of different goals in the same category."]
+    let (x, y) = (audit.read(same.scene).goals[0].at, audit.read(other.scene).goals[0].at)
+    assert x.x > bars(same)[0].right() && y.x > bars(other)[0].right()
+    assert caught(other, other.scene, [], .Goals)? && caught(same, same.scene, ["1 goal is the sum of different goals in the same category."], .Goals)?
+}

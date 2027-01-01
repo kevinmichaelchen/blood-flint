@@ -3,16 +3,18 @@ namespace bar
 
 /// The least width of a bar, so that a task of no length can be seen.
 priv const SHORTEST: f64 = 2.0
+/// What is left free between two bars that follow each other in a lane, so that they do not look like one.
+priv const BREAK: f64 = 1.0
 
 /// Puts bars of one task that would cover each other in lanes of their own. They come in order of their start.
-/// Gives the lane of each bar, and how many lanes there are.
-priv fn lanes(t: data.Table, from: Vec<f64>, to: Vec<f64>) -> (Vec<u64>, u64) {
+/// Gives the lane of each bar, and how many lanes there are. Less than `slack` does not count as covering.
+priv fn lanes(t: data.Table, from: Vec<f64>, to: Vec<f64>, slack: f64) -> (Vec<u64>, u64) {
     let out: Vec<u64> = []
     let most: u64 = 1
     let free: Vec<f64> = []
     for i in 0..t.values.len() {
         if i > 0 && t.values[i].category != t.values[i - 1].category { free.clear() }
-        let lane = for k in 0..free.len() { if free[k] <= from[i] { break k } } else { free.len() }
+        let lane = for k in 0..free.len() { if free[k] <= from[i] + slack { break k } } else { free.len() }
         if lane == free.len() { free.push(to[i]) } else { free[lane] = to[i] }
         most = std.num.max(most, free.len())
         out.push(lane)
@@ -47,7 +49,13 @@ priv fn lay_out(t: data.Table, p: plot.Plot, ends: Vec<f64>) -> Rows {
         from.push(p.across(t.starts[i]))
         to.push(std.f64.max(p.across(ends[i]), from[i] + SHORTEST))
     }
-    let (lane, most) = lanes(t, from, to)
+    let (lane, most) = lanes(t, from, to, 0.001)
+    // The end of the first gives way, by no more than the break and never to less than a pixel.
+    let last = Vec.filled<Option<u64>>(most, .None)
+    for i in 0..lane.len() {
+        if last[lane[i]] is .Some(j) && t.values[j].category == t.values[i].category { to[j] = std.f64.min(to[j], from[i] - BREAK) }
+        last[lane[i]] = .Some(i)
+    }
     let width = std.f64.min(p.band.part() * 0.8 / most.to_f64(), WIDEST)
     // Bars that lie under each other stay apart.
     let gap = if most > 1 { std.f64.min(1.0, width * 0.1) } else { 0.0 }
@@ -67,7 +75,7 @@ fn draw_gantt<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) 
     plot.check_limits(t, "bars", MAX_BARS)?
     let ends: Vec<f64> = []
     for v in t.values { ends.push(v.value) }
-    let (_, guess) = lanes(t, t.starts, ends)
+    let (_, guess) = lanes(t, t.starts, ends, 0.0)
     let r = plot.request(c, t, "gantt", 0.0, 0.0)
     r.timeline = t.times.clone()
     r.lanes = guess
