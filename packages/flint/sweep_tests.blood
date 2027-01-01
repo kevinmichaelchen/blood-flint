@@ -1,7 +1,7 @@
 /// Draws every small chart there is, up to a stated size, and checks each against every promise.
 namespace flint
 
-priv struct Tally { drawn: u64 = 0, counts: Vec<u64> = [], examples: Vec<str> = [] }
+struct Tally { drawn: u64 = 0, counts: Vec<u64> = [], examples: Vec<str> = [] }
 
 priv fn tally() -> Tally { Tally { counts: Vec.filled<u64>(audit.PROMISES.len(), 0), examples: Vec.filled<str>(audit.PROMISES.len(), "") } }
 
@@ -20,7 +20,7 @@ priv fn chart(rows: Vec<(str, str, spec.Cell)>, grouped: bool, dated: bool, widt
     spec.Chart { title: "", x, y, group: if grouped { .Some(g) } else { .None }, rows: rows.len(), width, height: 320.0, max_width: .Some(width) }
 }
 
-priv fn Tally.try_chart(mut t: Tally, c: spec.Chart) fails { spec.Error } {
+fn Tally.try_chart(mut t: Tally, c: spec.Chart) fails { spec.Error } {
     let (s, notes) = draw(c, scene.TableMeasure {})?
     t.drawn += 1
     for f in audit.check(c, s, notes)? {
@@ -33,7 +33,7 @@ priv fn Tally.try_chart(mut t: Tally, c: spec.Chart) fails { spec.Error } {
 }
 
 /// What went wrong, with one example of each kind. Empty if at least `least` charts were drawn and all passed.
-priv fn Tally.broken(t: Tally, least: u64) -> str {
+fn Tally.broken(t: Tally, least: u64) -> str {
     let out = if t.drawn < least { "only ${t.drawn} charts drawn" } else { "" }
     for k in 0..t.counts.len() {
         if t.counts[k] > 0 { out.push("${audit.PROMISES[k]} broken ${t.counts[k]} times in ${t.drawn}: ${t.examples[k]}\n") }

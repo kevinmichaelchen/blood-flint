@@ -6,7 +6,7 @@ Read [docs/architecture.md](docs/architecture.md) first.
 
 ## Rules
 
-- **Blood only.** Comparison scripts that run Flint may use JavaScript. They live in `tests/compare/` and are never needed to build or use the tool.
+- **Blood only.** Comparison scripts that run Flint may use JavaScript. They live in `tests/compare/` and are never needed to build or use the tool. `scripts/` holds Python that only runs other commands.
 - **Write it, do not port it.** Flint and Vega-Lite are references for behaviour. Do not translate their source.
 - **Never ignore part of a spec silently.** Report an unsupported chart type, channel or property by name.
 - Spec text and data are untrusted. No input may trap, hang, or produce a script or unsafe link. Bound every loop by input size.
@@ -14,6 +14,7 @@ Read [docs/architecture.md](docs/architecture.md) first.
 - `data` and `scale` know nothing about drawing. Test their numbers directly.
 - Use `scene` from blood-pele for drawing, text measuring, SVG and checking. Do not copy it. If it lacks something, say so rather than editing blood-pele.
 - Every chart must keep the promises in docs/architecture.md. A new chart type or option needs its own sweep in `sweep_tests.blood`. Never loosen `audit` to make a chart pass: fix the chart, or write down why the promise was wrong.
+- Several agents may share this machine: follow [docs/agents.md](docs/agents.md), and start every build, test and benchmark with `scripts/turn.py`.
 - Comments explain why, briefly. No comments that restate code.
 
 ## Checks
