@@ -1,4 +1,4 @@
-TESTS = "sideways"
+TESTS = "sideways frame"
 MUTANTS = [
     ("plot.blood", "{ -p.across(v) }", "{ p.across(v) }"),
     ("plot.blood", "Rect { x: -r.bottom(), y: r.x,", "Rect { x: -r.y, y: r.x,"),
@@ -13,6 +13,5 @@ MUTANTS = [
     ("side.blood", "if close && n + 1 < choices.len() { continue }", ""),
     ("side.blood", "filled < width * LEAST_SHARE || ", ""),
     ("side.blood", " || h < all * LEAST_SHARE", ""),
-    ("side.blood", "if l.starts_with(\"−\") {", "if l.starts_with(\"+\") {"),
     ("side.blood", "cost += TOO_HIGH + all - limit", "cost += 0.0"),
 ]

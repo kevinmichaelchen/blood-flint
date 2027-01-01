@@ -1,4 +1,4 @@
-TESTS = "sideways"
+TESTS = "sideways types"
 MUTANTS = [
     ("span.blood", "rect = p.lay(rect)", ""),
     ("span.blood", "let (a, b) = (p.level(s.from), p.level(s.to))\n    if s.stacked", "let (a, b) = (p.y_at(s.from), p.y_at(s.to))\n    if s.stacked"),
@@ -35,4 +35,5 @@ MUTANTS = [
     ("span.blood", "for g in f.goals { if g is .Some(v) { low", "for g in f.goals { if g is .Some(v) && v < 0.0 { low"),
     ("../data/goals.blood", "if v.value >= at { MET }", "if v.value > at { MET }"),
     ("../data/goals.blood", "else { NO_GOAL }", "else { MET }"),
+    ("../plot/side.blood", "if l.starts_with(\"−\") {", "if l.starts_with(\"+\") {"),
 ]
