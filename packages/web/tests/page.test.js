@@ -13,6 +13,10 @@ const text = (name) => examples.find((e) => e.name === `${name}.json`).text;
 
 let server, origin, chrome, profile, socket;
 const asked = [];
+/** What the server gives for a path instead of the file: `{ status, body, held }`, where `held` is a promise to wait for. */
+const instead = new Map();
+const dialogs = [];
+let agree = true;
 const waiting = new Map();
 const problems = [];
 let sent = 0;
@@ -25,15 +29,17 @@ const send = (method, params = {}, sessionId = undefined) => new Promise((done, 
 before(async () => {
   // No types for anything but what a browser insists on, as the plainest file server would.
   const types = { html: "text/html", js: "text/javascript", css: "text/css" };
-  server = createServer((request, reply) => {
+  server = createServer(async (request, reply) => {
     const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
     asked.push(path);
     if (path === "/control") return reply.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>control</title>");
     try {
       // Under a folder, as on a project page.
       const name = path.replace(/^\/some\/folder\//, "") || "index.html";
-      const body = readFileSync(`${root}dist/web/${name}`);
-      reply.writeHead(200, { "content-type": types[name.split(".").pop()] ?? "application/octet-stream" }).end(body);
+      const other = instead.get(name);
+      await other?.held;
+      const body = other?.body ?? readFileSync(`${root}dist/web/${name}`);
+      reply.writeHead(other?.status ?? 200, { "content-type": types[name.split(".").pop()] ?? "application/octet-stream" }).end(body);
     } catch { reply.writeHead(404).end(); }
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -54,6 +60,9 @@ before(async () => {
       const { done, failed } = waiting.get(m.id);
       waiting.delete(m.id);
       m.error ? failed(new Error(m.error.message)) : done(m.result);
+    } else if (m.method === "Page.javascriptDialogOpening") {
+      dialogs.push(m.params.message);
+      send("Page.handleJavaScriptDialog", { accept: agree }, m.sessionId);
     } else if (m.method === "Runtime.exceptionThrown") problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   });
 });
@@ -71,6 +80,7 @@ async function open(path = "/some/folder/", { dark = false, width = 1280, height
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const call = (method, params) => send(method, params, sessionId);
   await call("Runtime.enable");
+  await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
   await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
   await call("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -122,6 +132,16 @@ test("every example is listed and draws", async () => {
   await p.close();
 });
 
+test("build.sh counts everything a first visit fetches", async () => {
+  asked.length = 0;
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  const [, list] = /for \(const name of (\[.*?\])\)/.exec(readFileSync(`${root}packages/web/build.sh`, "utf8"));
+  const fetched = asked.filter((path) => path !== "/favicon.ico").map((path) => path.replace("/some/folder/", "") || "index.html");
+  assert.deepEqual(fetched.sort(), JSON.parse(list).sort());
+  await p.close();
+});
+
 test("it redraws on a keystroke, and keeps the last good chart while the spec is broken", async () => {
   const p = await open();
   await p.until(begins("Net revenue change"));
@@ -158,6 +178,158 @@ test("notes are shown, as text", async () => {
   await p.close();
 });
 
+/** Holds or changes what the server gives for an example, until `release`. */
+function hold(name, other = {}) {
+  let release;
+  instead.set(name, { held: new Promise((done) => { release = done; }), ...other });
+  return () => { release(); instead.delete(name); };
+}
+const CHOOSE = (name) => `const s = document.getElementById("examples"); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event("change"));`;
+const STATE = "return { text: document.getElementById('spec').value, name: document.getElementById('examples').value, error: document.getElementById('error').textContent }";
+const arrived = (path) => new Promise((done) => { const look = () => asked.includes(path) ? done() : setTimeout(look, 10); look(); });
+const pause = () => new Promise((done) => setTimeout(done, 300));
+const MINE = text("plain").replace(/"title": "[^"]*"/, '"title": "Mine"');
+
+test("an example that comes late, or fails late, leaves an edit alone", async () => {
+  assert.match(MINE, /"Mine"/);
+  for (const other of [{}, { status: 500 }, { body: Buffer.from([0xff]) }]) {
+    const p = await open();
+    await p.until(begins("Net revenue change"));
+    asked.length = 0;
+    const release = hold("examples/line.json", other);
+    await p.run(CHOOSE("line.json"));
+    await arrived("/some/folder/examples/line.json");
+    await p.run(FILL(MINE));
+    release();
+    await pause();
+    assert.deepEqual(await p.run(STATE), { text: MINE, name: "revenue.json", error: "" }, JSON.stringify(other));
+    await p.until(begins("Mine"));
+    await p.close();
+  }
+});
+
+test("an edit made during the first load is kept and drawn", async () => {
+  for (const [path, other] of [["flint.wasm", {}], ["examples/revenue.json", {}], ["examples/revenue.json", { status: 500 }]]) {
+    asked.length = 0;
+    const release = hold(path, other);
+    const p = await open();
+    await arrived(`/some/folder/${path}`);
+    await p.until("document.readyState !== 'loading'");
+    await pause();
+    await p.run(FILL(MINE));
+    release();
+    await p.until(begins("Mine"));
+    await pause();
+    assert.deepEqual(await p.run(STATE), { text: MINE, name: "", error: "" }, path);
+    await p.close();
+  }
+});
+
+test("of two choices the last one counts, whichever comes first", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  asked.length = 0;
+  const release = hold("examples/line.json");
+  await p.run(CHOOSE("line.json"));
+  await arrived("/some/folder/examples/line.json");
+  await p.run(CHOOSE("plain.json"));
+  await p.until(`document.getElementById('spec').value === ${JSON.stringify(text("plain"))}`);
+  release();
+  await pause();
+  assert.deepEqual(await p.run(STATE), { text: text("plain"), name: "plain.json", error: "" });
+  await p.close();
+});
+
+test("an example replaces edited text only after a yes", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  dialogs.length = 0;
+  await p.run(CHOOSE("line.json"));
+  await p.until(`document.getElementById('spec').value === ${JSON.stringify(text("line"))}`);
+  assert.deepEqual(dialogs, [], "nothing was edited");
+  await p.run(FILL(MINE));
+  agree = false;
+  await p.run(CHOOSE("plain.json"));
+  await pause();
+  assert.equal(dialogs.length, 1);
+  assert.deepEqual(await p.run(STATE), { text: MINE, name: "line.json", error: "" });
+  agree = true;
+  await p.run(CHOOSE("plain.json"));
+  await p.until(`document.getElementById('spec').value === ${JSON.stringify(text("plain"))}`);
+  assert.equal(dialogs.length, 2);
+  await p.close();
+});
+
+test("an example is read as strictly as the command-line tool reads it", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  const before = await p.run(STATE);
+  instead.set("examples/plain.json", { body: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text("plain"))]) });
+  instead.set("examples/line.json", { body: Buffer.from([0x7b, 0xff]) });
+  await p.run(CHOOSE("line.json"));
+  await p.until(`${ERROR} !== ""`);
+  assert.deepEqual(await p.run(STATE), { ...before, error: "Could not open line.json: the input is not UTF-8 text" });
+  await p.run(CHOOSE("plain.json"));
+  await p.until("document.getElementById('spec').value.startsWith('\\ufeff{')");
+  const { Renderer } = await import("../flint.js");
+  const { wasm } = await import("./specs.js");
+  assert.equal(await p.run(`return ${ERROR}`), new Renderer(wasm()).draw(`\ufeff${text("plain")}`).error ?? "");
+  instead.clear();
+  await p.close();
+});
+
+test("charts are decoded one at a time, and every blob URL is given back", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  // Each decode waits until the test lets it end, well or badly.
+  await p.run(`
+    window.made = 0; window.revoked = 0; window.most = 0; window.held = [];
+    const { createObjectURL, revokeObjectURL } = URL, { decode } = HTMLImageElement.prototype;
+    URL.createObjectURL = (b) => { made++; most = Math.max(most, made - revoked); return createObjectURL.call(URL, b); };
+    URL.revokeObjectURL = (u) => { revoked++; revokeObjectURL.call(URL, u); };
+    HTMLImageElement.prototype.decode = function () { return new Promise((done, failed) => held.push({ alt: this.alt, good: () => decode.call(this).then(done, failed), bad: () => failed(new Error("planted")) })); };
+    window.put = (title) => { const s = document.getElementById("spec"); s.value = ${JSON.stringify(MINE)}.replace("Mine", title); s.dispatchEvent(new Event("input")); };
+    window.first = document.querySelector("#chart img");`);
+  const counts = () => p.run("return { made, revoked, most, held: held.length }");
+
+  // A hundred in one task: the first is decoded, the last waits, and the chart stays.
+  await p.run("for (let i = 1; i <= 100; i++) put(`n${i}.`);");
+  await pause();
+  assert.deepEqual(await counts(), { made: 1, revoked: 0, most: 1, held: 1 });
+  assert.ok(await p.run("return document.querySelector('#chart img') === first"));
+  // The first was overtaken, so that it fails is no news.
+  await p.run("held[0].bad()");
+  await p.until("held.length === 2");
+  assert.ok(await p.run("return held[1].alt.startsWith('n100.')"));
+  assert.deepEqual(await p.run(`return [${ERROR}, document.querySelector('#chart img') === first, document.getElementById("spec").getAttribute("aria-invalid")]`), ["", true, "false"]);
+  await p.run("held[1].good()");
+  await p.until(begins("n100."));
+  await p.until("made === revoked");
+  assert.deepEqual(await counts(), { made: 2, revoked: 2, most: 1, held: 2 });
+
+  // One that is overtaken but good is shown on the way.
+  await p.run("put('old.'); put('new.'); held[2].good()");
+  await p.until(begins("old."));
+  await p.until("held.length === 4");
+  await p.run("held[3].good()");
+  await p.until(begins("new."));
+
+  // The newest one failing is news, and the chart before it stays.
+  await p.run("put('bad.')");
+  await p.until("held.length === 5");
+  await p.run("held[4].bad()");
+  await p.until(`${ERROR}.includes("planted")`);
+  assert.ok(await p.run(`return ${begins("new.")}`));
+  await p.until("made === revoked");
+  assert.deepEqual(await counts(), { made: 5, revoked: 5, most: 1, held: 5 });
+  await p.run("put('fine.')");
+  await p.until("held.length === 6");
+  await p.run("held[5].good()");
+  await p.until(begins("fine."));
+  assert.equal(await p.run(`return ${ERROR}`), "");
+  await p.close();
+});
+
 const HOSTILE = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100" onload="window.ran=1;fetch('ORIGIN/leak-onload')">
 <title>hostile</title><script>window.ran=1;fetch('ORIGIN/leak-script')</script>
 <image href="ORIGIN/leak-image" width="9" height="9" onerror="window.ran=1"/><style>@import url(ORIGIN/leak-style);</style>
@@ -182,7 +354,8 @@ test("nothing in a spec or even in a hostile SVG can run or load anything", asyn
   const p = await open();
   await p.until(begins("Net revenue change"));
   // Past the renderer, straight into what puts a chart on the page.
-  await p.run(`const { show } = await import("./page.js"); await show(${JSON.stringify(hostile)}, ["<img src=x onerror=window.ran=1>"]);`);
+  await p.run(`const { show } = await import("./page.js"); show(${JSON.stringify(hostile)}, ["<img src=x onerror=window.ran=1>"]);`);
+  await p.until(begins("hostile"));
   assert.equal(await p.run(`return ${ALT}`), "hostile");
   await p.run("document.querySelector('#chart img').click()");
   await settle();

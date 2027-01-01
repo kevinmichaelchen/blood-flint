@@ -11,4 +11,5 @@ MUTANTS = [
     ("web.blood", "ok ?? false", "ok ?? true"),
     ("web.blood", "n ?? 0", "n ?? 1"),
     ("web.blood", "std.hot.try_box_drop<Held>(handle)", "handle != 0"),
+    ("web.blood", "the input is not UTF-8 text", "The spec is not UTF-8 text."),
 ]

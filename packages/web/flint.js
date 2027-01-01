@@ -3,8 +3,21 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
+/** In bytes, as in `web.blood`. Checked here too, so that nothing larger is encoded or copied. */
+const MAX_INPUT = 2_000_000;
+
 /** The memory of a module can grow but not shrink, so one that took more than this is replaced. */
 const KEEP = 32 * 2 ** 20;
+
+/** The spec as UTF-8, or undefined if it is too long. */
+function encode(spec) {
+  // UTF-8 never has fewer bytes than a string has units, nor more than three for each.
+  if (spec.length > MAX_INPUT) return undefined;
+  if (typeof spec !== "string") return spec;
+  const buffer = new Uint8Array(Math.min(spec.length * 3, MAX_INPUT));
+  const { read, written } = encoder.encodeInto(spec, buffer);
+  return read === spec.length ? buffer.subarray(0, written) : undefined;
+}
 
 /** @typedef {{ svg: string, notes: string[] } | { error: string }} Drawn */
 
@@ -23,7 +36,8 @@ export class Renderer {
    * @returns {Drawn}
    */
   draw(spec) {
-    const sent = typeof spec === "string" ? encoder.encode(spec) : spec;
+    const sent = encode(spec);
+    if (!sent) return { error: `The spec is too long. The limit here is ${MAX_INPUT} bytes.` };
     let reply;
     try {
       this.#wasm ??= this.#start();

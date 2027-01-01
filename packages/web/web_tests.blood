@@ -14,7 +14,7 @@ test "web says what is wrong with a spec" {
     assert said("{") is .Error { message } && message.starts_with("Line 1, column 2: ")
     assert said("{}") == .Error { message: "chart_spec is missing." }
     let broken: [u8; 2] = [0xc3, 0x28]
-    assert answer(broken) == .Error { message: "The spec is not UTF-8 text." }
+    assert answer(broken) == .Error { message: "the input is not UTF-8 text" }
 }
 
 test "web takes a spec of just the longest size" {

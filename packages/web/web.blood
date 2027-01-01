@@ -3,7 +3,8 @@
 /// A reply is JSON and waits behind a handle until it is freed, so no pointer leaves the module.
 namespace web
 
-/// In bytes. Lower than the command-line tool's limit, as a page waits while its chart is drawn.
+/// In bytes. Lower than `spec.MAX_INPUT`, as a page waits while its chart is drawn. This is the one agreed difference
+/// from the command-line tool: everything else, errors too, must be the same. `flint.js` has the same limit.
 pub const MAX_INPUT: u64 = 2_000_000
 
 @derive(Eq, Show, std.Json)
@@ -16,7 +17,7 @@ priv struct Held { priv json: str }
 
 pub fn answer(input: [u8]) -> Reply {
     if input.len() > MAX_INPUT { return .Error { message: "The spec is too long. The limit here is $MAX_INPUT bytes." } }
-    let text = std.bytes.to_str(input) catch { std.Malformed { .. } => return .Error { message: "The spec is not UTF-8 text." } }
+    let text = std.bytes.to_str(input) catch { std.Malformed { .. } => return .Error { message: "the input is not UTF-8 text" } }
     let drawn = flint.layout(text, .None, scene.TableMeasure {}) catch { e => return .Error { message: e.message() } }
     let svg = flint.to_svg(drawn)
     .Chart { svg, notes: drawn.notes.clone() }

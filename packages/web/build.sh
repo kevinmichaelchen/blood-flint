@@ -25,11 +25,13 @@ const out = process.argv[2];
 writeFileSync(`${out}/examples.json`, JSON.stringify(readdirSync(`${out}/examples`).sort()) + "\n");
 const kb = (n) => `${(n / 1000).toFixed(1)} KB`.padStart(9);
 let raw = 0, sent = 0;
-for (const name of ["flint.wasm", "flint.js", "page.js", "page.css", "index.html"]) {
+// The example is the one that page.js opens first.
+for (const name of ["flint.wasm", "flint.js", "page.js", "page.css", "index.html", "examples.json", "examples/revenue.json"]) {
   const file = readFileSync(`${out}/${name}`), small = brotliCompressSync(file).length;
   raw += file.length;
   sent += small;
-  console.log(`${name.padEnd(11)}${kb(file.length)}  ${kb(small)} with Brotli`);
+  console.log(`${name.padEnd(22)}${kb(file.length)}  ${kb(small)} with Brotli`);
 }
-console.log(`${"all".padEnd(11)}${kb(raw)}  ${kb(sent)} with Brotli${sent < 150_000 ? "" : ", over the aim of 150 KB"}`);
+console.log(`${"a first visit".padEnd(22)}${kb(raw)}  ${kb(sent)} with Brotli${sent < 150_000 ? "" : ", over the aim of 150 KB"}`);
+console.log("The Brotli sizes are worked out here. The files are not compressed: the server has to do that.");
 JS
