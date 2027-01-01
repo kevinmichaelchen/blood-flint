@@ -134,7 +134,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
     for f in plot.check(s) { a.add(.Clear, f) }
     check_size(mut a, c, s, notes)
     let seen = read(s)
-    if c.form is .Pie | .Donut | .Rose {
+    if c.form is .Pie | .Donut | .Rose | .Radar {
         check_round(mut a, c, t, s, seen, notes)
         return a.faults
     }

@@ -16,4 +16,11 @@ MUTANTS = [
     ("rose.blood", "let start = -std.f64.HALF_PI", "let start = 0.0"),
     ("rose.blood", "fill: .Series(i.to_u32())", "fill: .Series(0)"),
     ("rose.blood", "let segs = slice_path(p.cx, p.cy, 0.0, radius, a0, step)", "let segs = slice_path(p.cx, p.cy, 0.0, radius, a0, step / 2.0)"),
+    ("radar.blood", "let r = if present[s][i] && max > 0.0 { values[s][i] / max * radius } else { 0.0 }\n                let (x, y) = radar_point(cx, cy, r, axis_angle(i, n))\n                if i == 0", "let r = if present[s][i] && max > 0.0 { values[s][i] / (max + 1.0) * radius } else { 0.0 }\n                let (x, y) = radar_point(cx, cy, r, axis_angle(i, n))\n                if i == 0"),
+    ("radar.blood", "priv fn axis_angle(i: u64, n: u64) -> f64 { -std.f64.HALF_PI + i.to_f64() * TAU / n.to_f64() }", "priv fn axis_angle(i: u64, n: u64) -> f64 { 0.0 + i.to_f64() * TAU / n.to_f64() }"),
+    ("radar.blood", "stroke: .Series(s.to_u32())", "stroke: .Series(0)"),
+    ("radar.blood", "    if n > 0 {\n        p.scene.open(scene.Group { class: \"radar-grid\" })", "    if n < 0 {\n        p.scene.open(scene.Group { class: \"radar-grid\" })"),
+    ("radar.blood", "    if missing > 0 {", "    if missing > 1000 {"),
+    ("radar.blood", "    if hidden > 0 {", "    if hidden > 1000 {"),
+    ("radar.blood", "let (x, y) = radar_point(cx, cy, r, axis_angle(i, n))\n                if i == 0", "let (x, y) = radar_point(cx, cy, r, axis_angle(n - 1 - i, n))\n                if i == 0"),
 ]

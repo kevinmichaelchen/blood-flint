@@ -1,0 +1,177 @@
+/// Radar charts: one closed polygon for each series, a vertex for each axis at its share of the
+/// largest value.
+namespace round
+
+/// The share of the room's smaller side that the outer ring takes, leaving the rest for the
+/// axis names round it.
+priv const KEEP: f64 = 0.7
+/// The gap between the outer ring and an axis name, in px.
+priv const LABEL_GAP: f64 = 10.0
+/// Half the width of a vertex dot.
+priv const DOT: f64 = 3.0
+/// A sparse table of every spoke of every series is not drawn when this large.
+priv const MAX_CELLS: u64 = 250_000
+
+priv fn radar_point(cx: f64, cy: f64, r: f64, a: f64) -> (f64, f64) {
+    (cx + r * std.f64.cos(a), cy + r * std.f64.sin(a))
+}
+
+priv fn axis_angle(i: u64, n: u64) -> f64 { -std.f64.HALF_PI + i.to_f64() * TAU / n.to_f64() }
+
+/// Places as many axis names as fit round the ring. Returns how many had no room.
+priv fn place_axis_names<M: scene.Measure>(mut p: plot.RoundPlot, names: Vec<str>, ring: f64, m: M) -> u64 {
+    let placed: Vec<scene.Rect> = []
+    let hidden = 0u64
+    let n = names.len()
+    if n == 0 { return 0 }
+    let pad = p.area.x
+    let area = p.area
+    for i in 0..n {
+        let a = axis_angle(i, n)
+        let (sa, ca) = (std.f64.sin(a), std.f64.cos(a))
+        let reach = ring + LABEL_GAP
+        let (px, py) = (p.cx + reach * ca, p.cy + reach * sa)
+        let anchor = if ca > 0.15 { scene.Anchor.Start } else if ca < -0.15 { scene.Anchor.End } else { scene.Anchor.Middle }
+        let room = match anchor {
+            .Start => p.scene.width - pad - px,
+            .End => px - pad,
+            .Middle => 2.0 * std.f64.min(px - pad, p.scene.width - pad - px),
+        }
+        let limit = std.f64.min(120.0, room - 4.0)
+        let done = false
+        if limit >= 20.0 {
+            let (l, cut) = plot.fit(names[i], p.font, limit, 3, m)
+            if !cut && l.width > 0.0 && l.width <= limit + 0.01 && l.lines.len() <= 3 {
+                let left = match anchor {
+                    .Start => px,
+                    .Middle => px - l.width / 2.0,
+                    .End => px - l.width,
+                }
+                let rect = scene.Rect { x: left, y: py - l.height / 2.0, w: l.width, h: l.height }
+                let inside = area.contains(rect.x, rect.y) && area.contains(rect.right(), rect.bottom())
+                let clear = true
+                if inside {
+                    for k in 0..placed.len() {
+                        if rect.grow(2.0).overlaps(placed[k]) { clear = false }
+                    }
+                }
+                if inside && clear {
+                    placed.push(rect)
+                    plot.put(mut p.scene, l, px, py, anchor, .Ink, "radar-label")
+                    done = true
+                }
+            }
+        }
+        if !done { hidden += 1 }
+    }
+    hidden
+}
+
+pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.group(c)?
+    plot.check_limits(t, "values", spec.MAX_ROWS)?
+    let names = slice_names(t, "x")?
+    let series = t.series.clone()
+    for v in t.values {
+        if v.category >= names.len() { fail .Unsupported { names: ["a spoke without a name"] } }
+        if v.value < 0.0 {
+            fail .Invalid { message: "Radar Chart cannot draw the negative value ${shown(v.value)} for \"${names[v.category]}\"." }
+        }
+    }
+    let key_title = match c.group {
+        .Some(g) => g.title.clone(),
+        .None => "",
+    }
+    let r = plot.RoundRequest {
+        kind: "radar-chart", title: c.title.clone(), key_title, keys: series.clone(),
+        width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
+    }
+    let p = plot.round_frame(r, m)
+    let notes = t.notes.clone()
+    for n in p.notes { notes.push(n.clone()) }
+
+    let n = names.len()
+    let mcount = std.num.max(series.len(), 1)
+    if n * mcount > MAX_CELLS { fail .Limit { what: "radar spokes and series", max: MAX_CELLS } }
+    let values: Vec<Vec<f64>> = []
+    let present: Vec<Vec<bool>> = []
+    for _ in 0..mcount {
+        values.push(Vec.filled<f64>(n, 0.0))
+        present.push(Vec.filled<bool>(n, false))
+    }
+    let max = 0.0
+    for v in t.values {
+        if v.series < mcount && v.category < n {
+            values[v.series][v.category] = v.value
+            present[v.series][v.category] = true
+            max = std.f64.max(max, v.value)
+        }
+    }
+    let active: Vec<bool> = []
+    let missing = 0u64
+    for s in 0..mcount {
+        let any = false
+        let absent = 0u64
+        for i in 0..n {
+            if present[s][i] { any = true } else { absent += 1 }
+        }
+        active.push(any)
+        if any { missing += absent }
+    }
+
+    let radius = std.f64.max(std.f64.min(p.area.w, p.area.h) / 2.0 * KEEP, 1.0)
+    let (cx, cy) = (p.cx, p.cy)
+    if n > 0 {
+        p.scene.open(scene.Group { class: "radar-grid" })
+        for i in 0..n {
+            let (ex, ey) = radar_point(cx, cy, radius, axis_angle(i, n))
+            p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: cx, y: cy }, .Line { x: ex, y: ey }] }, stroke: .SurfaceAlt, width: 1.0 })
+        }
+        for level in [0.25f64, 0.5, 0.75, 1.0] {
+            p.scene.shape(scene.Shape { geom: .Ellipse { cx, cy, rx: radius * level, ry: radius * level }, stroke: .SurfaceAlt, width: 1.0 })
+        }
+        p.scene.close()
+    }
+
+    p.scene.open(scene.Group { class: "radar-lines" })
+    for s in 0..mcount {
+        if !active[s] { continue }
+        let name = if series.is_empty() { "" } else { series[s].clone() }
+        p.scene.open(scene.Group { class: "radar-line", id: name.clone() })
+        if n >= 1 {
+            let segs: Vec<scene.Seg> = []
+            for i in 0..n {
+                let r = if present[s][i] && max > 0.0 { values[s][i] / max * radius } else { 0.0 }
+                let (x, y) = radar_point(cx, cy, r, axis_angle(i, n))
+                if i == 0 { segs.push(.Move { x, y }) } else { segs.push(.Line { x, y }) }
+            }
+            segs.push(.Close)
+            p.scene.shape(scene.Shape { geom: .Path { segs }, stroke: .Series(s.to_u32()), width: 2.0 })
+        }
+        for i in 0..n {
+            if !present[s][i] { continue }
+            let r = if max > 0.0 { values[s][i] / max * radius } else { 0.0 }
+            let (x, y) = radar_point(cx, cy, r, axis_angle(i, n))
+            p.scene.shape(scene.Shape { geom: .Ellipse { cx: x, cy: y, rx: DOT, ry: DOT }, fill: .Series(s.to_u32()) })
+        }
+        p.scene.close()
+    }
+    p.scene.close()
+
+    let hidden = place_axis_names(mut p, names.clone(), radius, m)
+    if t.values.is_empty() {
+        let l = scene.layout("No data", plot.LABEL, .None, false, m)
+        plot.put(mut p.scene, l, cx, cy, .Middle, .Muted, "empty")
+    }
+    if series.len() > 8 {
+        notes.push("There are ${series.len()} series but 8 colours, so some series share one.")
+    }
+    if missing > 0 {
+        notes.push("$missing missing ${if missing == 1 { "value is" } else { "values are" }} at the centre.")
+    }
+    if hidden > 0 {
+        notes.push("$hidden axis ${if hidden == 1 { "label has" } else { "labels have" }} no room and ${if hidden == 1 { "is" } else { "are" }} not shown.")
+    }
+    describe(mut p.scene, "Radar chart", n, 0.0, max)
+    (p.scene, notes)
+}

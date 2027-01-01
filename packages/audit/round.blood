@@ -7,6 +7,8 @@ priv const TAU: f64 = 2.0 * std.f64.PI
 priv const GEOM: f64 = 0.05
 /// How far an angle read from corners may be from its share.
 priv const ANGLE: f64 = 0.002
+/// The largest spoke-by-series table the drawing allows.
+priv const RADAR_CELLS: u64 = 250_000
 
 @derive(Copy)
 priv struct ArcRead { rx: f64, ry: f64, large: bool, sweep: bool, x0: f64, y0: f64, x1: f64, y1: f64 }
@@ -238,11 +240,11 @@ priv fn check_legend(mut a: Auditor, names: Vec<str>, seen: Seen, notes: Vec<str
     }
     check_distinct(mut a, mut found)
     if names.len() > 8 {
-        if !noted(notes, "share one") { a.add(.Colour, "slices share colours, with no note") }
+        if !noted(notes, "share one") { a.add(.Colour, "$what share colours, with no note") }
     } else {
         for i in 0..names.len() {
             for j in 0..i {
-                if seen.swatches[i].paint == seen.swatches[j].paint { a.add(.Colour, "slices $j and $i have the same colour") }
+                if seen.swatches[i].paint == seen.swatches[j].paint { a.add(.Colour, "$what $j and $i have the same colour") }
             }
         }
     }
@@ -425,10 +427,124 @@ priv fn check_rose(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene,
     }
 }
 
+priv fn check_radar(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
+    check_title(mut a, seen, "title", c.title, notes)
+    let .Names(names) = t.categories else { a.add(.Round, "the axes have no names"); return }
+    check_legend(mut a, t.series, seen, notes, "series")
+    for v in t.values {
+        if v.value < 0.0 { a.add(.Round, "a negative value is drawn in a radar"); return }
+    }
+    let n = names.len()
+    let m = std.num.max(t.series.len(), 1)
+    if n * m > RADAR_CELLS { a.add(.Round, "the radar has too many spokes and series"); return }
+    let values: Vec<Vec<f64>> = []
+    let present: Vec<Vec<bool>> = []
+    for _ in 0..m {
+        values.push(Vec.filled<f64>(n, 0.0))
+        present.push(Vec.filled<bool>(n, false))
+    }
+    let max = 0.0
+    for v in t.values {
+        if v.category >= n || v.series >= m { a.add(.Round, "a value is not on any spoke"); return }
+        values[v.series][v.category] = v.value
+        present[v.series][v.category] = true
+        max = std.f64.max(max, v.value)
+    }
+    let active: Vec<bool> = []
+    let missing = 0u64
+    let count = 0u64
+    for s0 in 0..m {
+        let any = false
+        let absent = 0u64
+        for i in 0..n {
+            if present[s0][i] { any = true } else { absent += 1 }
+        }
+        active.push(any)
+        if any { missing += absent; count += 1 }
+    }
+    let rs = read_round(s)
+    if rs.lines.len() != count {
+        a.add(.Round, "$count series with values but ${rs.lines.len()} lines")
+        return
+    }
+    if n > 0 && (!rs.has_grid || rs.grid_r <= 0.0) { a.add(.Round, "the radar has no grid"); return }
+    let (cx, cy, rad) = (rs.grid_cx, rs.grid_cy, rs.grid_r)
+    let li = 0u64
+    for s0 in 0..m {
+        if !active[s0] { continue }
+        let line = rs.lines[li]
+        li += 1
+        let want_name = if t.series.is_empty() { "" } else { t.series[s0].clone() }
+        if line.name != want_name {
+            a.add(.Round, "line $li is \"${line.name}\", not \"$want_name\"")
+            return
+        }
+        if !t.series.is_empty() && seen.swatches.len() == t.series.len() && line.paint != seen.swatches[s0].paint {
+            a.add(.Colour, "the line \"${line.name}\" has the wrong colour")
+            return
+        }
+        if n == 0 { continue }
+        let pts: Vec<(f64, f64)> = []
+        if n == 1 {
+            if line.dots.is_empty() { a.add(.Round, "the spoke \"${line.name}\" has no point"); return }
+            pts.push(line.dots[0])
+        } else {
+            for seg in line.segs {
+                match seg {
+                    .Move { x, y } => pts.push((x, y)),
+                    .Line { x, y } => pts.push((x, y)),
+                    _ => {}
+                }
+            }
+            if pts.len() != n {
+                a.add(.Round, "the line \"${line.name}\" has ${pts.len()} corners, not $n")
+                return
+            }
+        }
+        for i in 0..n {
+            let p = pts[i]
+            let want_r = if present[s0][i] && max > 0.0 { values[s0][i] / max * rad } else { 0.0 }
+            let dist = std.f64.hypot(p.0 - cx, p.1 - cy)
+            if std.f64.abs(dist - want_r) > std.f64.max(GEOM, want_r * 0.002) {
+                a.add(.Round, "a corner of \"${line.name}\" is $dist px from the centre, not $want_r")
+                return
+            }
+            if want_r > 1.0 {
+                let at = std.f64.atan2(p.1 - cy, p.0 - cx)
+                let want = -std.f64.PI / 2.0 + i.to_f64() * TAU / n.to_f64()
+                if angle_gap(at, want) > 0.02 {
+                    a.add(.Round, "a corner of \"${line.name}\" is on the wrong spoke")
+                    return
+                }
+            }
+        }
+    }
+    if missing > 0 && !noted(notes, "$missing missing") {
+        a.add(.Round, "$missing missing values at the centre have no note")
+    }
+    let taken = Vec.filled<bool>(n, false)
+    let visible = 0u64
+    for (class, w) in seen.others {
+        if class != "radar-label" { continue }
+        visible += 1
+        let pick: Option<u64> = .None
+        for i in 0..n {
+            if pick is .None && !taken[i] && !compare(w.text, names[i]).wrong { pick = .Some(i) }
+        }
+        if pick is .Some(i) { taken[i] = true }
+        else { a.add(.Names, "\"${w.text}\" is not the name of an axis"); return }
+    }
+    let hidden = n - visible
+    if hidden > 0 && !noted(notes, "$hidden axis label") {
+        a.add(.Names, "$hidden axis names have no room, with no note")
+    }
+}
+
 pub fn check_round(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
     match c.form {
         .Pie | .Donut => check_pie(mut a, c, t, s, seen, notes),
         .Rose => check_rose(mut a, c, t, s, seen, notes),
+        .Radar => check_radar(mut a, c, t, s, seen, notes),
         _ => a.add(.Round, "the drawing has a round chart type this check does not know"),
     }
     for item in s.items {

@@ -55,7 +55,7 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Pie, Donut, Rose }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Pie, Donut, Rose, Radar }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -71,6 +71,7 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Pie Chart" => .Some((.Pie, ["size", "color"])),
         "Donut Chart" => .Some((.Donut, ["size", "color"])),
         "Rose Chart" => .Some((.Rose, ["x", "y", "color"])),
+        "Radar Chart" => .Some((.Radar, ["x", "y", "color"])),
         _ => .None,
     }
 }

@@ -18,6 +18,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
         .Scatter => point.draw(c, m)?,
         .Pie | .Donut => round.draw(c, m)?,
         .Rose => round.draw(c, m)?,
+        .Radar => round.draw(c, m)?,
     }
 }
 

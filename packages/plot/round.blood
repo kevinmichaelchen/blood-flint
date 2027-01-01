@@ -25,6 +25,8 @@ pub struct RoundPlot {
     pub cx: f64
     pub cy: f64
     pub radius: f64
+    /// The text size chosen for the frame's legend and title.
+    pub font: scene.Font
     pub notes: Vec<str>
 }
 
@@ -99,6 +101,6 @@ priv fn draw_round<M: scene.Measure>(r: RoundRequest, p: RoundPlan, width: f64, 
     RoundPlot {
         scene: s, area: p.area,
         cx: p.area.x + p.area.w / 2.0, cy: p.area.y + p.area.h / 2.0,
-        radius, notes,
+        radius, font: k.label, notes,
     }
 }

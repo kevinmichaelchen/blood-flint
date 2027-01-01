@@ -30,6 +30,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     match c.form {
         .Pie | .Donut => draw_pie(c, m)?,
         .Rose => draw_rose(c, m)?,
+        .Radar => draw_radar(c, m)?,
         _ => fail .Unsupported { names: ["this round chart type"] },
     }
 }
