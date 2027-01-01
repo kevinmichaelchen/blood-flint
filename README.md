@@ -6,7 +6,7 @@ Draws charts as SVG from a small subset of [Flint](https://github.com/microsoft/
 
 **Goal:** a chart renderer that is never wrong, and fast enough to redraw on every keystroke. See [all six goals](docs/architecture.md#the-goals).
 
-**Status:** an experiment. 5 of Flint's 39 chart types work: lines, scatter plots, and plain, grouped and stacked bars. Tests draw about 1.5 million small charts and check each against its data. See how it [compares with Flint](docs/comparison.md).
+**Status:** an experiment. 7 of Flint's 39 chart types work: lines, scatter plots, histograms, waterfalls, and plain, grouped and stacked bars. Tests draw about 1.8 million small charts and check each against its data. See how it [compares with Flint](docs/comparison.md).
 
 ```sh
 blood build cli.main --release -o ./flint
@@ -26,7 +26,7 @@ Without a file, or with `-`, it reads standard input. Notes about data or labels
 | Part of the spec | Supported |
 |---|---|
 | `data` | `values`, up to 100,000 rows, 5,000 bars and 5,000 series |
-| `chartType` | `Line Chart`, `Scatter Plot`, and `Bar Chart`, `Grouped Bar Chart` and `Stacked Bar Chart`, upright |
+| `chartType` | `Line Chart`, `Scatter Plot`, `Histogram`, `Waterfall Chart`, and `Bar Chart`, `Grouped Bar Chart` and `Stacked Bar Chart`, upright |
 | `encodings` | `x`, `y` and `color`, or also `group` for grouped bars, each with `field`, `type`, `title` and, on `y`, `aggregate` |
 | `chart_spec` | `title`, `baseSize`, `canvasSize` |
 | `semantic_types` | Dates: Date, DateTime, Timestamp, Year, YearMonth, YearQuarter. Measures: Number, Count, Amount, Price, Quantity, Profit. Names: Category, Name, Status, Boolean, ID and places |
@@ -43,4 +43,6 @@ It differs from Flint in a few ways:
 - Blank names are shown as `(empty)`, and names that would look the same are numbered.
 - A line chart with two lines in the same place says so.
 - A scatter plot says how many dots lie exactly on others. Dots cannot vary in size or shape.
+- A histogram has at most about ten bins. `binCount` is not supported yet.
+- The last bar of a waterfall is a total only if it is within 0.5% of the sum of the others, as in Flint. A note says so.
 - Dates must be in ISO form, in UTC or without a time zone.

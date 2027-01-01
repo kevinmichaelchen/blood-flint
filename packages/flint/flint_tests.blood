@@ -141,8 +141,10 @@ test "any chart passes the checks" (seed: u64, mut random: std.Tape) {
         rows.push("{\"d\":null,\"g\":null,\"v\":0}")
         let text = example(std.text.join(rows, ","), ",\"title\":${std.json.encode(random_label(mut random))}")
         if !dated { text = text.replace("\"d\":\"Date\"", "\"d\":\"Category\"") }
-        let form = random.pick(7)
+        let form = random.pick(9)
         if form > 0 { text = text.replace("Grouped Bar Chart", if form == 1 { "Bar Chart" } else if form == 2 { "Stacked Bar Chart" } else if form < 5 { "Line Chart" } else { "Scatter Plot" }).replace("\"group\":", "\"color\":") }
+        if form == 7 { text = text.replace("Scatter Plot", "Waterfall Chart").replace(",\"color\":\"g\"", "") }
+        if form == 8 { text = text.replace("Scatter Plot", "Histogram").replace("\"x\":\"d\",\"y\":\"v\"", "\"x\":\"v\"") }
         let w = 160.0 + random.pick(700).to_f64()
         let d = drawn(text, .Some(w))?
         let faults = check(d)?
@@ -172,6 +174,9 @@ priv fn stacked(rows: str) -> str { example(rows).replace("Grouped Bar Chart", "
 priv fn lines(rows: str) -> str { example(rows).replace("Grouped Bar Chart", "Line Chart").replace("\"group\":", "\"color\":") }
 
 priv fn dots(rows: str) -> str { lines(rows).replace("Line Chart", "Scatter Plot").replace("\"d\":\"Date\"", "\"d\":\"Number\"") }
+
+priv fn waterfall(rows: str) -> str { example(rows).replace("Grouped Bar Chart", "Waterfall Chart").replace(",\"group\":\"g\"", "").replace("\"Date\"", "\"Category\"") }
+priv fn histogram_of(rows: str) -> str { example(rows).replace("Grouped Bar Chart", "Histogram").replace(",\"y\":\"v\",\"group\":\"g\"", "").replace("\"Date\"", "\"Number\"") }
 
 priv fn row(g: str, v: str) -> str { "{\"d\":\"2026-01-31\",\"g\":\"$g\",\"v\":$v}" }
 
@@ -225,4 +230,12 @@ test "a scatter plot has a dot for every row, even equal ones, and need not show
     assert audit.read(d.scene).dots.len() == 3
     assert d.notes == ["1 row without a value for v is left out.", "1 of the values has no place on the x axis, so it is left out.", "1 point lies exactly on another."]
     assert !texts(d, "y-label").contains("0") && !texts(d, "x-label").contains("0")
+}
+
+test "a waterfall goes up and down, and ends in a total only if it adds up" {
+    let d = drawn(waterfall("{\"d\":\"a\",\"v\":10},{\"d\":\"b\",\"v\":-4},{\"d\":\"c\",\"v\":5}"))?
+    assert check(d)?.is_empty() && d.notes.is_empty()
+    let b = bars(d)
+    assert std.f64.abs(b[1].y - b[0].y) < 0.001 && std.f64.abs(b[2].bottom() - b[1].bottom()) < 0.001
+    assert texts(d, "legend-label") == ["Total", "Decrease", "Increase"]
 }

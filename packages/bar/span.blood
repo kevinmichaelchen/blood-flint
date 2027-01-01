@@ -29,13 +29,20 @@ pub struct Form {
     pub slots: u64
     /// In the order of the table's values, one for each.
     pub spans: Vec<Span>
+    /// Bars fill the space between two edges, which are the table's categories.
+    pub bins: bool = false
+    /// Where a thin line joins each bar to the next. Empty for none.
+    pub levels: Vec<f64> = []
+    /// What a bar that cannot be made larger is called, and what it is part of.
+    pub part: str = "part"
+    pub whole: str = "stacks"
 }
 
 priv fn category_name(l: data.Labels, i: u64) -> str {
     match l {
         .Names(names) => names[i].clone(),
-        // Bars of numbers are refused before this.
-        .Numbers { .. } => "",
+        // The edges of a bin.
+        .Numbers { values, .. } => "${scale.short_number(values[i])} to ${scale.short_number(values[i + 1])}",
         .Dates { moments, .. } => {
             if i >= moments.len() { return data.MISSING.clone() }
             let d = scale.date_label(moments[i])
@@ -44,8 +51,7 @@ priv fn category_name(l: data.Labels, i: u64) -> str {
     }
 }
 
-priv fn place(p: plot.Plot, s: Span, slots: u64, width: f64) -> scene.Rect {
-    let x = p.band.middle(s.category) + (s.slot.to_f64() - slots.to_f64() / 2.0) * width
+priv fn place(p: plot.Plot, s: Span, x: f64, width: f64) -> scene.Rect {
     let (a, b) = (p.y_at(s.from), p.y_at(s.to))
     if s.stacked { return scene.Rect { x, y: std.f64.min(a, b), w: width, h: std.f64.abs(a - b) } }
     // A zero gets a mark across the line, so that it looks neither missing nor larger than the
@@ -57,7 +63,7 @@ priv fn place(p: plot.Plot, s: Span, slots: u64, width: f64) -> scene.Rect {
 
 /// Draws the spans that `form` makes of the chart's data, with everything around them.
 pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
-    let t = data.group(c)?
+    let t = data.table(c)?
     plot.check_limits(t, "bars", MAX_BARS)?
     if t.categories.len() > MAX_BARS { fail .Limit { what: "categories", max: MAX_BARS } }
     let f = form(t)
@@ -65,14 +71,19 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     for s in f.spans { low = std.f64.min(low, std.f64.min(s.from, s.to)); high = std.f64.max(high, std.f64.max(s.from, s.to)) }
     let r = plot.request(c, t, f.kind, low, high)
     r.lanes = f.slots
+    r.spaced = f.bins
+    r.edges = f.bins
     let p = plot.frame(r, m)
     plot.describe(mut p, f.name, t, low, high)
 
-    let width = std.f64.min(p.band.part() * 0.8 / f.slots.to_f64(), WIDEST)
+    // Bins touch but for a thin gap. Other bars stand apart.
+    let bin = if f.bins && t.categories.len() > 1 { p.x_at(t.categories, 1) - p.x_at(t.categories, 0) } else { 0.0 }
+    let width = if f.bins { std.f64.max(bin - 1.0, bin * 0.9) } else { std.f64.min(p.band.part() * 0.8 / f.slots.to_f64(), WIDEST) }
     let thin: u64 = 0
     p.scene.open(scene.Group { class: "bars" })
     for s in f.spans {
-        let rect = place(p, s, f.slots, width)
+        let middle = if f.bins { p.x_at(t.categories, s.category) + bin / 2.0 } else { p.band.middle(s.category) }
+        let rect = place(p, s, middle + (s.slot.to_f64() - f.slots.to_f64() / 2.0) * width, width)
         let name = category_name(t.categories, s.category)
         if !t.series.is_empty() { name = "$name, ${t.series[s.series]}" }
         let seen = rect.h >= LEAST
@@ -82,11 +93,19 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
         p.scene.close()
     }
     p.scene.close()
+    if f.levels.len() > 1 {
+        p.scene.open(scene.Group { class: "links" })
+        for i in 1..f.levels.len() {
+            let y = p.y_at(f.levels[i - 1])
+            p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: p.band.middle(f.spans[i - 1].category) + width / 2.0, y }, .Line { x: p.band.middle(f.spans[i].category) - width / 2.0, y }] }, stroke: .Muted })
+        }
+        p.scene.close()
+    }
     plot.baseline(mut p)
     if f.spans.is_empty() { plot.no_data(mut p, m) }
 
     let notes = plot.all_notes(t, p)
     if width < 1.0 && !f.spans.is_empty() { notes.push("The bars are thinner than a pixel. A larger baseSize or canvasSize would help.") }
-    if thin > 0 { notes.push("$thin ${if thin == 1 { "part of the stacks is" } else { "parts of the stacks are" }} zero or too thin to see.") }
+    if thin > 0 { notes.push("$thin ${f.part}${if thin == 1 { "" } else { "s" }} of the ${f.whole} ${if thin == 1 { "is" } else { "are" }} zero or too thin to see.") }
     (p.scene, notes)
 }

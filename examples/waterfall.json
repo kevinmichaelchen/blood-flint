@@ -1,0 +1,42 @@
+{
+ "data": {
+  "values": [
+   {
+    "step": "Start",
+    "amount": 100
+   },
+   {
+    "step": "Sales",
+    "amount": 40
+   },
+   {
+    "step": "Refunds",
+    "amount": -25
+   },
+   {
+    "step": "Costs",
+    "amount": -60
+   },
+   {
+    "step": "Grants",
+    "amount": 15
+   },
+   {
+    "step": "End",
+    "amount": 70
+   }
+  ]
+ },
+ "semantic_types": {
+  "step": "Category",
+  "amount": "Amount"
+ },
+ "chart_spec": {
+  "chartType": "Waterfall Chart",
+  "title": "Cash this quarter",
+  "encodings": {
+   "x": "step",
+   "y": "amount"
+  }
+ }
+}

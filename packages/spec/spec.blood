@@ -55,7 +55,7 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Line, Scatter }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Scatter }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -63,6 +63,8 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Bar Chart" => .Some((.Bar, ["x", "y", "color"])),
         "Grouped Bar Chart" => .Some((.GroupedBar, ["x", "y", "group", "color"])),
         "Stacked Bar Chart" => .Some((.StackedBar, ["x", "y", "color"])),
+        "Histogram" => .Some((.Histogram, ["x", "color"])),
+        "Waterfall Chart" => .Some((.Waterfall, ["x", "y"])),
         "Line Chart" => .Some((.Line, ["x", "y", "color"])),
         "Scatter Plot" => .Some((.Scatter, ["x", "y", "color"])),
         _ => .None,
@@ -240,9 +242,14 @@ pub fn parse(source: str) -> Chart fails { Error } {
 
     let .Some(enc) = object(cs, "encodings")? else { fail invalid("chart_spec.encodings is missing.") }
     note_unknown(enc, "chart_spec.encodings.", channels, mut unsupported)
-    let (.Some(xn), .Some(yn)) = (enc.get("x"), enc.get("y")) else { fail invalid("A $chart_type needs the channels x and y.") }
+    let .Some(xn) = enc.get("x") else { fail invalid("A $chart_type needs the channel x.") }
     let x = encoding(root, xn, "x", mut unsupported)?
-    let y = encoding(root, yn, "y", mut unsupported)?
+    // A histogram works out its own heights.
+    let y = Encoding { title: "Count", aggregate: .Some(.Count) }
+    if form != .Histogram {
+        let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
+        y = encoding(root, yn, "y", mut unsupported)?
+    }
     // Flint takes color as another name for group. Both together only make sense for one field.
     let group: Option<Encoding> = .None
     if form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
