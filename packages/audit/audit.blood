@@ -129,15 +129,15 @@ fn Auditor.add(mut a: Auditor, promise: Promise, what: str) { a.faults.push(Faul
 
 /// Every broken promise. An empty list means the drawing can be trusted.
 pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails { spec.Error } {
-    let t = data.table(c)?
     let a = Auditor {}
     for f in plot.check(s) { a.add(.Clear, f) }
     check_size(mut a, c, s, notes)
     let seen = read(s)
     if c.form is .Pie | .Donut | .Rose | .Radar {
-        check_round(mut a, c, t, s, seen, notes)
+        check_round(mut a, c, s, seen, notes)
         return a.faults
     }
+    let t = data.table(c)?
     if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() {
         a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels")
         return a.faults

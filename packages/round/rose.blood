@@ -12,13 +12,22 @@ pub fn draw_rose<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
             fail .Invalid { message: "Rose Chart cannot draw the negative value ${shown(v.value)} for \"${names[v.category]}\"." }
         }
     }
+    let notes = t.notes.clone()
+    if c.y.title_given { note_title(mut notes, "y", c.y.title, "Rose Chart") }
+    let key_title = match c.color_title {
+        .Some(t) => t.clone(),
+        .None => c.x.title.clone(),
+    }
+    if c.color_title is .Some(_) && c.x.title_given { note_title(mut notes, "x", c.x.title, "Rose Chart") }
     let r = plot.RoundRequest {
-        kind: "rose-chart", title: c.title.clone(), key_title: c.x.title.clone(), keys: names.clone(),
+        kind: "rose-chart", title: c.title.clone(), key_title, keys: names.clone(),
         width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
     }
     let p = plot.round_frame(r, m)
-    let notes = t.notes.clone()
     for n in p.notes { notes.push(n.clone()) }
+    if 2.0 * p.radius < 0.25 * p.scene.height {
+        notes.push("The circle leaves little room for the data. A larger baseSize or canvasSize would help.")
+    }
 
     let values = Vec.filled<f64>(names.len(), 0.0)
     let zeros = 0u64
@@ -29,6 +38,7 @@ pub fn draw_rose<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
         else { max = std.f64.max(max, v.value) }
     }
     let hidden = zeros
+    let kept: Vec<u64> = []
     let step = if names.is_empty() { 0.0 } else { TAU / names.len().to_f64() }
     p.scene.open(scene.Group { class: "slices" })
     if max > 0.0 {
@@ -36,13 +46,17 @@ pub fn draw_rose<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
         for i in 0..names.len() {
             let v = values[i]
             if v <= 0.0 { continue }
-            let a0 = start + i.to_f64() * step
             let radius = p.radius * std.f64.sqrt(v / max)
+            if std.f64.min(radius, step * radius) < VISIBLE {
+                hidden += 1
+                continue
+            }
+            let a0 = start + i.to_f64() * step
             let segs = slice_path(p.cx, p.cy, 0.0, radius, a0, step)
             p.scene.open(scene.Group { class: "slice", id: names[i].clone() })
             p.scene.shape(scene.Shape { geom: .Path { segs }, fill: .Series(i.to_u32()) })
             p.scene.close()
-            if std.f64.min(radius, step * radius) < VISIBLE { hidden += 1 }
+            kept.push(i)
         }
     }
     p.scene.close()
@@ -53,7 +67,7 @@ pub fn draw_rose<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
     if names.len() > COLOURS {
         notes.push("There are ${names.len()} slices but $COLOURS colours, so some slices share one.")
     }
-    let pairs = shared_pairs(names.len())
+    let pairs = touching_pairs(kept)
     if pairs > 0 { notes.push("$pairs neighbouring slices share a colour.") }
     if hidden > 0 {
         notes.push("$hidden ${if hidden == 1 { "slice is" } else { "slices are" }} zero or too thin to see.")

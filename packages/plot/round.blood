@@ -56,6 +56,9 @@ priv fn round_plan<M: scene.Measure>(r: RoundRequest, k: Look, width: f64, beat:
     let key = choose_key(ask, k, room, m)
     fixed += key.cost
     for n in key.notes { notes.push(n.clone()) }
+    let short_title = false
+    for line in key.title.lines { if line.text.contains("…") { short_title = true } }
+    if short_title { notes.push("The legend title was shortened to fit.") }
     if fixed >= beat { return .None }
 
     let top = k.pad + if title.height > 0.0 { title.height + k.gap } else { 0.0 } + if key.height > 0.0 { key.height + k.gap } else { 0.0 }

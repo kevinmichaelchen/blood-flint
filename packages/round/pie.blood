@@ -8,68 +8,6 @@ priv const HOLE: f64 = 50.0
 /// A slice thinner than this in either direction is too small to see.
 priv const VISIBLE: f64 = 1.0
 
-priv fn point(cx: f64, cy: f64, r: f64, a: f64) -> (f64, f64) {
-    (cx + r * std.f64.cos(a), cy + r * std.f64.sin(a))
-}
-
-/// The closed outline of one slice, from `a0` clockwise through `span`. A full turn is two
-/// half arcs, as one arc that ends where it starts draws nothing.
-priv fn slice_path(cx: f64, cy: f64, r0: f64, r1: f64, a0: f64, span: f64) -> Vec<scene.Seg> {
-    let segs: Vec<scene.Seg> = []
-    let full = span >= TAU - 1.0e-9
-    let large = span > std.f64.PI
-    if r0 <= 0.0 {
-        let outer = point(cx, cy, r1, a0)
-        segs.push(.Move { x: cx, y: cy })
-        segs.push(.Line { x: outer.0, y: outer.1 })
-        if full {
-            let far = point(cx, cy, r1, a0 + std.f64.PI)
-            segs.push(.Arc { rx: r1, ry: r1, large: false, sweep: true, x: far.0, y: far.1 })
-            segs.push(.Arc { rx: r1, ry: r1, large: false, sweep: true, x: outer.0, y: outer.1 })
-        } else {
-            let end = point(cx, cy, r1, a0 + span)
-            segs.push(.Arc { rx: r1, ry: r1, large, sweep: true, x: end.0, y: end.1 })
-        }
-        segs.push(.Close)
-        return segs
-    }
-    let outer = point(cx, cy, r1, a0)
-    let inner = point(cx, cy, r0, a0)
-    if full {
-        let outer_far = point(cx, cy, r1, a0 + std.f64.PI)
-        let inner_far = point(cx, cy, r0, a0 + std.f64.PI)
-        segs.push(.Move { x: cx, y: cy })
-        segs.push(.Move { x: outer.0, y: outer.1 })
-        segs.push(.Arc { rx: r1, ry: r1, large: false, sweep: true, x: outer_far.0, y: outer_far.1 })
-        segs.push(.Arc { rx: r1, ry: r1, large: false, sweep: true, x: outer.0, y: outer.1 })
-        segs.push(.Line { x: inner.0, y: inner.1 })
-        segs.push(.Arc { rx: r0, ry: r0, large: false, sweep: false, x: inner_far.0, y: inner_far.1 })
-        segs.push(.Arc { rx: r0, ry: r0, large: false, sweep: false, x: inner.0, y: inner.1 })
-    } else {
-        let outer_end = point(cx, cy, r1, a0 + span)
-        let inner_end = point(cx, cy, r0, a0 + span)
-        segs.push(.Move { x: cx, y: cy })
-        segs.push(.Move { x: inner.0, y: inner.1 })
-        segs.push(.Line { x: outer.0, y: outer.1 })
-        segs.push(.Arc { rx: r1, ry: r1, large, sweep: true, x: outer_end.0, y: outer_end.1 })
-        segs.push(.Line { x: inner_end.0, y: inner_end.1 })
-        segs.push(.Arc { rx: r0, ry: r0, large, sweep: false, x: inner.0, y: inner.1 })
-    }
-    segs.push(.Close)
-    segs
-}
-
-/// How many pairs of neighbouring categories share one of the colours.
-priv fn shared_pairs(n: u64) -> u64 {
-    if n < 2 { return 0 }
-    let count: u64 = 0
-    for i in 0..n {
-        let j = if i + 1 == n { 0 } else { i + 1 }
-        if i % COLOURS == j % COLOURS { count += 1 }
-    }
-    count
-}
-
 pub fn draw_pie<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
     let donut = c.form == .Donut
     let name = if donut { "Donut Chart" } else { "Pie Chart" }
@@ -82,24 +20,33 @@ pub fn draw_pie<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>
             fail .Invalid { message: "$name cannot draw the negative value ${shown(v.value)} for \"${names[v.category]}\"." }
         }
     }
+    let notes = t.notes.clone()
+    if c.y.title_given { note_title(mut notes, "size", c.y.title, name) }
     let r = plot.RoundRequest {
         kind: if donut { "donut-chart" } else { "pie-chart" },
         title: c.title.clone(), key_title: c.x.title.clone(), keys: names.clone(),
         width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
     }
     let p = plot.round_frame(r, m)
-    let notes = t.notes.clone()
     for n in p.notes { notes.push(n.clone()) }
-
-    let inner = if donut { HOLE } else { 0.0 }
-    if c.inner_radius is .Some(v) { inner = v }
-    let cap = p.radius * 0.9
-    if inner > cap {
-        if c.inner_radius is .Some(_) {
-            notes.push("The hole is kept at 90% of the radius, smaller than the innerRadius asked for.")
-        }
-        inner = cap
+    if 2.0 * p.radius < 0.25 * p.scene.height {
+        notes.push("The circle leaves little room for the data. A larger baseSize or canvasSize would help.")
     }
+
+    let asked = match c.inner_radius {
+        .Some(v) => v,
+        .None => if donut { HOLE } else { 0.0 },
+    }
+    let cap = p.radius * 0.9
+    let inner = std.f64.min(asked, cap)
+    if asked > cap {
+        notes.push("The hole is kept at 90% of the radius, smaller than the innerRadius asked for.")
+    }
+    let hole = if inner > 0.0 && svg_round(inner) <= 0.0 { false } else { inner > 0.0 }
+    if inner > 0.0 && !hole {
+        notes.push("The hole is too small to see, so the slices meet at the centre.")
+    }
+    let r0 = if hole { inner } else { 0.0 }
 
     let total = 0.0
     let (zeros, max) = (0u64, 0.0f64)
@@ -108,6 +55,7 @@ pub fn draw_pie<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>
         else { total += v.value; max = std.f64.max(max, v.value) }
     }
     let hidden = zeros
+    let kept: Vec<u64> = []
     p.scene.open(scene.Group { class: "slices" })
     if total > 0.0 {
         let start = -std.f64.HALF_PI
@@ -117,13 +65,17 @@ pub fn draw_pie<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>
             let a0 = start + done / total * TAU
             let a1 = start + (done + v.value) / total * TAU
             let span = a1 - a0
-            let segs = slice_path(p.cx, p.cy, inner, p.radius, a0, span)
+            if slice_extent(r0, p.radius, span) < VISIBLE {
+                hidden += 1
+                done += v.value
+                continue
+            }
+            let segs = slice_path(p.cx, p.cy, r0, p.radius, a0, span)
             let k = v.category
             p.scene.open(scene.Group { class: "slice", id: names[k].clone() })
             p.scene.shape(scene.Shape { geom: .Path { segs }, fill: .Series(k.to_u32()) })
             p.scene.close()
-            let radial = if inner > 0.0 { p.radius - inner } else { p.radius }
-            if std.f64.min(radial, span * p.radius) < VISIBLE { hidden += 1 }
+            kept.push(k)
             done += v.value
         }
     }
@@ -135,7 +87,7 @@ pub fn draw_pie<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>
     if names.len() > COLOURS {
         notes.push("There are ${names.len()} slices but $COLOURS colours, so some slices share one.")
     }
-    let pairs = shared_pairs(names.len())
+    let pairs = touching_pairs(kept)
     if pairs > 0 { notes.push("$pairs neighbouring slices share a colour.") }
     if hidden > 0 {
         notes.push("$hidden ${if hidden == 1 { "slice is" } else { "slices are" }} zero or too thin to see.")

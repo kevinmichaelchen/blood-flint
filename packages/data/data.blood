@@ -228,9 +228,14 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     }
 
     let notes: Vec<str> = []
-    if empty > 0 { notes.push("${rows_are(empty)} without a value for ${chart.y.field} ${if chart.form != .Scatter { "left a gap" } else if empty == 1 { "is left out" } else { "are left out" }}.") }
+    let round = chart.form is .Pie | .Donut | .Rose | .Radar
+    if empty > 0 {
+        let gone = if round { if empty == 1 { "is left out" } else { "are left out" } } else if chart.form != .Scatter { "left a gap" } else if empty == 1 { "is left out" } else { "are left out" }
+        notes.push("${rows_are(empty)} without a value for ${chart.y.field} $gone.")
+    }
     if repeated > 0 && chart.y.aggregate is .None {
-        notes.push("$repeated of the ${if chart.form is .Line | .Area { "points" } else { "bars" }} ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
+        let noun = if chart.form is .Line | .Area | .Radar { "points" } else if chart.form is .Pie | .Donut { "slices" } else if chart.form is .Rose { "wedges" } else { "bars" }
+        notes.push("$repeated of the $noun ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
     }
     Table { categories, series, values, gaps, notes }
 }
