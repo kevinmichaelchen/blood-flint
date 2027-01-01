@@ -1,0 +1,177 @@
+/// Checks for area charts. Slices through the drawing at many places are compared with the data.
+namespace audit
+
+/// Where to cut between two categories, as shares of the way.
+priv const CUTS: [f64; 5] = [0.001, 0.21, 0.5, 0.83, 0.999]
+/// How far, in px, the place of a category can be off when read from the labels.
+priv const OFF: f64 = 0.001
+
+/// A series from one of its values to the next, with the places of both.
+@derive(Copy)
+priv struct Span { series: u64, x0: f64, v0: f64, x1: f64, v1: f64 }
+
+fn Span.at(s: Span, x: f64) -> f64 { s.v0 + (s.v1 - s.v0) * ((x - s.x0) / (s.x1 - s.x0)) }
+
+/// How many pixels high `v` is.
+fn Axis.px(x: Axis, v: f64) -> f64 { if x.each > 0.0 { std.f64.abs(v) / x.each } else { 0.0 } }
+
+/// The upper and lower side of a shape, or the other way round, each from left to right.
+priv struct Sides { there: Vec<(f64, f64)>, back: Vec<(f64, f64)> }
+
+/// The height of a side at `x`.
+priv fn height_at(side: Vec<(f64, f64)>, x: f64) -> f64 {
+    let (lo, hi) = (0u64, side.len())
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if side[mid].0 <= x { lo = mid } else { hi = mid }
+    }
+    if lo + 1 == side.len() { return side[lo].1 }
+    let ((xa, ya), (xb, yb)) = (side[lo], side[lo + 1])
+    ya + (yb - ya) * ((x - xa) / (xb - xa))
+}
+
+/// Cuts an outline at its right end. None unless it goes there and back without turning round.
+priv fn sides(part: Vec<(f64, f64)>) -> Option<Sides> {
+    let end = 0.0
+    for i in 0..part.len() { if i == 0 || part[i].0 > end { end = part[i].0 } }
+    let s = Sides { there: [], back: [] }
+    let i: u64 = 0
+    while i < part.len() && part[i].0 < end { s.there.push(part[i]); i += 1 }
+    if i + 1 >= part.len() { return .None }
+    // The first corner at the end belongs to one side and the last to the other.
+    s.there.push(part[i])
+    while i + 1 < part.len() && part[i + 1].0 == end { i += 1 }
+    while i < part.len() { s.back.push(part[i]); i += 1 }
+    s.back.reverse()
+    for k in 1..s.there.len() { if s.there[k].0 < s.there[k - 1].0 { return .None } }
+    for k in 1..s.back.len() { if s.back[k].0 < s.back[k - 1].0 { return .None } }
+    if s.there[0].0 != s.back[0].0 { return .None }
+    .Some(s)
+}
+
+/// How many areas a note speaks of, and whether one says so.
+priv fn counted(notes: Vec<str>, n: u64, what: str) -> bool {
+    for note in notes { if note.starts_with("$n $what") { return true } }
+    n == 0
+}
+
+fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+    let known = places(mut a, t, seen, notes)
+    let plot = plot_area(seen)
+    keep_out(mut a, seen, plot)
+    let at: Vec<f64> = []
+    // Without any label the only category can be anywhere, and its boxes say where.
+    for p in known { at.push(p ?? for l in seen.areas { if !l.boxes.is_empty() { break l.boxes[0].x + l.boxes[0].w / 2.0 } } else { 0.0 }) }
+
+    // The unbroken runs of each series.
+    let runs: Vec<Vec<Vec<(u64, f64)>>> = []
+    let holes: Vec<Vec<u64>> = []
+    for _ in 0..std.num.max(t.series.len(), 1) { runs.push([]); holes.push([]) }
+    for (c, s) in t.gaps { holes[s].push(c) }
+    let passed = Vec.filled<u64>(runs.len(), 0)
+    let lost: u64 = 0
+    for v in t.values {
+        if v.category >= at.len() { lost += 1; continue }
+        let s = v.series
+        let broken = runs[s].is_empty()
+        while passed[s] < holes[s].len() && holes[s][passed[s]] < v.category { passed[s] += 1; broken = true }
+        if broken { runs[s].push([]) }
+        let n = runs[s].len() - 1
+        runs[s][n].push((v.category, v.value))
+    }
+    if lost > 0 && !noted(notes, "$lost of the values") { a.add(.Areas, "$lost values have no place, with no note") }
+
+    // Each series has one area, with a shape for each run and a box for each lone value.
+    let shapes: Vec<Vec<Sides>> = []
+    let over: Vec<Vec<Span>> = []
+    let alone: Vec<Vec<(u64, f64, scene.Rect)>> = []
+    for _ in at { over.push([]); alone.push([]) }
+    let (next, thin, filled) = (0u64, 0u64, 0u64)
+    for s in 0..runs.len() {
+        shapes.push([])
+        if runs[s].is_empty() { continue }
+        let name = if t.series.is_empty() { "" } else { t.series[s].clone() }
+        if next >= seen.areas.len() || seen.areas[next].name != name { a.add(.Areas, "the series \"$name\" has no area in its place"); return }
+        let drawn = seen.areas[next]
+        next += 1
+        let (parts, boxes) = (0u64, 0u64)
+        let most = 0.0
+        for run in runs[s] {
+            if run.len() == 1 {
+                if boxes < drawn.boxes.len() { alone[run[0].0].push((s, run[0].1, drawn.boxes[boxes])) }
+                boxes += 1
+                most = std.f64.max(most, axis.px(run[0].1))
+                continue
+            }
+            let (x0, x1) = (at[run[0].0], at[run[run.len() - 1].0])
+            if parts < drawn.parts.len() {
+                let .Some(shape) = sides(drawn.parts[parts]) else { a.add(.Areas, "the area \"$name\" turns back"); return }
+                let (l, r) = (shape.there[0].0, shape.there[shape.there.len() - 1].0)
+                if std.f64.abs(l - x0) > 0.05 || std.f64.abs(r - x1) > 0.05 { a.add(.Areas, "the area \"$name\" goes from $l to $r, not $x0 to $x1"); return }
+                shapes[s].push(move shape)
+            }
+            parts += 1
+            let high = axis.px(run[0].1)
+            for i in 1..run.len() {
+                let (c, v) = run[i - 1]
+                let (d, w) = run[i]
+                high = std.f64.max(high, axis.px(w))
+                filled += d - c - 1
+                for k in c..d { over[k].push(Span { series: s, x0: at[c], v0: v, x1: at[d], v1: w }) }
+            }
+            most = std.f64.max(most, std.f64.min(high, x1 - x0))
+        }
+        if parts != drawn.parts.len() || boxes != drawn.boxes.len() { a.add(.Areas, "the area \"$name\" has ${drawn.parts.len()} shapes and ${drawn.boxes.len()} boxes, not $parts and $boxes"); return }
+        if most < 1.0 { thin += 1 }
+    }
+    if next != seen.areas.len() { a.add(.Areas, "$next series but ${seen.areas.len()} areas") }
+    if !counted(notes, filled, "missing value") { a.add(.Areas, "$filled values are estimated, with no note") }
+    if !counted(notes, thin, "area") { a.add(.Areas, "$thin areas are too thin to see, with no note") }
+    let room = plot.grow(1.0 + SLACK)
+    for l in seen.areas {
+        for part in l.parts { for (x, y) in part { if !room.contains(x, y) || y < plot.y - SLACK || y > plot.bottom() + SLACK { a.add(.Areas, "the area ${l.name} leaves the plot"); return } } }
+        for b in l.boxes { if b.x < room.x || b.right() > room.right() || b.y < plot.y - SLACK || b.bottom() > plot.bottom() + SLACK { a.add(.Areas, "the area ${l.name} leaves the plot"); return } }
+    }
+
+    // Spans come by series, so each stack is in the order of the legend.
+    let part = Vec.filled<u64>(runs.len(), 0)
+    for c in 0..at.len() {
+        let (up, down) = (0.0f64, 0.0f64)
+        for side in [c, c + 1] {
+            if side == 0 { continue }
+            let (high, low) = (0.0f64, 0.0f64)
+            for s in over[side - 1] { let v = s.at(at[c]); if v < 0.0 { low += v } else { high += v } }
+            up = std.f64.max(up, high)
+            down = std.f64.min(down, low)
+        }
+        for (s, v, b) in alone[c] {
+            let from = if v < 0.0 { down } else { up }
+            if v < 0.0 { down += v } else { up += v }
+            let (y0, y1) = (axis.y_of(from), axis.y_of(from + v))
+            if std.f64.abs(b.y - std.f64.min(y0, y1)) > SLACK || std.f64.abs(b.bottom() - std.f64.max(y0, y1)) > SLACK { a.add(.Areas, "the lone value $v of series $s goes from ${b.y} to ${b.bottom()}, not $y0 to $y1"); return }
+            if std.f64.abs(b.x + b.w / 2.0 - at[c]) > 0.05 || b.w != 2.0 { a.add(.Areas, "the lone value $v of series $s is not at its category"); return }
+        }
+        if over[c].is_empty() { continue }
+        for cut in CUTS {
+            let x = at[c] + (at[c + 1] - at[c]) * cut
+            // Too close to a step to tell which side it is on.
+            if x - at[c] < OFF || at[c + 1] - x < OFF { continue }
+            let (high, low, steep) = (0.0f64, 0.0f64, 0.0f64)
+            for s in over[c] {
+                let v = s.at(x)
+                let from = if v < 0.0 { low } else { high }
+                if v < 0.0 { low += v } else { high += v }
+                let slope = axis.px(s.v1 - s.v0) / (s.x1 - s.x0)
+                steep += slope
+                while part[s.series] + 1 < shapes[s.series].len() && shapes[s.series][part[s.series] + 1].there[0].0 <= x { part[s.series] += 1 }
+                // Where it crosses zero it has no height, and can be on either side.
+                if axis.px(v) < OFF * slope { continue }
+                let shape = shapes[s.series][part[s.series]]
+                let (y0, y1) = (height_at(shape.there, x), height_at(shape.back, x))
+                let (w0, w1) = (axis.y_of(from), axis.y_of(from + v))
+                let slack = SLACK + OFF * steep
+                if std.f64.abs(std.f64.min(y0, y1) - std.f64.min(w0, w1)) > slack || std.f64.abs(std.f64.max(y0, y1) - std.f64.max(w0, w1)) > slack { a.add(.Areas, "at $x series ${s.series} goes from $y0 to $y1, not $w0 to $w1"); return }
+            }
+        }
+    }
+}

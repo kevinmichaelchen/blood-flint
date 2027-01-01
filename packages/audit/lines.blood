@@ -41,7 +41,10 @@ fn places(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) -> Vec<Opt
     } else {
         let right = told.is_empty() || all.len() != 1 || std.f64.abs(told[0].0 - all[0]) <= 1.0e-8 * std.f64.abs(all[0])
         if !right { a.add(.Names, "the label along x is not ${all[0]}") }
-        for _ in all { out.push(if told.len() == 1 && all.len() == 1 { .Some(told[0].1) } else { .None }) }
+        // With one label or none there is a note, and the ends are still 8 px inside the plot.
+        let (_, x0, x1) = seen.grid[0]
+        let n = all.len()
+        for v in all { out.push(if n > 1 { .Some(x0 + 8.0 + (x1 - x0 - 16.0) * ((v - all[0]) / (all[n - 1] - all[0]))) } else if told.len() == 1 { .Some(told[0].1) } else { .None }) }
     }
     out
 }

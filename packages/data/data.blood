@@ -23,6 +23,11 @@ pub fn Labels.len(l: Labels) -> u64 {
     match l { .Names(names) => names.len(), .Dates { moments, undated } => moments.len() + if undated { 1 } else { 0 }, .Numbers { values, missing } => values.len() + if missing { 1 } else { 0 } }
 }
 
+/// Where a placed category is along the axis, in the units of the data. Names are one apart.
+pub fn Labels.position(l: Labels, i: u64) -> f64 {
+    match l { .Names(_) => i.to_f64(), .Dates { moments, .. } => moments[i].seconds.to_f64(), .Numbers { values, .. } => values[i] }
+}
+
 @derive(Copy, Eq, Show)
 pub struct Value { pub category: u64, pub series: u64, pub value: f64 }
 
@@ -152,7 +157,7 @@ priv fn any_number(cells: Vec<spec.Cell>) -> bool {
 priv fn rows_are(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
 
 pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
-    let along = chart.form is .Line | .Scatter
+    let along = chart.form is .Line | .Area | .Scatter
     if chart.x.kind == .Some(.Measure) && !along {
         fail .Unsupported { names: ["horizontal bars, or a number on both axes (chart_spec.encodings.x is a measure)"] }
     }
@@ -225,7 +230,7 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     let notes: Vec<str> = []
     if empty > 0 { notes.push("${rows_are(empty)} without a value for ${chart.y.field} ${if chart.form != .Scatter { "left a gap" } else if empty == 1 { "is left out" } else { "are left out" }}.") }
     if repeated > 0 && chart.y.aggregate is .None {
-        notes.push("$repeated of the ${if chart.form == .Line { "points" } else { "bars" }} ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
+        notes.push("$repeated of the ${if chart.form is .Line | .Area { "points" } else { "bars" }} ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
     }
     Table { categories, series, values, gaps, notes }
 }
