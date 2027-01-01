@@ -17,7 +17,7 @@ It is for static charts in reports, docs and CI. It is not a full Flint replacem
 | 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Done for bars: the data gets 152 px of height there, and 151 in Flint |
 | 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 8 of 39: five bar types in 123 lines together, lines in 80, scatter plots in 36, and areas in 147, well past the target |
 | 5 | **A million rows in under 100 ms** | Measured from spec to SVG | The limit is 100,000 rows |
-| 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | Not started |
+| 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | [Works](../README.md#in-the-browser). A first visit is 145 KB with Brotli. How fast it redraws is not measured yet |
 
 These are targets, not claims, and goal 4 is the least certain. "No broken charts" means checked for every case up to a stated size, not a mathematical proof.
 
@@ -121,7 +121,8 @@ Some types need more than a mark. Gantt, Bullet and Bar Table run sideways, whic
 | `flint` | Picks the chart type, returns SVG | First |
 | `audit` | Checks a finished drawing against its data. Used by tests and `--check`, never to draw | With goal 1 |
 | `cli` | Command-line tool | First |
-| `theme`, `box`, `heatmap`, `web` | | Only if the first chart proves itself |
+| `web` | The renderer as WebAssembly, and a page with an editor | With goal 6 |
+| `theme`, `box`, `heatmap` | | Only if the first chart proves itself |
 
 `scene` comes from `packages/scene` in blood-pele, as a Git dependency pinned to a tag:
 

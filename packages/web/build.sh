@@ -15,7 +15,7 @@ out=dist/web
 mkdir -p "$out"
 rm -rf "$out/examples"
 mkdir "$out/examples"
-scripts/turn.py heavy blood build web --target wasm32-unknown-unknown --emit cdylib --release --opt z --lto full -o "$out/flint.wasm"
+scripts/turn.py light blood build web --target wasm32-unknown-unknown --emit cdylib --release --opt z --lto full -o "$out/flint.wasm"
 cp packages/web/flint.js packages/web/page/* "$out/"
 cp examples/*.json "$out/examples/"
 node --input-type=module - "$out" <<'JS'
