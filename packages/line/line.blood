@@ -1,0 +1,100 @@
+/// Line charts: one line for each series, through its values in order.
+namespace line
+
+/// Half the width of a dot. A value with no neighbour has no line, so it gets a dot.
+priv const DOT: f64 = 3.0
+/// Lines closer than this everywhere look like one.
+priv const SAME: f64 = 0.5
+
+/// A point of a line. `breaks` when nothing joins it to the one before.
+@derive(Copy)
+priv struct Point { category: u64, value: f64, breaks: bool, x: f64 = 0.0, y: f64 = 0.0 }
+
+/// The points of each series in order. A row without a value breaks the line, as a missing row
+/// does not: series are often measured at different times.
+priv fn points(t: data.Table, count: u64) -> Vec<Vec<Point>> {
+    let out: Vec<Vec<Point>> = []
+    for _ in 0..std.num.max(t.series.len(), 1) { out.push([]) }
+    let gap = Vec.filled<Option<u64>>(out.len(), .None)
+    let g: u64 = 0
+    for v in t.values {
+        if v.category >= count { continue }
+        while g < t.gaps.len() && t.gaps[g].0 < v.category { gap[t.gaps[g].1] = .Some(t.gaps[g].0); g += 1 }
+        let n = out[v.series].len()
+        let breaks = n == 0 || (gap[v.series] is .Some(c) && c > out[v.series][n - 1].category)
+        out[v.series].push(Point { category: v.category, value: v.value, breaks })
+    }
+    out
+}
+
+/// How many points are joined to the one before.
+priv fn joined(line: Vec<Point>) -> u64 {
+    let n: u64 = 0
+    for p in line { if !p.breaks { n += 1 } }
+    n
+}
+
+/// Whether two lines look like one.
+priv fn alike(a: Vec<Point>, b: Vec<Point>) -> bool {
+    if a.len() != b.len() || a.is_empty() { return false }
+    for i in 0..a.len() { if a[i].category != b[i].category || a[i].breaks != b[i].breaks || std.f64.abs(a[i].y - b[i].y) > SAME { return false } }
+    true
+}
+
+priv fn draw_line(mut s: scene.Scene, name: str, series: u64, line: Vec<Point>) {
+    s.open(scene.Group { class: "line", id: name.clone() })
+    let segs: Vec<scene.Seg> = []
+    let dots: Vec<Point> = []
+    for i in 0..line.len() {
+        let p = line[i]
+        if p.breaks && (i + 1 == line.len() || line[i + 1].breaks) { dots.push(p) }
+        else if p.breaks { segs.push(.Move { x: p.x, y: p.y }) }
+        else { segs.push(.Line { x: p.x, y: p.y }) }
+    }
+    let paint = scene.Paint.Series(series.to_u32())
+    if !segs.is_empty() { s.shape(scene.Shape { geom: .Path { segs }, stroke: paint, width: 2.0 }) }
+    for p in dots { s.shape(scene.Shape { geom: .Ellipse { cx: p.x, cy: p.y, rx: DOT, ry: DOT }, fill: paint }) }
+    s.close()
+}
+
+pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.group(c)?
+    plot.check_limits(t, "points", spec.MAX_ROWS)?
+    // A row without a date has no place in time.
+    let count = match t.categories { .Names(names) => names.len(), .Dates { moments, .. } => moments.len() }
+    let lines = points(t, count)
+    let (low, high) = (0.0f64, 0.0f64)
+    let kept: u64 = 0
+    for line in lines { for p in line { low = std.f64.min(low, p.value); high = std.f64.max(high, p.value); kept += 1 } }
+    let r = plot.request(c, t, "line-chart", low, high)
+    r.timed = true
+    let p = plot.frame(r, m)
+    plot.describe(mut p, "Line chart", t, low, high)
+    for line in mut lines { for q in mut line {
+        q.x = if t.categories is .Dates { moments, .. } && p.time is .Some(time) { time.place(moments[q.category].seconds) } else { p.band.middle(q.category) }
+        q.y = p.y_at(q.value)
+    } }
+
+    plot.baseline(mut p)
+    // Dots and short lines go on top, so that a long one cannot cover them.
+    let order: Vec<u64> = []
+    for i in 0..lines.len() { order.push(i) }
+    order.sort_by { (a: u64, b: u64) -> Ordering => joined(lines[b]).cmp(joined(lines[a])) }
+    p.scene.open(scene.Group { class: "lines" })
+    for i in order {
+        if !lines[i].is_empty() { draw_line(mut p.scene, if t.series.is_empty() { "" } else { t.series[i].clone() }, i, lines[i]) }
+    }
+    p.scene.close()
+    if kept == 0 { plot.no_data(mut p, m) }
+
+    let notes = plot.all_notes(t, p)
+    if t.values.len() > kept { notes.push("${t.values.len() - kept} of the values ${if t.values.len() - kept == 1 { "has" } else { "have" }} no date, so they are left out.") }
+    let hidden: u64 = 0
+    for i in 0..order.len() {
+        for j in i + 1..order.len() {
+            if alike(lines[order[i]], lines[order[j]]) { hidden += 1; break }
+        }
+    }
+    if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "line lies" } else { "lines lie" }} under another all the way, and cannot be seen.") }
+    (p.scene, notes)
+}

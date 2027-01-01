@@ -25,6 +25,8 @@ pub struct Table {
     pub series: Vec<str>
     /// Only what the rows hold, by category and then series. A missing value has no entry.
     pub values: Vec<Value>
+    /// The category and series of rows that hold no value, where no other row has one.
+    pub gaps: Vec<(u64, u64)>
     /// What a reader of the chart should know about rows that were changed or left out.
     pub notes: Vec<str>
 }
@@ -115,7 +117,7 @@ priv fn rows_are(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
 
 pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     if chart.x.kind == .Some(.Measure) {
-        fail .Unsupported { names: ["horizontal bars, or a number on both axes (chart_spec.encodings.x is a measure)"] }
+        fail .Unsupported { names: [if chart.form == .Line { "numbers on x (chart_spec.encodings.x is a measure)" } else { "horizontal bars, or a number on both axes (chart_spec.encodings.x is a measure)" }] }
     }
     let counting = chart.y.aggregate == .Some(.Count)
     if !counting && (chart.y.kind is .Some(.Name) | .Some(.Date)) {
@@ -147,13 +149,13 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     // pair is needed: that could be far larger than the input.
     let width = std.num.max(series.len(), 1)
     let found: Vec<(u64, f64)> = []
-    let empty: u64 = 0
+    let holes: Vec<u64> = []
     for i in 0..chart.rows {
         let v = 1.0
         if !counting {
             match chart.y.cells[i] {
                 .Number(n) => v = n,
-                .Missing => { empty += 1; continue }
+                .Missing => { holes.push(at[i] * width + of[i]); continue }
                 .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${chart.y.field} is not a number." },
             }
         }
@@ -173,10 +175,20 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
         values.push(Value { category: code / width, series: code % width, value: total })
     }
 
+    let gaps: Vec<(u64, u64)> = []
+    let empty = holes.len()
+    holes.sort_by { (a: u64, b: u64) -> Ordering => a.cmp(b) }
+    let k: u64 = 0
+    for h in 0..empty {
+        if h > 0 && holes[h] == holes[h - 1] { continue }
+        while k < found.len() && found[k].0 < holes[h] { k += 1 }
+        if k == found.len() || found[k].0 != holes[h] { gaps.push((holes[h] / width, holes[h] % width)) }
+    }
+
     let notes: Vec<str> = []
     if empty > 0 { notes.push("${rows_are(empty)} without a value for ${chart.y.field} left a gap.") }
     if repeated > 0 && chart.y.aggregate is .None {
-        notes.push("$repeated of the bars ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
+        notes.push("$repeated of the ${if chart.form == .Line { "points" } else { "bars" }} ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
     }
-    Table { categories, series, values, notes }
+    Table { categories, series, values, gaps, notes }
 }

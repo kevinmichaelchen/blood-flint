@@ -3,8 +3,6 @@ namespace bar
 
 /// More bars than this cannot be told apart at any size this tool draws.
 pub const MAX_BARS: u64 = 5_000
-/// The colours in `scene` start again after this many.
-priv const COLOURS: u64 = 8
 /// Wider than this, a few bars look like blocks.
 priv const WIDEST: f64 = 56.0
 /// The least a bar reaches from zero, so that it can be seen.
@@ -44,14 +42,6 @@ priv fn category_name(l: data.Labels, i: u64) -> str {
     }
 }
 
-priv fn describe(name: str, t: data.Table, low: f64, high: f64) -> str {
-    if t.values.is_empty() { return "$name with no values." }
-    let (a, b) = ("", "")
-    std.text.push_f64_trimmed(mut a, low, 6)
-    std.text.push_f64_trimmed(mut b, high, 6)
-    "$name. Categories: ${t.categories.len()}. Series: ${std.num.max(t.series.len(), 1)}. Values from $a to $b."
-}
-
 priv fn place(p: plot.Plot, s: Span, slots: u64, width: f64) -> scene.Rect {
     let x = p.band.middle(s.category) + (s.slot.to_f64() - slots.to_f64() / 2.0) * width
     let (a, b) = (p.y_at(s.from), p.y_at(s.to))
@@ -66,20 +56,15 @@ priv fn place(p: plot.Plot, s: Span, slots: u64, width: f64) -> scene.Rect {
 /// Draws the spans that `form` makes of the chart's data, with everything around them.
 pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
     let t = data.group(c)?
-    for (what, n) in [("bars", t.values.len()), ("categories", t.categories.len()), ("series", t.series.len())] {
-        if n > MAX_BARS { fail .Limit { what: what.clone(), max: MAX_BARS } }
-    }
+    plot.check_limits(t, "bars", MAX_BARS)?
+    if t.categories.len() > MAX_BARS { fail .Limit { what: "categories", max: MAX_BARS } }
     let f = form(t)
     let (low, high) = (0.0f64, 0.0f64)
     for s in f.spans { low = std.f64.min(low, std.f64.min(s.from, s.to)); high = std.f64.max(high, std.f64.max(s.from, s.to)) }
-    let p = plot.frame(plot.Request {
-        kind: f.kind.clone(), title: c.title.clone(), x_title: c.x.title.clone(), y_title: c.y.title.clone(),
-        key_title: if c.group is .Some(g) { g.title.clone() } else { "" },
-        keys: t.series.clone(), categories: t.categories.clone(),
-        low, high, whole: c.y.aggregate == .Some(.Count), lanes: f.slots,
-        width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
-    }, m)
-    p.scene.descr = .Some(describe(f.name, t, low, high))
+    let r = plot.request(c, t, f.kind, low, high)
+    r.lanes = f.slots
+    let p = plot.frame(r, m)
+    plot.describe(mut p, f.name, t, low, high)
 
     let width = std.f64.min(p.band.part() * 0.8 / f.slots.to_f64(), WIDEST)
     let thin: u64 = 0
@@ -96,14 +81,9 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     }
     p.scene.close()
     plot.baseline(mut p)
-    if f.spans.is_empty() {
-        let l = scene.layout("No data", plot.LABEL, .None, false, m)
-        plot.put(mut p.scene, l, p.area.x + p.area.w / 2.0, p.area.y + p.area.h / 2.0, .Middle, .Muted, "empty")
-    }
+    if f.spans.is_empty() { plot.no_data(mut p, m) }
 
-    let notes = t.notes.clone()
-    for n in p.notes { notes.push(n.clone()) }
-    if t.series.len() > COLOURS { notes.push("There are ${t.series.len()} series but $COLOURS colours, so some series share one.") }
+    let notes = plot.all_notes(t, p)
     if width < 1.0 && !f.spans.is_empty() { notes.push("The bars are thinner than a pixel. A larger baseSize or canvasSize would help.") }
     if thin > 0 { notes.push("$thin ${if thin == 1 { "part of the stacks is" } else { "parts of the stacks are" }} zero or too thin to see.") }
     (p.scene, notes)

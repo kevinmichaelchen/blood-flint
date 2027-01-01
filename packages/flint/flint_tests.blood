@@ -141,8 +141,8 @@ test "any chart passes the checks" (seed: u64, mut random: std.Tape) {
         rows.push("{\"d\":null,\"g\":null,\"v\":0}")
         let text = example(std.text.join(rows, ","), ",\"title\":${std.json.encode(random_label(mut random))}")
         if !dated { text = text.replace("\"d\":\"Date\"", "\"d\":\"Category\"") }
-        let form = random.pick(3)
-        if form > 0 { text = text.replace("Grouped Bar Chart", if form == 1 { "Bar Chart" } else { "Stacked Bar Chart" }).replace("\"group\":", "\"color\":") }
+        let form = random.pick(5)
+        if form > 0 { text = text.replace("Grouped Bar Chart", if form == 1 { "Bar Chart" } else if form == 2 { "Stacked Bar Chart" } else { "Line Chart" }).replace("\"group\":", "\"color\":") }
         let w = 160.0 + random.pick(700).to_f64()
         let d = drawn(text, .Some(w))?
         let faults = check(d)?
@@ -169,6 +169,8 @@ test "a damaged spec never traps" {
 
 priv fn stacked(rows: str) -> str { example(rows).replace("Grouped Bar Chart", "Stacked Bar Chart").replace("\"group\":", "\"color\":") }
 
+priv fn lines(rows: str) -> str { example(rows).replace("Grouped Bar Chart", "Line Chart").replace("\"group\":", "\"color\":") }
+
 priv fn row(g: str, v: str) -> str { "{\"d\":\"2026-01-31\",\"g\":\"$g\",\"v\":$v}" }
 
 test "a stack puts each part on the one before, and negative ones below zero" {
@@ -188,4 +190,29 @@ test "a bar chart with a colour is a stacked one, as in Flint" {
     assert bars(drawn(plain)?) == bars(drawn(stacked(MIXED))?)
     let bad = spec.parse(example(MIXED).replace("Grouped Bar Chart", "Bar Chart")) catch { e => { assert e.message() == "Not supported: chart_spec.encodings.group"; return } }
     assert bad.rows == 0
+}
+
+/// The path and dots of each line.
+priv fn traces(d: Drawing) -> Vec<audit.Trace> {
+    let seen = audit.read(d.scene)
+    let out: Vec<audit.Trace> = []
+    for l in seen.lines { out.push(audit.Trace { name: l.name.clone(), paint: l.paint, parts: l.parts.clone() }) }
+    out
+}
+
+test "dates on a line are as far apart as they are in time" {
+    let d = drawn(lines("{\"d\":\"2026-01-01\",\"g\":\"a\",\"v\":1},{\"d\":\"2026-01-02\",\"g\":\"a\",\"v\":2},{\"d\":\"2026-01-11\",\"g\":\"a\",\"v\":3}"))?
+    assert check(d)?.is_empty()
+    let p = traces(d)[0].parts[0]
+    assert p.len() == 3 && std.f64.abs((p[2].0 - p[0].0) - 10.0 * (p[1].0 - p[0].0)) < 0.001
+}
+
+priv fn at(day: u64, g: str, v: str) -> str { "{\"d\":\"2026-01-0$day\",\"g\":\"$g\",\"v\":$v}" }
+
+test "only a row without a value breaks a line, and a lone value gets a dot" {
+    let d = drawn(lines("${at(1, "a", "1")},${at(2, "a", "2")},${at(3, "a", "null")},${at(4, "a", "3")},${at(1, "b", "1")},${at(3, "b", "2")}"))?
+    assert check(d)?.is_empty()
+    let t = traces(d)
+    assert t[0].name == "a" && t[0].parts.len() == 2 && t[0].parts[1].len() == 1
+    assert t[1].name == "b" && t[1].parts.len() == 1 && t[1].parts[0].len() == 2
 }

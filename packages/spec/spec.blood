@@ -5,7 +5,7 @@ pub const MAX_INPUT: u64 = 16_777_216
 /// Flint's own limits.
 pub const MAX_ROWS: u64 = 100_000
 pub const MAX_SIDE: f64 = 4_000.0
-/// Narrower than this, the axis labels leave no room for bars.
+/// Narrower than this, the axis labels leave no room for the data.
 pub const MIN_SIDE: f64 = 160.0
 /// Keeps sums of every row, and the span of an axis, far from overflowing.
 priv const MAX_VALUE: f64 = 1.0e200
@@ -55,7 +55,7 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar }
+pub enum Form { Bar, GroupedBar, StackedBar, Line }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -63,6 +63,7 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Bar Chart" => .Some((.Bar, ["x", "y", "color"])),
         "Grouped Bar Chart" => .Some((.GroupedBar, ["x", "y", "group", "color"])),
         "Stacked Bar Chart" => .Some((.StackedBar, ["x", "y", "color"])),
+        "Line Chart" => .Some((.Line, ["x", "y", "color"])),
         _ => .None,
     }
 }

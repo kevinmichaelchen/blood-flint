@@ -5,7 +5,8 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     match c.form {
         .GroupedBar => draw_spans(c, grouped, m)?,
         .Bar => draw_spans(c, plain, m)?,
-        .StackedBar => draw_spans(c, stacked, m)?,
+        // `flint` sends no other form here.
+        _ => draw_spans(c, stacked, m)?,
     }
 }
 

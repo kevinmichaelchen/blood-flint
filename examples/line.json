@@ -1,0 +1,209 @@
+{
+ "data": {
+  "values": [
+   {
+    "date": "2026-01-01",
+    "price": 149.1,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-02",
+    "price": 150.2,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-03",
+    "price": 151.3,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-08",
+    "price": 155.9,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-09",
+    "price": 156.7,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-10",
+    "price": 157.3,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-15",
+    "price": 158.8,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-22",
+    "price": 156.4,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-23",
+    "price": 155.7,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-24",
+    "price": 155.0,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-31",
+    "price": 149.0,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-02-14",
+    "price": 144.8,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-02-28",
+    "price": 157.5,
+    "city": "Lisbon"
+   },
+   {
+    "date": "2026-01-01",
+    "price": 170.3,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-02",
+    "price": 169.7,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-03",
+    "price": 169.1,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-08",
+    "price": 166.5,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-15",
+    "price": 165.8,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-22",
+    "price": 169.1,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-23",
+    "price": 169.9,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-24",
+    "price": 170.7,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-31",
+    "price": 176.8,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-02-14",
+    "price": 183.1,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-02-28",
+    "price": 176.2,
+    "city": "Oslo"
+   },
+   {
+    "date": "2026-01-01",
+    "price": 132.7,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-02",
+    "price": 133.3,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-03",
+    "price": 134.0,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-08",
+    "price": 136.8,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-09",
+    "price": 137.3,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-10",
+    "price": 137.7,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-15",
+    "price": null,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-22",
+    "price": 137.9,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-23",
+    "price": 137.5,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-24",
+    "price": 137.2,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-01-31",
+    "price": 134.2,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-02-14",
+    "price": 132.6,
+    "city": "Nairobi"
+   },
+   {
+    "date": "2026-02-28",
+    "price": 140.4,
+    "city": "Nairobi"
+   }
+  ]
+ },
+ "semantic_types": {
+  "date": "Date",
+  "price": "Price",
+  "city": "City"
+ },
+ "chart_spec": {
+  "chartType": "Line Chart",
+  "title": "Average nightly room price, by city",
+  "encodings": {
+   "x": "date",
+   "y": "price",
+   "color": "city"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 320
+  }
+ }
+}

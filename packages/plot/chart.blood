@@ -1,0 +1,47 @@
+/// What every chart type says in the same way.
+namespace plot
+
+/// More names than this cannot be told apart at any size this tool draws.
+pub const MAX_NAMES: u64 = 5_000
+/// The colours in `scene` start again after this many.
+priv const COLOURS: u64 = 8
+
+/// A request with everything that comes straight from the spec and the table.
+pub fn request(c: spec.Chart, t: data.Table, kind: str, low: f64, high: f64) -> Request {
+    Request {
+        kind: kind.clone(), title: c.title.clone(), x_title: c.x.title.clone(), y_title: c.y.title.clone(),
+        key_title: if c.group is .Some(g) { g.title.clone() } else { "" },
+        keys: t.series.clone(), categories: t.categories.clone(),
+        low, high, whole: c.y.aggregate == .Some(.Count),
+        width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
+    }
+}
+
+pub fn check_limits(t: data.Table, marks: str, most: u64) fails { spec.Error } {
+    if t.values.len() > most { fail .Limit { what: marks.clone(), max: most } }
+    if t.series.len() > MAX_NAMES { fail .Limit { what: "series", max: MAX_NAMES } }
+    if t.categories is .Names(names) && names.len() > MAX_NAMES { fail .Limit { what: "categories", max: MAX_NAMES } }
+}
+
+/// The description for readers who cannot see the chart.
+pub fn describe(mut p: Plot, name: str, t: data.Table, low: f64, high: f64) {
+    if t.values.is_empty() { p.scene.descr = .Some("$name with no values."); return }
+    let (a, b) = ("", "")
+    std.text.push_f64_trimmed(mut a, low, 6)
+    std.text.push_f64_trimmed(mut b, high, 6)
+    p.scene.descr = .Some("$name. Categories: ${t.categories.len()}. Series: ${std.num.max(t.series.len(), 1)}. Values from $a to $b.")
+}
+
+/// Says so in the middle of a plot that has nothing in it.
+pub fn no_data<M: scene.Measure>(mut p: Plot, m: M) {
+    let l = scene.layout("No data", LABEL, .None, false, m)
+    put(mut p.scene, l, p.area.x + p.area.w / 2.0, p.area.y + p.area.h / 2.0, .Middle, .Muted, "empty")
+}
+
+/// The notes on the data, then on the layout.
+pub fn all_notes(t: data.Table, p: Plot) -> Vec<str> {
+    let notes = t.notes.clone()
+    for n in p.notes { notes.push(n.clone()) }
+    if t.series.len() > COLOURS { notes.push("There are ${t.series.len()} series but $COLOURS colours, so some series share one.") }
+    notes
+}

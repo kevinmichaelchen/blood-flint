@@ -1,8 +1,8 @@
 # Comparison with Flint
 
-blood-flint against Flint 1.2.2, on the 13 specs in [`examples/`](../examples). Measured on 1 January 2027 on an Apple M1 Pro with macOS 27.2.1 and Node 26.13.1.
+blood-flint against Flint 1.2.2, on the 14 specs in [`examples/`](../examples). Measured on 1 January 2027 on an Apple M1 Pro with macOS 27.2.1 and Node 26.13.1.
 
-**In short:** blood-flint starts far faster and is far smaller. On the main example both drawings are free of faults. blood-flint copes better with long labels, little room, crowded axes and repeated rows. Flint draws 39 chart types, and blood-flint draws three.
+**In short:** blood-flint starts far faster and is far smaller. On the main example both drawings are free of faults. blood-flint copes better with long labels, little room, crowded axes and repeated rows. Flint draws 39 chart types, and blood-flint draws four.
 
 Flint can be run in two ways, and they differ:
 
@@ -27,13 +27,23 @@ No overlaps, clipped text or lost labels in either. The spec asks for a base siz
 |---|---|
 | ![](images/stacked.blood.svg) | ![](images/stacked.flint-cli.svg) |
 
+## Lines
+
+`examples/line.json`: uneven dates, one value missing for Nairobi, and two dates with no row for Oslo.
+
+| blood-flint, 560×340 | Flint, 614×438 |
+|---|---|
+| ![](images/line.blood.svg) | ![](images/line.flint-cli.svg) |
+
+Both space the dates by time, break the line at the missing value, join it across the missing rows, and keep zero on the axis. Flint labels 1 and 17 January and 1 and 15 February. blood-flint labels every Monday.
+
 ## Layout faults
 
 Overlaps, clipping and cut labels were measured in Chrome, with the fonts it really uses, and the pictures were then checked by eye.
 
 | Example | blood-flint | Flint |
 |---|---|---|
-| `revenue`, `stacked`, `plain`, `all-negative`, `large-amounts`, `one-row` | None | None |
+| `revenue`, `stacked`, `plain`, `line`, `all-negative`, `large-amounts`, `one-row` | None | None |
 | `long-categories` | None. Names are turned upright | 7 of 8 names cut short, in 7.5 px text |
 | `narrow`, limited to 320×320 | Fits, with every name whole, in 10 px text. The data gets 152 px of height | 468 px wide, past the limit. All 4 legend names cut short. The data gets 151 px of height |
 | `duplicates` | None. Adds the rows and says so | 2 bars run past the end of the axis, one up to the title |
@@ -48,7 +58,7 @@ These examples were chosen to be awkward, and blood-flint was adjusted while loo
 
 Bar values were read back from the drawn shapes.
 
-- **Values agree** in the ten examples where both draw the same bars. The difference is at most 0.01%.
+- **Values agree** in the ten examples where both draw the same bars. The difference is at most 0.01%. In `line` it is at most 0.13%, or about 0.2 px, as heights are measured there from the middle of the tick labels.
 - **`duplicates` differs on purpose.** Flint stacks repeated rows, so 15, −20 and 4 become a bar from −20 to 19. blood-flint draws their sum, −1. Flint works out its axis before stacking, which is why its bars leave it.
 - **`many-categories` differs** because Flint leaves days out. That also gives it other ticks: every 25 from −75 to 100, against every 20 from −80 to 100.
 - **Ticks agree** in the other ordinary cases, with two exceptions. In `large-amounts` Flint ends the axis at −150k, between steps, where blood-flint goes on to −0.5M: Flint wastes less space. In `all-negative` blood-flint steps by 2 to −16, and Flint by 5 to −15.
@@ -87,7 +97,7 @@ So the gain is about 120 times against the CLI as shipped, 36 times against the 
 
 - The plan said to stop without a clear win. Time and size are clear wins, even against a carefully bundled Flint.
 - Layout is a smaller win. Flint is good on ordinary charts, and the main example is a draw. blood-flint is better at the edges, and it can test its own layout.
-- **Breadth is Flint's, and will stay so.** The first chart type took about 1,300 lines without tests, before the layout search and the checks. The next two took about 20 on top of shared code. Much of that is shared, but each new type brings its own work.
+- **Breadth is Flint's, and will stay so.** The first chart type took about 1,300 lines without tests, before the layout search and the checks. The next two took about 20 on top of shared code, and lines about 125 with their time scale. Much of that is shared, but each new type brings its own work.
 - **Use Flint instead** for a Node or browser app, for interaction or themes, or for more than a few chart types.
 
 What comes next is in the [goals](architecture.md#the-goals).

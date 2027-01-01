@@ -9,11 +9,19 @@ pub struct Drawing {
     pub chart: spec.Chart
 }
 
+/// The chart and its notes.
+pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    match c.form {
+        .Bar | .GroupedBar | .StackedBar => bar.draw(c, m)?,
+        .Line => line.draw(c, m)?,
+    }
+}
+
 /// `max_width` is a limit from the caller, and only ever makes the chart narrower.
 pub fn layout<M: scene.Measure>(text: str, max_width: Option<f64>, m: M) -> Drawing fails { spec.Error } {
     let c = spec.parse(text)?
     if max_width is .Some(w) { c.max_width = .Some(std.f64.min(c.max_width ?? w, w)) }
-    let (s, notes) = bar.draw(c, m)?
+    let (s, notes) = draw(c, m)?
     Drawing { scene: s, notes, chart: c }
 }
 

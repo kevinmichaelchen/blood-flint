@@ -1,0 +1,60 @@
+/// A scale that puts dates as far apart as they are in time.
+namespace scale
+
+@derive(Copy, Eq, Show)
+pub struct Time { pub first: i64, pub last: i64, pub start: f64, pub width: f64 }
+
+/// A single date goes in the middle.
+pub fn Time.place(t: Time, seconds: i64) -> f64 {
+    if t.first == t.last { return t.start + t.width / 2.0 }
+    t.start + t.width * (seconds - t.first).to_f64() / (t.last - t.first).to_f64()
+}
+
+priv const DAY: i64 = 86_400
+/// The first Monday of 1970.
+priv const MONDAY: i64 = 4 * DAY
+
+/// Steps of a fixed length, in seconds.
+priv const SHORT: [i64; 16] = [1, 5, 15, 30, 60, 300, 900, 1800, 3600, 10_800, 21_600, 43_200, DAY, 2 * DAY, 7 * DAY, 14 * DAY]
+/// Steps in months, as months and years differ in length.
+priv const LONG: [i64; 14] = [1, 3, 6, 12, 24, 60, 120, 240, 600, 1200, 2400, 6000, 12_000, 24_000]
+
+priv fn round_up(n: i64, step: i64) -> i64 {
+    let r = n % step
+    if r == 0 { n } else if r < 0 { n - r } else { n - r + step }
+}
+
+/// The start of a month, counted from the start of the year 0.
+priv fn month_start(n: i64) -> i64 {
+    let day = std.time.Date { year: (n / 12).to_i32(), month: std.time.Month((n % 12 + 1).to_u8()), day: std.time.Day(1) }
+    std.time.days_from_civil(day) * DAY
+}
+
+/// Every set of two to `most` round times from `first` to `last`, from many to few. None is finer
+/// than `unit`, as a chart of months says nothing about days.
+pub fn time_ticks(first: i64, last: i64, unit: data.Unit, most: u64) -> Vec<Vec<data.Moment>> {
+    let out: Vec<Vec<data.Moment>> = []
+    let least: i64 = match unit { .Second => 1, .Minute => 60, .Day => DAY, _ => 15 * DAY }
+    for step in SHORT {
+        if step < least || (last - first) / step > most.to_i64() { continue }
+        let from = if step >= 7 * DAY { MONDAY } else { 0 }
+        let ticks: Vec<data.Moment> = []
+        let at = round_up(first - from, step) + from
+        while at <= last { ticks.push(data.Moment { seconds: at, unit: if step < 60 { .Second } else if step < DAY { .Minute } else { .Day } }); at += step }
+        if ticks.len() >= 2 && ticks.len() <= most { out.push(move ticks) }
+    }
+    let c = data.Moment { seconds: first, unit }.civil().date
+    let month: u8 = c.month
+    let start = c.year.to_i64() * 12 + month.to_i64() - 1
+    for step in LONG {
+        if (unit == .Quarter && step < 3) || (unit == .Year && step < 12) || (last - first) / (28 * DAY * step) > 2 * most.to_i64() { continue }
+        let shown: data.Unit = if step % 12 == 0 { .Year } else if unit == .Quarter && step == 3 { .Quarter } else { .Month }
+        let ticks: Vec<data.Moment> = []
+        let n = round_up(start, step)
+        if month_start(n) < first { n += step }
+        // The reader of dates takes no year past 9999.
+        while n < 120_000 && month_start(n) <= last { ticks.push(data.Moment { seconds: month_start(n), unit: shown }); n += step }
+        if ticks.len() >= 2 && ticks.len() <= most { out.push(move ticks) }
+    }
+    out
+}
