@@ -12,4 +12,8 @@ MUTANTS = [
     ("span.blood", "if width < 1.0 && !f.spans.is_empty()", "if width < 0.5 && !f.spans.is_empty()"),
     ("bar.blood", "slot: if several { v.series } else { 0 }", "slot: 0"),
     ("bar.blood", "slots: if several { t.series.len() } else { 1 }", "slots: std.num.max(t.series.len(), 1)"),
+    ("bar.blood", "if v.series == 0 { -v.value } else { v.value }", "v.value"),
+    ("span.blood", "if s.series == 0 { a } else { a - LEAST }", "a"),
+    ("span.blood", "if f.mirrored { plot.describe(", "if f.bins { plot.describe("),
+    ("span.blood", "r.mirrored = f.mirrored", ""),
 ]

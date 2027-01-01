@@ -6,6 +6,7 @@ pub fn table(c: spec.Chart) -> Table fails { spec.Error } {
     match c.form {
         .Histogram => bins(c)?,
         .Waterfall => steps(group(c)?),
+        .Pyramid => halves(c)?,
         _ => group(c)?,
     }
 }
@@ -91,5 +92,14 @@ priv fn steps(move t: Table) -> Table {
         if ends { t.notes.push("The last bar is drawn as a total, as it matches the sum of the others.") }
         sum += v.value
     }
+    t
+}
+
+/// Checks that the rows fit a pyramid: two groups at most, which only have sizes.
+priv fn halves(c: spec.Chart) -> Table fails { spec.Error } {
+    let .Some(g) = c.group else { fail .Invalid { message: "A Pyramid Chart needs the channel color, for its two sides." } }
+    let t = group(c)?
+    if t.series.len() > 2 { fail .Invalid { message: "A Pyramid Chart has two sides, but ${g.field} has ${t.series.len()} different values." } }
+    for v in t.values { if v.value < 0.0 { fail .Invalid { message: "A Pyramid Chart cannot show values below zero, such as one of ${measure_of(c).title}." } } }
     t
 }

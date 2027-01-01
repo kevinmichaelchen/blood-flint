@@ -1,0 +1,30 @@
+{
+  "data": {
+    "values": [
+      { "age": "0-9", "sex": "Women", "people": 41200 },
+      { "age": "0-9", "sex": "Men", "people": 43300 },
+      { "age": "10-19", "sex": "Women", "people": 43900 },
+      { "age": "10-19", "sex": "Men", "people": 46100 },
+      { "age": "20-29", "sex": "Women", "people": 52100 },
+      { "age": "20-29", "sex": "Men", "people": 54600 },
+      { "age": "30-39", "sex": "Women", "people": 55800 },
+      { "age": "30-39", "sex": "Men", "people": 56200 },
+      { "age": "40-49", "sex": "Women", "people": 49700 },
+      { "age": "40-49", "sex": "Men", "people": 48800 },
+      { "age": "50-59", "sex": "Women", "people": 51200 },
+      { "age": "50-59", "sex": "Men", "people": 49500 },
+      { "age": "60-69", "sex": "Women", "people": 42600 },
+      { "age": "60-69", "sex": "Men", "people": 39200 },
+      { "age": "70-79", "sex": "Women", "people": 30100 },
+      { "age": "70-79", "sex": "Men", "people": 25700 },
+      { "age": "80+", "sex": "Women", "people": 18900 },
+      { "age": "80+", "sex": "Men", "people": 11800 }
+    ]
+  },
+  "semantic_types": { "age": "Category", "sex": "Category", "people": "Count" },
+  "chart_spec": {
+    "chartType": "Pyramid Chart",
+    "title": "Population by age",
+    "encodings": { "x": "people", "y": "age", "color": "sex" }
+  }
+}

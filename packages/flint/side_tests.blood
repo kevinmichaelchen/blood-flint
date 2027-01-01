@@ -99,7 +99,7 @@ test "sideways: every number of categories to 60 and series to 12, at 3 widths" 
     for width in [160.0f64, 300.0, 800.0] { for cats in 0u64..=60 { for keys in [0u64, 1, 2, 5, 12] { for dated in [false, true] { for form in SIDEWAYS {
         let rows: Vec<(str, str, spec.Cell)> = []
         for i in 0..cats { for j in 0..std.num.max(keys, 1) {
-            rows.push((if dated { "20${10 + i}-06-30" } else { "Category $i" }, "Series $j", .Number((i * 7 + j * 5).to_f64() - 20.0)))
+            rows.push((if dated { "20${10 + i}-06-30" } else { "Category $i" }, "Series $j", .Number(((i * 7 + j * 5).to_f64() - 20.0) * 1000.0)))
         } }
         t.try_chart(on_side(chart(rows, keys > 0, dated, width), form))?
     } } } } }
@@ -110,7 +110,7 @@ test "sideways: every range of values from 1 to 99 times a power of ten, at 4 wi
     let t = tally()
     for width in [160.0f64, 200.0, 300.0, 600.0] { for power in 0u64..24 { for top in 1u64..100 { for below in [0.0f64, 0.3, 1.0] {
         let size = top.to_f64() * std.f64.pow(10.0, power.to_f64() - 9.0)
-        t.try_chart(on_side(chart([(NAMES[3].clone(), "", .Number(size)), ("b", "", .Number(-size * below)), ("a", "", .Number(size / 3.0))], false, false, width), .Bar))?
+        t.try_chart(on_side(chart([(if top % 2 == 0 { NAMES[3].clone() } else { "c" }, "", .Number(size)), ("b", "", .Number(-size * below)), ("a", "", .Number(size / 3.0))], false, false, width), .Bar))?
     } } } }
     assert t.broken(28_000) == ""
 }
@@ -237,4 +237,78 @@ test "sideways or upright: a broken lollipop is caught" {
             ("stick", 0, .Paint(1), .Colour), ("x-label", 0, .Say("7"), if way.starts_with("\"x\":\"v") { .Axis } else { .Names }),
         ])?
     }
+}
+
+test "sideways: every pattern of sizes in pyramids of 3 categories" {
+    let t = tally()
+    let values: [f64; 6] = [0.0, 0.0, 0.01, 3.0, 2.99, 7.0]
+    for (cats, keys) in [(1u64, 2u64), (2, 1), (2, 2), (3, 2)] {
+        let total: u64 = 1
+        for _ in 0..cats * keys { total *= 6 }
+        for code in 0..total {
+            let rows: Vec<(str, str, spec.Cell)> = []
+            let rest = code
+            for i in 0..cats * keys { if rest % 6 > 0 { rows.push(("c${i / keys}", "s${i % keys}", .Number(values[rest % 6]))) }; rest /= 6 }
+            let c = chart(rows, true, false, 320.0)
+            c.form = .Pyramid
+            t.try_chart(if code % 2 == 0 { on_side(move c, .Pyramid) } else { move c })?
+        }
+    }
+    assert t.broken(47_000) == ""
+}
+
+test "sideways: pyramids of every width and height limit, every number of categories to 60 and any size" {
+    let t = tally()
+    for size in 160u64..=800 { for tall in [false, true] {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0u64..12 { for s in ["Women and girls", "Men and boys"] { rows.push(("${NAMES[6 - i % 4]} $i", s.clone(), .Number((i * 7 % 11 + s.len()).to_f64()))) } }
+        let c = on_side(chart(rows, true, size % 2 == 0, if tall { 400.0 } else { size.to_f64() }), .Pyramid)
+        c.y.kind = .Some(.Name)
+        if tall { c.height = size.to_f64(); c.max_height = .Some(size.to_f64()) }
+        t.try_chart(c)?
+    } }
+    for width in [160.0f64, 400.0] { for cats in 0u64..=60 { for dated in [false, true] {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..cats { for s in ["m", "f"] { rows.push((if dated { "20${10 + i}" } else { "Age $i" }, s.clone(), .Number((i * 7).to_f64()))) } }
+        t.try_chart(on_side(chart(rows, true, dated, width), .Pyramid))?
+    } } }
+    for width in [160.0f64, 300.0] { for power in 0u64..24 { for top in 1u64..100 { for other in [0.0f64, 0.01, 1.0] {
+        let size = top.to_f64() * std.f64.pow(10.0, power.to_f64() - 9.0)
+        t.try_chart(on_side(chart([(NAMES[3].clone(), "m", .Number(size)), ("b", "f", .Number(size * other))], true, false, width), .Pyramid))?
+    } } } }
+    assert t.broken(15_000) == ""
+}
+
+priv const AGES: str = "{\"n\":\"0-9\",\"s\":\"M\",\"v\":10},{\"n\":\"0-9\",\"s\":\"F\",\"v\":9},{\"n\":\"10-19\",\"s\":\"M\",\"v\":14},{\"n\":\"10-19\",\"s\":\"F\",\"v\":0}"
+
+test "sideways: a broken pyramid is caught, and what is not one is refused" {
+    let way = "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\""
+    let d = drawn(side_spec("Pyramid Chart", way, AGES))?
+    all_caught(d, [
+        ("bar", 0, .Shift(1.0, 0.0), .Bars), ("bar", 0, .Shift(200.0, 0.0), .Bars), ("bar", 1, .Shift(0.0, 2.0), .Bars), ("bar", 3, .Drop, .Bars), ("bar", 2, .Taller(3.0), .Bars),
+        ("bar", 0, .Paint(1), .Colour), ("x-label", 0, .Say("−15"), .Axis), ("x-label", 1, .Say("5"), .Axis), ("y-label", 0, .Say("10-19"), .Names),
+    ])?
+    let b = bars(d)
+    assert near(b[0].right(), b[1].x) && near(b[1].w * 10.0, b[0].w * 9.0) && d.scene.descr is .Some(s) && s.contains("from 0 to 14")
+    // The values may be on y, but the chart still lies on its side.
+    let up = drawn(side_spec("Pyramid Chart", "\"x\":\"n\",\"y\":\"v\",\"color\":\"s\"", AGES))?
+    assert check(up)?.is_empty() && bars(up) == b && texts(up, "x-title") == ["v"]
+    assert refusal(side_spec("Pyramid Chart", "\"x\":\"v\",\"y\":\"n\"", AGES)).contains("needs the channel color")
+    assert refusal(side_spec("Pyramid Chart", way, "$AGES,{\"n\":\"0-9\",\"s\":\"X\",\"v\":1}")).contains("s has 3 different values")
+    assert refusal(side_spec("Pyramid Chart", way, "$AGES,{\"n\":\"20\",\"s\":\"F\",\"v\":-1}")).contains("below zero")
+}
+
+test "sideways: crowded dates are thinned to round ones" {
+    let rows: Vec<(str, str, spec.Cell)> = []
+    for month in 1u64..4 { for day in 1u64..=28 { rows.push(("2026-0$month-${two(day)}", "", .Number(day.to_f64()))) } }
+    let c = on_side(chart(rows, false, true, 320.0), .Bar)
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    let d = Drawing { scene: move s, notes, chart: move c }
+    assert check(d)?.is_empty()
+    assert texts(d, "y-label") == ["Jan 5, 2026", "Jan 12", "Jan 19", "Jan 26", "Feb 2", "Feb 9", "Feb 16", "Feb 23", "Mar 2", "Mar 9", "Mar 16", "Mar 23"]
+}
+
+test "sideways: a chart gets smaller text before it breaks its height limit" {
+    let d = drawn(side_spec("Grouped Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"group\":\"s\"", NORTH, ",\"title\":\"Title\",\"canvasSize\":{\"width\":300,\"height\":170}"))?
+    assert check(d)?.is_empty() && d.notes.is_empty() && d.scene.height <= 170.0
 }

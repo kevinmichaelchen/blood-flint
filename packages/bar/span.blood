@@ -47,6 +47,8 @@ pub struct Form {
     pub part: str = "part"
     pub whole: str = "stacks"
     pub mark: Mark = .Bar
+    /// The first series is on the other side of zero than the second, though its values are not negative.
+    pub mirrored: bool = false
     pub marks: str = "bars"
 }
 
@@ -64,9 +66,11 @@ priv fn category_name(l: data.Labels, i: u64) -> str {
 }
 
 /// Where the bar would be if the chart stood upright.
-priv fn place(p: plot.Plot, s: Span, x: f64, width: f64) -> scene.Rect {
+priv fn place(p: plot.Plot, s: Span, x: f64, width: f64, mirrored: bool) -> scene.Rect {
     let (a, b) = (p.level(s.from), p.level(s.to))
     if s.stacked { return scene.Rect { x, y: std.f64.min(a, b), w: width, h: std.f64.abs(a - b) } }
+    // Two zeros back to back share the line.
+    if mirrored && s.from == s.to { return scene.Rect { x, y: if s.series == 0 { a } else { a - LEAST }, w: width, h: LEAST } }
     // A zero gets a mark across the line, so that it looks neither missing nor larger than the
     // smallest bar.
     if s.from == s.to { return scene.Rect { x, y: a - LEAST, w: width, h: 2.0 * LEAST } }
@@ -100,10 +104,11 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     for s in f.spans { low = std.f64.min(low, std.f64.min(s.from, s.to)); high = std.f64.max(high, std.f64.max(s.from, s.to)) }
     let r = plot.request(c, t, f.kind, low, high)
     r.lanes = f.slots
+    r.mirrored = f.mirrored
     r.spaced = f.bins
     r.edges = f.bins
     let p = plot.frame(r, m)
-    plot.describe(mut p, f.name, t, low, high)
+    if f.mirrored { plot.describe(mut p, f.name, t, 0.0, std.f64.max(-low, high)) } else { plot.describe(mut p, f.name, t, low, high) }
 
     // Bins touch but for a thin gap. Other bars stand apart.
     let bin = if f.bins && t.categories.len() > 1 { p.x_at(t.categories, 1) - p.x_at(t.categories, 0) } else { 0.0 }
@@ -117,7 +122,7 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
         let name = category_name(t.categories, s.category)
         if !t.series.is_empty() { name = "$name, ${t.series[s.series]}" }
         if f.mark == .Stick { draw_stick(mut p, s, name, middle + (s.slot.to_f64() - (f.slots - 1).to_f64() / 2.0) * width, width); continue }
-        let rect = place(p, s, middle + (s.slot.to_f64() - f.slots.to_f64() / 2.0) * width, width)
+        let rect = place(p, s, middle + (s.slot.to_f64() - f.slots.to_f64() / 2.0) * width, width, f.mirrored)
         let seen = rect.h >= LEAST
         if !seen { thin += 1 }
         rect = p.lay(rect)

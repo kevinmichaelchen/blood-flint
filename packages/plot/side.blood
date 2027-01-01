@@ -48,7 +48,8 @@ priv fn side_ticks(r: Request, n: u64) -> scale.Linear {
     if !r.mirrored { return scale.linear(r.low, r.high, n, r.whole) }
     let far = std.f64.max(-r.low, r.high)
     let y = scale.linear(-far, far, n, r.whole)
-    for l in mut y.labels { l = l.replace("−", "") }
+    // Only the sign of the number, not that of an exponent.
+    for l in mut y.labels { if l.starts_with("−") { l = l["−".len()..l.len()].clone() } }
     y
 }
 

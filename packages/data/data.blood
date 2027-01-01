@@ -48,18 +48,18 @@ pub struct Table {
 
 priv fn is_measure(e: spec.Encoding) -> bool { e.aggregate != .None || e.kind == .Some(.Measure) }
 
-/// Whether the values of a chart that can be drawn either way are on x. Where the spec does not
+/// Whether x holds the values of a chart that can have them on either axis. Where the spec does not
 /// say what x and y hold, numbers are values.
-pub fn is_sideways(c: spec.Chart) -> bool {
+priv fn is_on_x(c: spec.Chart) -> bool {
     if !c.form.turns() || is_measure(c.y) { return false }
     is_measure(c.x) || (c.x.kind is .None && any_number(c.x.cells) && !(c.y.kind is .None && any_number(c.y.cells)))
 }
 
 /// The channel that holds the values.
-pub fn measure_of(c: spec.Chart) -> view spec.Encoding { if is_sideways(c) { c.x } else { c.y } }
+pub fn measure_of(c: spec.Chart) -> view spec.Encoding { if is_on_x(c) { c.x } else { c.y } }
 
 /// The channel that holds the categories.
-pub fn names_of(c: spec.Chart) -> view spec.Encoding { if is_sideways(c) { c.y } else { c.x } }
+pub fn names_of(c: spec.Chart) -> view spec.Encoding { if is_on_x(c) { c.y } else { c.x } }
 
 priv fn cell_text(c: spec.Cell) -> Option<str> {
     match c {
@@ -175,7 +175,8 @@ priv fn rows_are(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
 
 pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     let along = chart.form is .Line | .Area | .Scatter
-    let sideways = is_sideways(chart)
+    // A pyramid lies on its side whichever channel holds its values.
+    let sideways = is_on_x(chart) || chart.form == .Pyramid
     let across = names_of(chart)
     let up = measure_of(chart)
     if is_measure(across) && !along {

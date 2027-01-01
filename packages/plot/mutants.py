@@ -13,6 +13,6 @@ MUTANTS = [
     ("side.blood", "if close && n + 1 < choices.len() { continue }", ""),
     ("side.blood", "filled < width * LEAST_SHARE || ", ""),
     ("side.blood", " || h < all * LEAST_SHARE", ""),
-    ("side.blood", "if hidden > 0 {", "if hidden > 1 {"),
+    ("side.blood", "if l.starts_with(\"−\") {", "if l.starts_with(\"+\") {"),
     ("side.blood", "cost += TOO_HIGH + all - limit", "cost += 0.0"),
 ]

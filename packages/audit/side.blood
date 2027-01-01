@@ -53,3 +53,29 @@ fn check_side(mut a: Auditor, s: scene.Scene, notes: Vec<str>) {
     for w in seen.names { if w.at.y < bottom { a.add(.Axis, "\"${w.text}\" is not below the plot") } }
     if bottom - top < s.height / 4.0 && !noted(notes, "leaves little room") { a.add(.Readable, "the plot is ${bottom - top} px high of ${s.height}, with no note") }
 }
+
+/// The ticks before zero count up as well, so what they say is how far they are on the other side.
+fn count_both_ways(mut seen: Seen) {
+    for w in mut seen.ticks {
+        if w.text == "0" { break }
+        w.text = "−${w.text}"
+    }
+}
+
+/// Checks each bar of a pyramid: the first group on one side of zero and the second on the other.
+fn check_halves(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+    if seen.bars.len() != t.values.len() { a.add(.Bars, "${t.values.len()} values but ${seen.bars.len()} bars"); return }
+    let count = t.categories.len()
+    let (_, x0, x1) = seen.grid[0]
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        let b = seen.bars[i].at
+        if std.f64.abs(b.x + b.w / 2.0 - middle(seen, count, v.category)) > SLACK || b.w > (x1 - x0) / count.to_f64() + SLACK { a.add(.Bars, "bar $i is not in its own category") }
+        if std.f64.abs(b.w - seen.bars[0].at.w) > SLACK { a.add(.Bars, "bar $i is not as wide as the others") }
+        if b.w < 1.0 && !noted(notes, "thinner than a pixel") { a.add(.Bars, "bar $i is too thin to see, with no note") }
+        let (up, down) = reach(seen.bars[i], axis.zero)
+        let (far, back) = if v.series == 0 { (down, up) } else { (up, down) }
+        let want = if axis.each > 0.0 { std.f64.max(v.value / axis.each, LEAST) } else { LEAST }
+        if std.f64.abs(far - want) > SLACK || std.f64.abs(back) > SLACK { a.add(.Bars, "bar $i reaches $far px from zero, not $want") }
+    }
+}
