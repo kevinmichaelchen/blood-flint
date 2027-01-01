@@ -572,3 +572,26 @@ test "sideways types: no text of a spec is written once for every mark" {
         assert if sizes[1] < sizes[0] + 4 * long.len() { "" } else { "$kind: $sizes" } == ""
     }
 }
+
+test "sideways types: every mark has a pixel where there is room, and a note counts the others" {
+    let t = tally()
+    for form in [spec.Form.Bar, .GroupedBar, .StackedBar, .Waterfall, .Pyramid, .Bullet, .Lollipop, .Gantt] { for limit in [0.0f64, 160.0, 240.0, 700.0] { for cats in [1u64, 40, 97, 130, 200, 420] { for keys in [1u64, 2, 90, 200] { for each in [1u64, 2] {
+        if (form == .Pyramid && keys != 2) || (form is .Waterfall | .Bullet && keys > 1) { continue }
+        let rows: Vec<(str, str, spec.Cell)> = []
+        // Each category has one or two of the series, so that most of their slots are empty.
+        for i in 0..std.num.max(cats, keys) * each { rows.push(("c${i % cats}", "s${(i + i / cats) % keys}", .Number((i % 9 + 1).to_f64()))) }
+        let c = if form == .Gantt {
+            let all: Vec<(str, spec.Cell, spec.Cell, str)> = []
+            for (n, s, v) in rows { all.push((n.clone(), .Number(1.0), v.clone(), s.clone())) }
+            gantt(all, false, 400.0)
+        } else if form == .Bullet {
+            let all: Vec<(str, spec.Cell, spec.Cell)> = []
+            for (n, _, v) in rows { all.push((n.clone(), v.clone(), .Number(5.0))) }
+            bullet(all, 400.0)
+        } else { on_side(chart(rows, true, false, 400.0), form) }
+        if limit > 0.0 { c.max_height = .Some(limit) }
+        t.try_chart(c)?
+        if form == .Lollipop && limit == 0.0 { let c = chart(rows, true, false, 400.0); c.form = form; t.try_chart(c)? }
+    } } } } }
+    assert t.broken(700) == ""
+}

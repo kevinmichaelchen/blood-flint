@@ -20,6 +20,48 @@ priv fn lanes(t: data.Table, from: Vec<f64>, to: Vec<f64>) -> (Vec<u64>, u64) {
     (out, most)
 }
 
+/// Where each bar goes in a frame.
+priv struct Rows {
+    /// The lanes that all tasks allow for, so that their bars are as high as each other.
+    width: f64
+    gap: f64
+    /// The lanes of each task, which is centred by itself, and the most that any has.
+    used: Vec<u64>
+    most: u64
+    /// Whether some bars would be thinner than a pixel if all were as high as each other.
+    crowded: bool
+    rects: Vec<scene.Rect>
+}
+
+/// How far apart the lanes of a task are, and how high its bars. Where bars of equal height would be thinner than a
+/// pixel, each has one if its own task has the room.
+priv fn Rows.size_of(b: Rows, p: plot.Plot, task: u64) -> (f64, f64) {
+    if !b.crowded { return (b.width, b.width - b.gap) }
+    let each = std.f64.min(p.band.part() / b.used[task].to_f64(), 1.0)
+    (each, each)
+}
+
+priv fn lay_out(t: data.Table, p: plot.Plot, ends: Vec<f64>) -> Rows {
+    let (from, to): (Vec<f64>, Vec<f64>) = ([], [])
+    for i in 0..ends.len() {
+        from.push(p.across(t.starts[i]))
+        to.push(std.f64.max(p.across(ends[i]), from[i] + SHORTEST))
+    }
+    let (lane, most) = lanes(t, from, to)
+    let width = std.f64.min(p.band.part() * 0.8 / most.to_f64(), WIDEST)
+    // Bars that lie under each other stay apart.
+    let gap = if most > 1 { std.f64.min(1.0, width * 0.1) } else { 0.0 }
+    let used = Vec.filled<u64>(t.categories.len(), 1)
+    for i in 0..lane.len() { used[t.values[i].category] = std.num.max(used[t.values[i].category], lane[i] + 1) }
+    let b = Rows { width, gap, used, most, crowded: width - gap < 1.0, rects: [] }
+    for i in 0..lane.len() {
+        let task = t.values[i].category
+        let (each, high) = b.size_of(p, task)
+        b.rects.push(scene.Rect { x: from[i], y: p.band.middle(task) + (lane[i].to_f64() - b.used[task].to_f64() / 2.0) * each + (each - high) / 2.0, w: to[i] - from[i], h: high })
+    }
+    b
+}
+
 fn draw_gantt<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
     let t = data.table(c)?
     plot.check_limits(t, "bars", MAX_BARS)?
@@ -29,26 +71,27 @@ fn draw_gantt<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) 
     let r = plot.request(c, t, "gantt", 0.0, 0.0)
     r.timeline = t.times.clone()
     r.lanes = guess
+    r.least = guess.to_f64()
     let p = plot.frame(r, m)
+    let b = lay_out(t, p, ends)
+    // Short bars are drawn longer than they are, so they can take more lanes than the times alone. Another frame
+    // can have other places for the times, so this is tried a few times and no more.
+    for _ in 0..3 {
+        if !b.crowded || b.most.to_f64() <= r.least { break }
+        r.lanes = b.most
+        r.least = b.most.to_f64()
+        p = plot.frame(r, m)
+        b = lay_out(t, p, ends)
+    }
     p.scene.descr = .Some(if t.values.is_empty() { "Gantt chart with no values." } else { "Gantt chart. Tasks: ${t.categories.len()}. Bars: ${t.values.len()}." })
 
-    // Short bars are drawn longer than they are, so this can take more lanes than the times alone.
-    let (from, to): (Vec<f64>, Vec<f64>) = ([], [])
-    for i in 0..ends.len() {
-        from.push(p.across(t.starts[i]))
-        to.push(std.f64.max(p.across(ends[i]), from[i] + SHORTEST))
-    }
-    let (lane, count) = lanes(t, from, to)
-    let width = std.f64.min(p.band.part() * 0.8 / count.to_f64(), WIDEST)
-    // Bars that lie under each other stay apart.
-    let gap = if count > 1 { std.f64.min(1.0, width * 0.1) } else { 0.0 }
-    // Each task is centred by itself, whatever the others need.
-    let used = Vec.filled<u64>(t.categories.len(), 1)
-    for i in 0..lane.len() { used[t.values[i].category] = std.num.max(used[t.values[i].category], lane[i] + 1) }
+    let unseen: u64 = 0
     p.scene.open(scene.Group { class: "bars" })
     for i in 0..ends.len() {
         let v = t.values[i]
-        let rect = scene.Rect { x: from[i], y: p.band.middle(v.category) + (lane[i].to_f64() - used[v.category].to_f64() / 2.0) * width + gap / 2.0, w: to[i] - from[i], h: width - gap }
+        let (_, high) = b.size_of(p, v.category)
+        if high < PIXEL { unseen += 1 }
+        let rect = b.rects[i]
         p.scene.open(scene.Group { role: .Node, class: "bar", id: mark_id(t, c.form, v.category, v.series), bounds: .Some(rect) })
         p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(v.series.to_u32()) })
         p.scene.close()
@@ -56,6 +99,6 @@ fn draw_gantt<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) 
     p.scene.close()
     if ends.is_empty() { plot.no_data(mut p, m) }
     let notes = plot.all_notes(t, p)
-    if width - gap < 1.0 && !ends.is_empty() { notes.push(too_thin("bars")) }
+    if unseen > 0 { notes.push(unseen_note(unseen, "bars")) }
     (p.scene, notes)
 }

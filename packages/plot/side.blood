@@ -173,10 +173,16 @@ priv fn beside_of<M: scene.Measure>(l: data.Labels, room: f64, part: f64, k: Loo
 priv fn foot_gap(k: Look, part: f64) -> f64 { std.f64.max(k.gap, (k.line() - part) / 2.0 + 1.0) }
 
 /// The height of the plot if all around it takes `rest`, and the categories would like `want`.
-priv fn side_height(r: Request, rest: f64, want: f64) -> f64 {
+priv fn side_height(r: Request, k: Look, rest: f64, want: f64) -> f64 {
     let least = std.f64.max(goal(r) - rest, std.f64.min(r.height * 0.55, cap(r) - rest))
-    std.f64.max(std.f64.clamp(want, least, std.f64.max(cap(r) - rest, least)), LEAST)
+    let h = std.f64.max(std.f64.clamp(want, least, std.f64.max(cap(r) - rest, least)), LEAST)
+    // Bars that cannot be seen are worse than a high drawing, but only if a height helps that a spec could ask for.
+    let need = needed(r)
+    if std.f64.ceil(need + rest - k.gap + foot_gap(k, r.least)) <= (r.max_height ?? spec.MAX_SIDE) { std.f64.max(h, need) } else { h }
 }
+
+/// The height of a plot in which every bar can be seen.
+priv fn needed(r: Request) -> f64 { r.categories.len().to_f64() * r.least }
 
 /// The best plan with this look, or none if it cannot cost less than `beat`.
 priv fn side_plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M) -> Option<SidePlan> {
@@ -200,12 +206,12 @@ priv fn side_plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, 
         }
         let foot_guess = if r.timeline is .Some(_) { 2.0 * k.line() } else { k.line() }
         let each = std.f64.max(tall + APART, lanes)
-        let h = side_height(r, rest + foot_guess, count * each)
+        let h = side_height(r, k, rest + foot_guess, count * each)
         let beside = beside_of(r.categories, room, h / count, k, m)
         before = beside.width
         let foot = best_foot(r, k, k.pad + beside.width + BESIDE, width, m)
         if foot.height > foot_guess {
-            h = side_height(r, rest + foot.height, count * each)
+            h = side_height(r, k, rest + foot.height, count * each)
             beside = beside_of(r.categories, std.f64.min(room, std.f64.max(beside.width, 1.0) + 0.001), h / count, k, m)
         }
         let all = std.f64.ceil(head.top + h + foot_gap(k, h / count) + foot.height + end)
@@ -214,6 +220,8 @@ priv fn side_plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, 
         let filled = if r.timeline is .Some(_) { w - 2.0 * INSET } else { w * side_used(r, foot.y) }
         let cramped = filled < width * LEAST_SHARE || h < all * LEAST_SHARE
         if cramped { cost += CRAMPED }
+        // Smaller text may leave the room.
+        if h < needed(r) { cost += CRAMPED }
         if r.max_height is .Some(limit) && all > limit { cost += TOO_HIGH + all - limit }
         if cost >= least { continue }
         least = cost

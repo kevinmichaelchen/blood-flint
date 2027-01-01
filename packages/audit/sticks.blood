@@ -29,7 +29,9 @@ fn check_sticks(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Ve
         } else if std.f64.abs(y - axis.zero) > SLACK { a.add(.Sticks, "dot $i has no stick") }
         if !t.series.is_empty() && seen.swatches.len() == t.series.len() && dot.paint != seen.swatches[v.series].paint { a.add(.Colour, "dot $i has the wrong colour") }
     }
-    // Neighbours that touch could be read as one.
-    if lane is .Some(w) && w < size - SLACK { a.add(.Sticks, "the dots of one category cover each other") }
-    if size < 1.0 && size > 0.0 && !noted(notes, "thinner than a pixel") { a.add(.Sticks, "the dots are too small to see, with no note") }
+    // Neighbours that touch could be read as one, but a dot of a pixel can lie over the empty places beside it.
+    if lane is .Some(w) && w < size - SLACK && size > 1.0 + SLACK { a.add(.Sticks, "the dots of one category cover each other") }
+    let boxes: Vec<(u64, scene.Rect)> = []
+    for i in 0..t.values.len() { if seen.sticks[i].dot is .Some(d) { boxes.push((t.values[i].category, d.at)) } }
+    check_thickness(mut a, .Sticks, "dots", boxes, side, if side { t.series.len().to_f64() } else { 1.0 }, rows_of(seen, count), notes)
 }

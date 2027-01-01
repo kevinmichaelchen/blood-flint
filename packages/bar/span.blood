@@ -9,6 +9,8 @@ priv const WIDEST: f64 = 56.0
 priv const LANE: f64 = 20.0
 /// The least a bar reaches from zero, so that it can be seen.
 priv const LEAST: f64 = 1.0
+/// An SVG holds two decimals, in which this much is a whole pixel.
+priv const PIXEL: f64 = 0.995
 
 /// A bar from one value to another.
 @derive(Copy, Eq, Show)
@@ -93,20 +95,34 @@ priv fn place(p: plot.Plot, s: Span, x: f64, width: f64, mirrored: bool) -> scen
 /// The most a dot reaches from its value. No more than the smallest gap between the plot and its labels.
 priv const DOT: f64 = 4.0
 
-priv fn draw_stick(mut p: plot.Plot, s: Span, name: str, middle: f64, width: f64) {
+priv fn draw_stick(mut p: plot.Plot, s: Span, name: str, middle: f64, width: f64, seen: bool) {
+    // `width` is a pixel or more unless there is no room for one.
     let r = std.f64.min(width / 2.0, DOT)
     let (a, b) = (p.level(s.from), p.level(s.to))
     let all = scene.Rect { x: middle - r, y: std.f64.min(a, b - r), w: 2.0 * r, h: std.f64.max(a, b + r) - std.f64.min(a, b - r) }
     let paint = scene.Paint.Series(s.series.to_u32())
-    p.scene.open(scene.Group { role: .Node, class: "stick", id: name.clone(), bounds: .Some(p.lay(all)) })
+    p.scene.open(scene.Group { role: if seen { .Node } else { .Plain }, class: "stick", id: name.clone(), bounds: .Some(p.lay(all)) })
     let (x0, y0) = p.spot(middle, a)
     let (x1, y1) = p.spot(middle, b)
-    if a != b { p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: paint, width: std.f64.min(r, 2.0) }) }
+    if a != b { p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: paint, width: std.f64.min(std.f64.max(r, std.f64.min(width, 1.0)), 2.0) }) }
     p.scene.shape(scene.Shape { geom: .Ellipse { cx: x1, cy: y1, rx: r, ry: r }, fill: paint })
     p.scene.close()
 }
 
 priv fn too_thin(marks: str) -> str { "The $marks are thinner than a pixel. A larger baseSize or canvasSize would help." }
+
+/// The same with a count, for the types that keep a pixel for each bar where they can.
+priv fn unseen_note(n: u64, marks: str) -> str { "$n of the $marks cannot be seen, as there is less than a pixel for each. A larger baseSize or canvasSize would help." }
+
+/// How high the row of a category must be to give each of its bars a pixel, however close their slots are.
+priv fn least_part(f: Form) -> f64 {
+    let least = 1.0
+    for i in 1..std.num.max(f.spans.len(), 1) {
+        let (a, b) = (f.spans[i - 1], f.spans[i])
+        if a.category == b.category && b.slot > a.slot { least = std.f64.max(least, 1.0 + (f.slots - 1).to_f64() / (b.slot - a.slot).to_f64()) }
+    }
+    if f.goals.is_empty() { least } else { SLIM }
+}
 
 /// Draws the spans that `form` makes of the chart's data, with everything around them.
 pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
@@ -122,6 +138,7 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     r.mirrored = f.mirrored
     r.spaced = f.bins
     r.edges = f.bins
+    r.least = least_part(f)
     let p = plot.frame(r, m)
     if f.mirrored { plot.describe(mut p, f.name, t, 0.0, std.f64.max(-low, high)) } else { plot.describe(mut p, f.name, t, low, high) }
 
@@ -129,28 +146,40 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     let bin = if f.bins && t.categories.len() > 1 { p.x_at(t.categories, 1) - p.x_at(t.categories, 0) } else { 0.0 }
     let width = if f.bins { std.f64.max(bin - 1.0, bin * 0.9) } else { std.f64.min(p.band.part() * 0.8 / f.slots.to_f64(), if f.mark == .Stick { LANE } else { WIDEST }) }
     let row = std.f64.min(p.band.part(), WIDEST)
+    // From one slot to the next. Bars without room for a pixel each get one anyway, over the slots beside them, as
+    // those are often empty.
+    let lane = width
+    let kept = p.sideways || f.mark == .Stick
+    if kept && width < 1.0 {
+        width = std.f64.min(p.band.part(), 1.0)
+        lane = if f.slots > 1 { std.f64.min((p.band.part() - width) / (f.slots - 1).to_f64(), 1.0) } else { width }
+    }
     if !f.goals.is_empty() {
-        width = row * THICK
+        width = std.f64.max(row * THICK, std.f64.min(row / SLIM, 1.0))
         draw_zones(mut p, f.goals, row)
     }
+    let unseen: u64 = 0
     let thin: u64 = 0
     // Under the dots, as it would cut those at zero in half.
     if f.mark == .Stick { plot.baseline(mut p) }
     p.scene.open(scene.Group { class: "bars" })
-    for s in f.spans {
+    for i in 0..f.spans.len() {
+        let s = f.spans[i]
+        let hidden = width < PIXEL || (i + 1 < f.spans.len() && f.spans[i + 1].category == s.category && f.spans[i + 1].slot > s.slot && (f.spans[i + 1].slot - s.slot).to_f64() * lane < PIXEL)
+        if hidden && kept { unseen += 1 }
         let middle = if f.bins { p.x_at(t.categories, s.category) + bin / 2.0 } else { p.band.middle(s.category) }
         let name = mark_id(t, c.form, s.category, s.series)
-        if f.mark == .Stick { draw_stick(mut p, s, name, middle + (s.slot.to_f64() - (f.slots - 1).to_f64() / 2.0) * width, width); continue }
-        let rect = place(p, s, middle + (s.slot.to_f64() - f.slots.to_f64() / 2.0) * width, width, f.mirrored)
+        if f.mark == .Stick { draw_stick(mut p, s, name, middle + (s.slot.to_f64() - (f.slots - 1).to_f64() / 2.0) * lane, width, !hidden); continue }
+        let rect = place(p, s, if width == lane { middle + (s.slot.to_f64() - f.slots.to_f64() / 2.0) * width } else { middle + (s.slot.to_f64() - (f.slots - 1).to_f64() / 2.0) * lane - width / 2.0 }, width, f.mirrored)
         let seen = rect.h >= LEAST
         if !seen { thin += 1 }
         rect = p.lay(rect)
-        p.scene.open(scene.Group { role: if seen { .Node } else { .Plain }, class: "bar", id: name, bounds: .Some(rect) })
+        p.scene.open(scene.Group { role: if seen && !(hidden && kept) { .Node } else { .Plain }, class: "bar", id: name, bounds: .Some(rect) })
         p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(s.series.to_u32()) })
         p.scene.close()
     }
     p.scene.close()
-    draw_goals(mut p, f.goals, row)
+    draw_goals(mut p, f.goals, std.f64.max(row * TALL, 1.5 * width))
     if f.levels.len() > 1 {
         p.scene.open(scene.Group { class: "links" })
         for i in 1..f.levels.len() {
@@ -166,7 +195,7 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     if bare { plot.no_data(mut p, m) }
 
     let notes = plot.all_notes(t, p)
-    if width < 1.0 && !f.spans.is_empty() { notes.push(too_thin(f.marks)) }
+    if kept { if unseen > 0 { notes.push(unseen_note(unseen, f.marks)) } } else if width < 1.0 && !f.spans.is_empty() { notes.push(too_thin(f.marks)) }
     if thin > 0 { notes.push("$thin ${f.part}${if thin == 1 { "" } else { "s" }} of the ${f.whole} ${if thin == 1 { "is" } else { "are" }} zero or too thin to see.") }
     let hidden = if f.goals.is_empty() { 0u64 } else { covered(p, f) }
     if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "bar is" } else { "bars are" }} too short to be seen beside ${if hidden == 1 { "its goal" } else { "their goals" }}.") }

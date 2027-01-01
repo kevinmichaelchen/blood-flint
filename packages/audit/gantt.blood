@@ -37,8 +37,7 @@ fn check_gantt(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, mut
         let half = (x1 - x0) / count.to_f64() / 2.0
         let mid = middle(seen, count, v.category)
         if b.x < mid - half - SLACK || b.right() > mid + half + SLACK { a.add(.Bars, "bar $i is not beside its own task") }
-        if std.f64.abs(b.w - seen.bars[0].at.w) > SLACK { a.add(.Bars, "bar $i is not as high as the others") }
-        if b.w < 1.0 && !noted(notes, "thinner than a pixel") { a.add(.Bars, "bar $i is too thin to see, with no note") }
+        if written(b.w) >= 1.0 && written(seen.bars[0].at.w) >= 1.0 && std.f64.abs(b.w - seen.bars[0].at.w) > SLACK { a.add(.Bars, "bar $i is not as high as the others") }
         // The first bar of each task is its earliest, and no task starts before the one above it.
         if i > 0 && v.category != t.values[i - 1].category {
             if from < last - SLACK { a.add(.Order, "bar $i starts before the task above it") }

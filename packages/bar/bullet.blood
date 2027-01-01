@@ -7,6 +7,8 @@ priv const SHADES: [u32; 3] = [0xd8d8d8ff, 0xe4e4e4ff, 0xf0f0f0ff]
 priv const SHADED: f64 = 0.8
 priv const TALL: f64 = 0.65
 priv const THICK: f64 = 0.4
+/// The least height of a row that has room for a bar of one pixel and a longer mark.
+priv const SLIM: f64 = 1.6
 /// Half the width of the mark.
 priv const HALF: f64 = 1.5
 
@@ -38,9 +40,9 @@ priv fn draw_zones(mut p: plot.Plot, goals: Vec<Option<f64>>, row: f64) {
     }
 }
 
-priv fn draw_goals(mut p: plot.Plot, goals: Vec<Option<f64>>, row: f64) {
+priv fn draw_goals(mut p: plot.Plot, goals: Vec<Option<f64>>, tall: f64) {
     for i in 0..goals.len() {
-        if goals[i] is .Some(g) { draw_box(mut p, "goal", scene.Rect { x: p.band.middle(i) - row * TALL / 2.0, y: p.level(g) - HALF, w: row * TALL, h: 2.0 * HALF }, .Ink) }
+        if goals[i] is .Some(g) { draw_box(mut p, "goal", scene.Rect { x: p.band.middle(i) - tall / 2.0, y: p.level(g) - HALF, w: tall, h: 2.0 * HALF }, .Ink) }
     }
 }
 

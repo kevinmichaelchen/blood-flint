@@ -67,15 +67,78 @@ fn check_halves(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Ve
     if seen.bars.len() != t.values.len() { a.add(.Bars, "${t.values.len()} values but ${seen.bars.len()} bars"); return }
     let count = t.categories.len()
     let (_, x0, x1) = seen.grid[0]
+    let boxes: Vec<(u64, scene.Rect)> = []
+    for i in 0..t.values.len() { boxes.push((t.values[i].category, seen.bars[i].at)) }
+    check_thickness(mut a, .Bars, "bars", boxes, false, 1.0, rows_of(seen, count), notes)
     for i in 0..t.values.len() {
         let v = t.values[i]
         let b = seen.bars[i].at
         if std.f64.abs(b.x + b.w / 2.0 - middle(seen, count, v.category)) > SLACK || b.w > (x1 - x0) / count.to_f64() + SLACK { a.add(.Bars, "bar $i is not in its own category") }
         if std.f64.abs(b.w - seen.bars[0].at.w) > SLACK { a.add(.Bars, "bar $i is not as wide as the others") }
-        if b.w < 1.0 && !noted(notes, "thinner than a pixel") { a.add(.Bars, "bar $i is too thin to see, with no note") }
         let (up, down) = reach(seen.bars[i], axis.zero)
         let (far, back) = if v.series == 0 { (down, up) } else { (up, down) }
         let want = std.f64.max(axis.long(v.value), LEAST)
         if std.f64.abs(far - want) > SLACK || std.f64.abs(back) > SLACK { a.add(.Bars, "bar $i reaches $far px from zero, not $want") }
     }
+}
+
+/// A size as the SVG writes it.
+fn written(v: f64) -> f64 { std.f64.round(v * 100.0) / 100.0 }
+
+/// The middle of each category and half of its room.
+fn rows_of(seen: Seen, count: u64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let (_, x0, x1) = seen.grid[0]
+    for i in 0..count { out.push((middle(seen, count, i), (x1 - x0) / count.to_f64() / 2.0)) }
+    out
+}
+
+/// How far apart two slots side by side are, from the first bar that is not in the middle.
+fn lane_of(t: data.Table, slots: u64, rows: Vec<(f64, f64)>, boxes: Vec<(u64, scene.Rect)>) -> Option<f64> {
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        let place = v.series.to_f64() - (slots - 1).to_f64() / 2.0
+        if place != 0.0 { return .Some((boxes[i].1.x + boxes[i].1.w / 2.0 - rows[v.category].0) / place) }
+    }
+    .None
+}
+
+/// Checks that each mark shows a pixel of its thickness, which is its width here, or that a note counts those that
+/// do not. Marks come by category, and then from left to right if they are side by side. `room` is the height of a
+/// row that is enough for all it can hold.
+fn check_thickness(mut a: Auditor, by: Promise, what: str, boxes: Vec<(u64, scene.Rect)>, side: bool, room: f64, rows: Vec<(f64, f64)>, notes: Vec<str>) {
+    let unseen: u64 = 0
+    for i in 0..boxes.len() {
+        let (row, b) = boxes[i]
+        let shown = b.w
+        if side && i + 1 < boxes.len() && boxes[i + 1].0 == row { shown = std.f64.min(shown, boxes[i + 1].1.x - b.x) }
+        if written(shown) >= 1.0 { continue }
+        unseen += 1
+        if row < rows.len() && 2.0 * rows[row].1 >= room { a.add(by, "$i of the $what shows less than a pixel, though its row has room for all"); return }
+    }
+    let said = for n in notes { if n.starts_with("$unseen of the $what cannot be seen") { break true } } else { false }
+    if unseen > 0 && !said { a.add(by, "$unseen of the $what are too thin to see, with no note") }
+    if unseen == 0 && noted(notes, "cannot be seen") { a.add(by, "a note says that some $what cannot be seen, but all can") }
+}
+
+/// A chart on its side without a limit grows until each mark has a pixel, up to the highest a spec can ask for.
+/// `need` is how high the rows have to be for that.
+fn check_grown(mut a: Auditor, by: Promise, c: spec.Chart, s: scene.Scene, seen: Seen, need: f64, notes: Vec<str>) {
+    let (_, x0, x1) = seen.grid[0]
+    if noted(notes, "cannot be seen") && s.height + 1.0 - (x1 - x0) + need <= (c.max_height ?? spec.MAX_SIDE) { a.add(by, "marks cannot be seen in a drawing ${s.height} px high, which could be higher") }
+}
+
+/// The mark of a goal has to be longer than a bar of one pixel.
+priv const SLIM: f64 = 1.6
+
+/// The height of all rows in which each mark has a pixel, with the slots of a row as close as that allows.
+fn least_rows(form: spec.Form, t: data.Table) -> f64 {
+    let each = if form == .Bullet { SLIM } else { 1.0 }
+    if form is .GroupedBar | .Lollipop {
+        for i in 1..std.num.max(t.values.len(), 1) {
+            let (p, q) = (t.values[i - 1], t.values[i])
+            if p.category == q.category { each = std.f64.max(each, 1.0 + (t.series.len() - 1).to_f64() / (q.series - p.series).to_f64()) }
+        }
+    }
+    each * t.categories.len().to_f64()
 }

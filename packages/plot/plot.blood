@@ -37,6 +37,8 @@ pub struct Request {
     pub timeline: Option<data.Labels> = .None
     /// How many bars stand side by side in each category.
     pub lanes: u64 = 1
+    /// For a sideways chart: the least height of a category in which every bar can be seen.
+    pub least: f64 = 1.0
     pub width: f64
     pub height: f64
     pub max_width: Option<f64> = .None
