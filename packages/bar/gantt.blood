@@ -1,0 +1,63 @@
+/// Gantt charts: a bar for each row, from its start to its end.
+namespace bar
+
+/// The least width of a bar, so that a task of no length can be seen.
+priv const SHORTEST: f64 = 2.0
+
+/// Puts bars of one task that would cover each other in lanes of their own. They come in order of their start.
+/// Gives the lane of each bar, and how many lanes there are.
+priv fn lanes(t: data.Table, from: Vec<f64>, to: Vec<f64>) -> (Vec<u64>, u64) {
+    let out: Vec<u64> = []
+    let most: u64 = 1
+    let free: Vec<f64> = []
+    for i in 0..t.values.len() {
+        if i > 0 && t.values[i].category != t.values[i - 1].category { free.clear() }
+        let lane = for k in 0..free.len() { if free[k] <= from[i] { break k } } else { free.len() }
+        if lane == free.len() { free.push(to[i]) } else { free[lane] = to[i] }
+        most = std.num.max(most, free.len())
+        out.push(lane)
+    }
+    (out, most)
+}
+
+fn draw_gantt<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.table(c)?
+    plot.check_limits(t, "bars", MAX_BARS)?
+    let ends: Vec<f64> = []
+    for v in t.values { ends.push(v.value) }
+    let (_, guess) = lanes(t, t.starts, ends)
+    let r = plot.request(c, t, "gantt", 0.0, 0.0)
+    r.timeline = t.times.clone()
+    r.lanes = guess
+    let p = plot.frame(r, m)
+    p.scene.descr = .Some(if t.values.is_empty() { "Gantt chart with no values." } else { "Gantt chart. Tasks: ${t.categories.len()}. Bars: ${t.values.len()}." })
+
+    // Short bars are drawn longer than they are, so this can take more lanes than the times alone.
+    let (from, to): (Vec<f64>, Vec<f64>) = ([], [])
+    for i in 0..ends.len() {
+        from.push(p.across(t.starts[i]))
+        to.push(std.f64.max(p.across(ends[i]), from[i] + SHORTEST))
+    }
+    let (lane, count) = lanes(t, from, to)
+    let width = std.f64.min(p.band.part() * 0.8 / count.to_f64(), WIDEST)
+    // Bars that lie under each other stay apart.
+    let gap = if count > 1 { std.f64.min(1.0, width * 0.1) } else { 0.0 }
+    // Each task is centred by itself, whatever the others need.
+    let used = Vec.filled<u64>(t.categories.len(), 1)
+    for i in 0..lane.len() { used[t.values[i].category] = std.num.max(used[t.values[i].category], lane[i] + 1) }
+    p.scene.open(scene.Group { class: "bars" })
+    for i in 0..ends.len() {
+        let v = t.values[i]
+        let rect = scene.Rect { x: from[i], y: p.band.middle(v.category) + (lane[i].to_f64() - used[v.category].to_f64() / 2.0) * width + gap / 2.0, w: to[i] - from[i], h: width - gap }
+        let name = category_name(t.categories, v.category)
+        if !t.series.is_empty() { name = "$name, ${t.series[v.series]}" }
+        p.scene.open(scene.Group { role: .Node, class: "bar", id: name, bounds: .Some(rect) })
+        p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(v.series.to_u32()) })
+        p.scene.close()
+    }
+    p.scene.close()
+    if ends.is_empty() { plot.no_data(mut p, m) }
+    let notes = plot.all_notes(t, p)
+    if width - gap < 1.0 && !ends.is_empty() { notes.push(too_thin("bars")) }
+    (p.scene, notes)
+}

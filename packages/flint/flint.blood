@@ -12,7 +12,7 @@ pub struct Drawing {
 /// The chart and its notes.
 pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
     match c.form {
-        .Bar | .GroupedBar | .StackedBar | .Histogram | .Waterfall | .Lollipop | .Pyramid => bar.draw(c, m)?,
+        .Bar | .GroupedBar | .StackedBar | .Histogram | .Waterfall | .Lollipop | .Pyramid | .Gantt | .Bullet => bar.draw(c, m)?,
         .Line => line.draw(c, m)?,
         .Area => line.draw_area(c, m)?,
         .Scatter => point.draw(c, m)?,

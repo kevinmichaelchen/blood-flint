@@ -44,6 +44,9 @@ pub struct Table {
     pub notes: Vec<str>
     /// The values run along x, and the categories down y.
     pub sideways: bool = false
+    /// For a Gantt chart: where each value starts, as the value itself is where it ends, and every start and end.
+    pub starts: Vec<f64> = []
+    pub times: Option<Labels> = .None
 }
 
 priv fn is_measure(e: spec.Encoding) -> bool { e.aggregate != .None || e.kind == .Some(.Measure) }
@@ -51,8 +54,17 @@ priv fn is_measure(e: spec.Encoding) -> bool { e.aggregate != .None || e.kind ==
 /// Whether x holds the values of a chart that can have them on either axis. Where the spec does not
 /// say what x and y hold, numbers are values.
 priv fn is_on_x(c: spec.Chart) -> bool {
+    if c.form == .Gantt { return true }
     if !c.form.turns() || is_measure(c.y) { return false }
     is_measure(c.x) || (c.x.kind is .None && any_number(c.x.cells) && !(c.y.kind is .None && any_number(c.y.cells)))
+}
+
+/// What the axis of the values is called. In a Gantt chart it shows the starts and the ends.
+pub fn measure_title(c: spec.Chart) -> str {
+    let title = measure_of(c).title
+    if c.form != .Gantt { return title.clone() }
+    let (from, to) = (c.x.title.trim(), if c.other is .Some(e) { e.title.trim() } else { "" })
+    if from.is_empty() || to.is_empty() || from == to { "$from${if from == to { "" } else { to }}" } else { "$from to $to" }
 }
 
 /// The channel that holds the values.

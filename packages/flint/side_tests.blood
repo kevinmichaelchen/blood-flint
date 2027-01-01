@@ -312,3 +312,79 @@ test "sideways: a chart gets smaller text before it breaks its height limit" {
     let d = drawn(side_spec("Grouped Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"group\":\"s\"", NORTH, ",\"title\":\"Title\",\"canvasSize\":{\"width\":300,\"height\":170}"))?
     assert check(d)?.is_empty() && d.notes.is_empty() && d.scene.height <= 170.0
 }
+
+/// A Gantt chart with a row for each of `rows`: task, start, end and phase.
+priv fn gantt(rows: Vec<(str, spec.Cell, spec.Cell, str)>, dated: bool, width: f64) -> spec.Chart {
+    let kind: Option<spec.Kind> = .Some(if dated { .Date } else { .Measure })
+    let x = spec.Encoding { field: "a", title: "Start", kind }
+    let end = spec.Encoding { field: "b", title: "End", kind }
+    let y = spec.Encoding { field: "t", title: "Task", kind: .Some(.Name) }
+    let g = spec.Encoding { field: "p", title: "Phase", kind: .Some(.Name) }
+    for (t, a, b, p) in rows { y.cells.push(words(t)); x.cells.push(a.clone()); end.cells.push(b.clone()); g.cells.push(words(p)) }
+    spec.Chart { form: .Gantt, x, y, other: .Some(end), group: if rows.len() % 2 == 0 { .Some(g) } else { .None }, rows: rows.len(), width, max_width: .Some(width) }
+}
+
+test "sideways: every Gantt chart of up to 3 rows in 2 tasks, from 5 times" {
+    let t = tally()
+    let days = ["2026-01-05", "2026-01-06", "2026-03-01", "2026-03-01T00:00:30Z", "-"]
+    let numbers: [f64; 4] = [-3.0, 0.0, 0.001, 250.0]
+    for dated in [false, true] { for code in 0u64..132_651 {
+        // The same rows in another order are left to chance.
+        if code % 7 != 0 && code >= 2601 { continue }
+        let rows: Vec<(str, spec.Cell, spec.Cell, str)> = []
+        let rest = code
+        for i in 0u64..3 {
+            let k = rest % 51
+            rest /= 51
+            if k == 50 { continue }
+            let ends: Vec<spec.Cell> = []
+            for n in [k % 5, k / 5 % 5] { ends.push(if dated { words(days[n]) } else if n < 4 { .Number(numbers[n]) } else { .Missing }) }
+            rows.push(("t${k / 25}", ends[0].clone(), ends[1].clone(), "p$i"))
+        }
+        t.try_chart(gantt(rows, dated, 320.0))?
+    } }
+    assert t.broken(40_000) == ""
+}
+
+test "sideways: Gantt charts of every width, height limit and length of time" {
+    let t = tally()
+    for size in 160u64..=800 { for tall in [false, true] {
+        let rows: Vec<(str, spec.Cell, spec.Cell, str)> = []
+        for i in 0u64..14 { rows.push(("${NAMES[6 - i % 4]} ${i % 9}", words(after(5, 0, i * 11 % 40)), words(after(5, 0, i * 11 % 40 + i * 5)), "p${i % 3}")) }
+        let c = gantt(rows, true, if tall { 400.0 } else { size.to_f64() })
+        if tall { c.height = size.to_f64(); c.max_height = .Some(size.to_f64()) }
+        t.try_chart(c)?
+    } }
+    for width in [160.0f64, 320.0, 900.0] { for unit in 0u64..6 { for from in [0u64, 11] { for n in 1u64..=360 {
+        if n > 60 && n % 7 != 0 { continue }
+        t.try_chart(gantt([("a", words(after(unit, from, 0)), words(after(unit, from, n / 3)), "p"), ("b", words(after(unit, from, n / 3)), words(after(unit, from, n)), "q")], true, width))?
+    } } } }
+    for width in [160.0f64, 400.0] { for rows in 0u64..=80 {
+        let all: Vec<(str, spec.Cell, spec.Cell, str)> = []
+        for i in 0..rows { all.push(("Task ${i % 50}", .Number((i * 7 % 30).to_f64() * 1000.0), .Number((i * 7 % 30 + i % 4).to_f64() * 1000.0), "p${i % 11}")) }
+        t.try_chart(gantt(all, false, width))?
+    } }
+    assert t.broken(4_000) == ""
+}
+
+test "sideways: a broken Gantt chart is caught, and what is not one is refused" {
+    let way = "\"x\":\"a\",\"x2\":\"b\",\"y\":\"n\",\"color\":\"s\""
+    let of = "{\"n\":\"Build\",\"a\":\"2026-02-01\",\"b\":\"2026-04-01\",\"s\":\"x\"},{\"n\":\"Plan\",\"a\":\"2026-01-05\",\"b\":\"2026-02-10\",\"s\":\"y\"},{\"n\":\"Build\",\"a\":\"2026-04-20\",\"b\":\"2026-03-10\",\"s\":\"x\"},{\"n\":\"Ship\",\"a\":\"2026-05-01\",\"b\":\"2026-05-01\",\"s\":\"y\"},{\"n\":\"Rest\",\"a\":\"2026-05-01\",\"s\":\"y\"}"
+    let spec_of = side_spec("Gantt Chart", way, of).replace("{\"n\":\"Category\"", "{\"a\":\"Date\",\"b\":\"Date\",\"n\":\"Category\"")
+    let d = drawn(spec_of)?
+    assert d.notes == ["1 row without a start or an end is left out.", "1 row ends before it starts, and is drawn the other way round."]
+    // In the order they start, with the one that has no place last.
+    assert texts(d, "y-label") == ["Plan", "Build", "Ship", "Rest"] && texts(d, "x-title") == ["a to b"]
+    let b = bars(d)
+    assert b.len() == 4 && near(b[1].h, b[2].h) && b[1].bottom() <= b[2].y && near(b[3].w, 2.0)
+    all_caught(d, [
+        ("bar", 0, .Shift(1.0, 0.0), .Bars), ("bar", 1, .Shift(0.0, 40.0), .Bars), ("bar", 3, .Drop, .Bars), ("bar", 0, .Shift(200.0, 0.0), .Order), ("bar", 2, .Taller(2.0), .Bars),
+        ("bar", 1, .Paint(1), .Colour), ("bar", 2, .Shift(0.0, -8.0), .Clear), ("x-label", 0, .Say("Feb 2026"), .Names), ("x-tick", 0, .Shift(2.0, 0.0), .Axis),
+        ("y-label", 0, .Say("Build"), .Names), ("y-label", 3, .Drop, .Names), ("x-title", 0, .Say("a"), .Names), ("y-label", 0, .Small, .Readable),
+    ])?
+    for n in d.notes { assert caught(d, d.scene, [n.clone()], .Bars)? }
+    assert refusal(side_spec("Gantt Chart", "\"x\":\"v\",\"y\":\"n\"", NORTH)).contains("needs the channel x2")
+    assert refusal(side_spec("Gantt Chart", "\"x\":\"v\",\"x2\":\"s\",\"y\":\"n\"", NORTH)).contains("a category on x2")
+    assert refusal(side_spec("Gantt Chart", "\"x\":\"v\",\"x2\":{\"field\":\"v\",\"aggregate\":\"sum\"},\"y\":\"n\"", NORTH)).contains("x2.aggregate")
+    assert refusal(spec_of.replace("\"b\":\"Date\"", "\"b\":\"Number\"")).contains("both hold dates")
+}

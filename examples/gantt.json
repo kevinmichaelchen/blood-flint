@@ -1,0 +1,19 @@
+{
+  "data": {
+    "values": [
+      { "task": "Prototype", "start": "2026-02-02", "end": "2026-03-20", "phase": "Design" },
+      { "task": "User research", "start": "2026-01-12", "end": "2026-02-13", "phase": "Design" },
+      { "task": "Build the editor", "start": "2026-03-09", "end": "2026-05-29", "phase": "Build" },
+      { "task": "Security review", "start": "2026-05-11", "end": "2026-05-29", "phase": "Check" },
+      { "task": "Security review", "start": "2026-06-15", "end": "2026-06-19", "phase": "Check" },
+      { "task": "Write the handbook", "start": "2026-04-20", "end": "2026-06-26", "phase": "Build" },
+      { "task": "Launch", "start": "2026-07-01", "end": "2026-07-01", "phase": "Launch" }
+    ]
+  },
+  "semantic_types": { "task": "Category", "start": "Date", "end": "Date", "phase": "Category" },
+  "chart_spec": {
+    "chartType": "Gantt Chart",
+    "title": "Plan for the first half of the year",
+    "encodings": { "y": "task", "x": "start", "x2": "end", "color": "phase" }
+  }
+}

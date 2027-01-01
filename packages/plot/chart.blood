@@ -8,7 +8,7 @@ priv const COLOURS: u64 = 8
 
 /// A request with everything that comes straight from the spec and the table.
 pub fn request(c: spec.Chart, t: data.Table, kind: str, low: f64, high: f64) -> Request {
-    let (names, up) = if t.sideways { (data.names_of(c).title.clone(), data.measure_of(c).title.clone()) } else { (c.x.title.clone(), c.y.title.clone()) }
+    let (names, up) = if t.sideways { (data.names_of(c).title.clone(), data.measure_title(c)) } else { (c.x.title.clone(), c.y.title.clone()) }
     Request {
         kind: kind.clone(), title: c.title.clone(), x_title: if t.sideways { up.clone() } else { names.clone() }, y_title: if t.sideways { names } else { up },
         key_title: if c.group is .Some(g) { g.title.clone() } else { "" },

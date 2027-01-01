@@ -251,6 +251,9 @@ priv fn draw_side<M: scene.Measure>(r: Request, p: SidePlan, width: f64, m: M) -
     let under = area.bottom() + foot_gap(k, band.part())
     out.scene.open(scene.Group { class: "grid" })
     if p.foot.stops is .Some(s) {
+        // No tick has to be at either of these.
+        rule(mut out.scene, area.x, area.bottom(), area.right(), area.bottom(), .SurfaceAlt)
+        rule(mut out.scene, area.x, area.y, area.x, area.bottom(), .SurfaceAlt)
         for x in s.ticks { rule(mut out.scene, x, area.y, x, area.bottom(), .SurfaceAlt) }
     } else if r.timeline is .None {
         for t in out.y.ticks { let at = out.across(t); rule(mut out.scene, at, area.y, at, area.bottom(), .SurfaceAlt) }

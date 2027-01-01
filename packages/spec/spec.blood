@@ -55,10 +55,10 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet }
 
 /// Whether the values can run along x instead of y.
-pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid }
+pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -71,6 +71,8 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Line Chart" => .Some((.Line, ["x", "y", "color"])),
         "Area Chart" => .Some((.Area, ["x", "y", "color"])),
         "Scatter Plot" => .Some((.Scatter, ["x", "y", "color"])),
+        "Gantt Chart" => .Some((.Gantt, ["x", "x2", "y", "color"])),
+        "Bullet Chart" => .Some((.Bullet, ["x", "y", "goal"])),
         "Pyramid Chart" => .Some((.Pyramid, ["x", "y", "color"])),
         "Lollipop Chart" => .Some((.Lollipop, ["x", "y", "color"])),
         _ => .None,
@@ -83,6 +85,8 @@ pub struct Chart {
     pub x: Encoding
     pub y: Encoding
     pub group: Option<Encoding> = .None
+    /// The channel x2 of a Gantt chart, or goal of a bullet chart.
+    pub other: Option<Encoding> = .None
     pub rows: u64 = 0
     /// The size to aim for.
     pub width: f64 = 400.0
@@ -267,6 +271,17 @@ pub fn parse(source: str) -> Chart fails { Error } {
             group = .Some(move color)
         }
     }
+    let second: Option<str> = if form == .Gantt { .Some("x2") } else if form == .Bullet { .Some("goal") } else { .None }
+    let other: Option<Encoding> = .None
+    if second is .Some(channel) {
+        let .Some(n) = enc.get(channel) else { fail invalid("A $chart_type needs the channel $channel.") }
+        let e = encoding(root, n, channel, mut unsupported)?
+        // Nothing is combined in these two but rows that repeat a name, so there is nothing to choose.
+        if e.aggregate != .None { unsupported.push("chart_spec.encodings.$channel.aggregate") }
+        if y.aggregate != .None { unsupported.push("chart_spec.encodings.y.aggregate") }
+        if form == .Bullet && x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }
+        other = .Some(move e)
+    }
     if x.aggregate != .None && !form.turns() { unsupported.push("chart_spec.encodings.x.aggregate") }
     if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.group.aggregate") }
 
@@ -274,7 +289,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     note_unknown(data, "data.", ["values"], mut unsupported)
     if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
 
-    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group }
+    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group, other }
     if object(cs, "baseSize")? is .Some(size) {
         note_unknown(size, "chart_spec.baseSize.", ["width", "height"], mut unsupported)
         chart.width = side(size, "width", "chart_spec.baseSize")? ?? chart.width
@@ -303,6 +318,11 @@ pub fn parse(source: str) -> Chart fails { Error } {
         let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind }
         read_cells(mut filled, rows, "group")?
         chart.group = .Some(move filled)
+    }
+    if chart.other is .Some(e) && second is .Some(channel) {
+        let filled = Encoding { field: e.field.clone(), title: e.title.clone(), kind: e.kind }
+        read_cells(mut filled, rows, channel)?
+        chart.other = .Some(move filled)
     }
     chart
 }

@@ -94,6 +94,8 @@ priv fn draw_stick(mut p: plot.Plot, s: Span, name: str, middle: f64, width: f64
     p.scene.close()
 }
 
+priv fn too_thin(marks: str) -> str { "The $marks are thinner than a pixel. A larger baseSize or canvasSize would help." }
+
 /// Draws the spans that `form` makes of the chart's data, with everything around them.
 pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
     let t = data.table(c)?
@@ -145,7 +147,7 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     if f.spans.is_empty() { plot.no_data(mut p, m) }
 
     let notes = plot.all_notes(t, p)
-    if width < 1.0 && !f.spans.is_empty() { notes.push("The ${f.marks} are thinner than a pixel. A larger baseSize or canvasSize would help.") }
+    if width < 1.0 && !f.spans.is_empty() { notes.push(too_thin(f.marks)) }
     if thin > 0 { notes.push("$thin ${f.part}${if thin == 1 { "" } else { "s" }} of the ${f.whole} ${if thin == 1 { "is" } else { "are" }} zero or too thin to see.") }
     (p.scene, notes)
 }

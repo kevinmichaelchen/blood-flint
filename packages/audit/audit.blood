@@ -135,12 +135,14 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
     let seen = see(t, s)
     if t.sideways { check_side(mut a, s, notes) }
     if c.form == .Pyramid { count_both_ways(mut seen) }
-    if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() {
+    if c.form == .Gantt { check_gantt(mut a, c, t, s, mut seen, notes) }
+    else if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() {
         a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels")
         return a.faults
     }
     let along = is_along(c.form, t)
-    if check_axis(mut a, c.form, ends(c.form, t), seen) is .Some(axis) {
+    if c.form == .Gantt {}
+    else if check_axis(mut a, c.form, ends(c.form, t), seen) is .Some(axis) {
         if c.form == .Line { check_lines(mut a, t, seen, axis, notes) }
         else if c.form == .Area { check_areas(mut a, t, seen, axis, notes) }
         else if c.form == .Scatter { check_points(mut a, t, seen, axis, notes) }
@@ -155,7 +157,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
     check_readable(mut a, c.form, t, s, seen, notes)
     if !along { check_categories(mut a, t, seen, notes) }
     check_keys(mut a, t, seen, notes)
-    for (class, name) in [("title", c.title.clone()), ("x-title", if t.sideways { data.measure_of(c).title.clone() } else { c.x.title.clone() }), ("y-title", if t.sideways { data.names_of(c).title.clone() } else { c.y.title.clone() })] {
+    for (class, name) in [("title", c.title.clone()), ("x-title", if t.sideways { data.measure_title(c) } else { c.x.title.clone() }), ("y-title", if t.sideways { data.names_of(c).title.clone() } else { c.y.title.clone() })] {
         check_title(mut a, seen, class, name, notes)
     }
     a.faults
@@ -338,7 +340,8 @@ priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> 
 
 priv fn check_readable(mut a: Auditor, form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
     for item in s.items { if item is .Text(label) && label.font.size < 10.0 { a.add(.Readable, "\"${label.text}\" is ${label.font.size} px"); break } }
-    if share_of(form, t, s, seen) is .Some(share) && share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the ${if t.sideways { "width" } else { "height" }}, with no note") }
+    // The bars of a Gantt chart are measured with their axis.
+    if form != .Gantt && share_of(form, t, s, seen) is .Some(share) && share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the ${if t.sideways { "width" } else { "height" }}, with no note") }
 }
 
 /// Faults for two different names with the same label. `found` has each label and what it names.
