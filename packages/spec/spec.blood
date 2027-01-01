@@ -55,7 +55,7 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Pie, Donut }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -68,6 +68,8 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Line Chart" => .Some((.Line, ["x", "y", "color"])),
         "Area Chart" => .Some((.Area, ["x", "y", "color"])),
         "Scatter Plot" => .Some((.Scatter, ["x", "y", "color"])),
+        "Pie Chart" => .Some((.Pie, ["size", "color"])),
+        "Donut Chart" => .Some((.Donut, ["size", "color"])),
         _ => .None,
     }
 }
@@ -85,6 +87,8 @@ pub struct Chart {
     /// The size never to exceed.
     pub max_width: Option<f64> = .None
     pub max_height: Option<f64> = .None
+    /// The hole in a pie or donut, in px, when the spec asks for one.
+    pub inner_radius: Option<f64> = .None
 }
 
 /// The semantic types that need no more than this tool does. The others, such as Percentage and
@@ -239,37 +243,57 @@ pub fn parse(source: str) -> Chart fails { Error } {
     // The rest of the spec depends on the type, so there is no use in listing more.
     let .Some((form, channels)) = form_of(chart_type) else { fail .Unsupported { names: ["chart type \"$chart_type\""] } }
     note_unknown(cs, "chart_spec.", ["chartType", "title", "encodings", "baseSize", "canvasSize", "chartProperties"], mut unsupported)
-    if object(cs, "chartProperties")? is .Some(p) { note_unknown(p, "chart_spec.chartProperties.", [], mut unsupported) }
+    let inner_radius: Option<f64> = .None
+    if object(cs, "chartProperties")? is .Some(p) {
+        if form is .Pie | .Donut {
+            note_unknown(p, "chart_spec.chartProperties.", ["innerRadius"], mut unsupported)
+        } else {
+            note_unknown(p, "chart_spec.chartProperties.", [], mut unsupported)
+        }
+        if form is .Pie | .Donut && p.get("innerRadius") is .Some(n) && !n.is_null() {
+            let .Some(v) = n.as_f64() else { fail invalid("chart_spec.chartProperties.innerRadius must be a number.") }
+            if v < 0.0 || v > MAX_SIDE { fail invalid("chart_spec.chartProperties.innerRadius must be a number from 0 to 4000.") }
+            inner_radius = .Some(v)
+        }
+    }
 
     let .Some(enc) = object(cs, "encodings")? else { fail invalid("chart_spec.encodings is missing.") }
     note_unknown(enc, "chart_spec.encodings.", channels, mut unsupported)
-    let .Some(xn) = enc.get("x") else { fail invalid("A $chart_type needs the channel x.") }
-    let x = encoding(root, xn, "x", mut unsupported)?
-    // A histogram works out its own heights.
+    let x = Encoding {}
+    // A histogram and a pie each work out one of their channels.
     let y = Encoding { title: "Count", aggregate: .Some(.Count) }
-    if form != .Histogram {
-        let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
-        y = encoding(root, yn, "y", mut unsupported)?
-    }
     // Flint takes color as another name for group. Both together only make sense for one field.
     let group: Option<Encoding> = .None
-    if form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
-    if enc.get("color") is .Some(c) && !c.is_null() {
-        let color = encoding(root, c, "color", mut unsupported)?
-        if group is .Some(g) {
-            if g.field != color.field { unsupported.push("chart_spec.encodings.color with a field other than group's") }
-        } else {
-            group = .Some(move color)
+    if form is .Pie | .Donut {
+        let .Some(cn) = enc.get("color") else { fail invalid("A $chart_type needs the channel color.") }
+        x = encoding(root, cn, "color", mut unsupported)?
+        if x.aggregate != .None { unsupported.push("chart_spec.encodings.color.aggregate") }
+        if enc.get("size") is .Some(sn) && !sn.is_null() { y = encoding(root, sn, "size", mut unsupported)? }
+    } else {
+        let .Some(xn) = enc.get("x") else { fail invalid("A $chart_type needs the channel x.") }
+        x = encoding(root, xn, "x", mut unsupported)?
+        if form != .Histogram {
+            let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
+            y = encoding(root, yn, "y", mut unsupported)?
         }
+        if form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
+        if enc.get("color") is .Some(c) && !c.is_null() {
+            let color = encoding(root, c, "color", mut unsupported)?
+            if group is .Some(g) {
+                if g.field != color.field { unsupported.push("chart_spec.encodings.color with a field other than group's") }
+            } else {
+                group = .Some(move color)
+            }
+        }
+        if x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }
+        if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.group.aggregate") }
     }
-    if x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }
-    if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.group.aggregate") }
 
     let .Some(data) = object(root, "data")? else { fail invalid("data is missing.") }
     note_unknown(data, "data.", ["values"], mut unsupported)
     if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
 
-    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group }
+    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group, inner_radius }
     if object(cs, "baseSize")? is .Some(size) {
         note_unknown(size, "chart_spec.baseSize.", ["width", "height"], mut unsupported)
         chart.width = side(size, "width", "chart_spec.baseSize")? ?? chart.width
@@ -292,8 +316,8 @@ pub fn parse(source: str) -> Chart fails { Error } {
         at += 1
         if !row.is_object() { fail invalid("Row $at of data.values must be an object.") }
     }
-    read_cells(mut chart.x, rows, "x")?
-    read_cells(mut chart.y, rows, "y")?
+    read_cells(mut chart.x, rows, if form is .Pie | .Donut { "color" } else { "x" })?
+    read_cells(mut chart.y, rows, if form is .Pie | .Donut { "size" } else { "y" })?
     if chart.group is .Some(g) {
         let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind }
         read_cells(mut filled, rows, "group")?

@@ -34,9 +34,12 @@ pub enum Promise {
     Colour
     /// The data fills a quarter of the height, and no text is under 10 px, or a note says so.
     Readable
+    /// Every slice or spoke is at its share of the circle, in order and without gaps or overlaps,
+    /// in its legend's colour; zero and too-thin slices are noted.
+    Round
 }
 
-pub const PROMISES: [Promise; 12] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Order, .Names, .Distinct, .Colour, .Readable]
+pub const PROMISES: [Promise; 13] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Order, .Names, .Distinct, .Colour, .Readable, .Round]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -131,6 +134,10 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
     for f in plot.check(s) { a.add(.Clear, f) }
     check_size(mut a, c, s, notes)
     let seen = read(s)
+    if c.form is .Pie | .Donut {
+        check_round(mut a, c, t, s, seen, notes)
+        return a.faults
+    }
     if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() {
         a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels")
         return a.faults

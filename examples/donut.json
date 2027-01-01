@@ -1,0 +1,24 @@
+{
+  "data": {
+    "values": [
+      {"source": "Wind", "output": 400},
+      {"source": "Solar", "output": 140},
+      {"source": "Hydro", "output": 250},
+      {"source": "Other", "output": 90}
+    ]
+  },
+  "semantic_types": {
+    "source": "Category",
+    "output": "Quantity"
+  },
+  "chart_spec": {
+    "chartType": "Donut Chart",
+    "title": "Electricity output by source",
+    "encodings": {
+      "size": {"field": "output"},
+      "color": {"field": "source"}
+    },
+    "chartProperties": {"innerRadius": 60},
+    "baseSize": {"width": 420, "height": 320}
+  }
+}

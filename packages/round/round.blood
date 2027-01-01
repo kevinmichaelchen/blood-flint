@@ -1,0 +1,34 @@
+/// Charts drawn round a circle: pie, donut, rose and radar.
+namespace round
+
+pub const TAU: f64 = 2.0 * std.f64.PI
+
+/// The name of each category, when they are names.
+priv fn slice_names(t: data.Table, channel: str) -> Vec<str> fails { spec.Error } {
+    match t.categories {
+        .Names(names) => names.clone(),
+        _ => fail .Unsupported { names: ["a date or number on $channel"] },
+    }
+}
+
+/// A number as a reader would write it, for an error.
+priv fn shown(v: f64) -> str {
+    let s = ""
+    std.text.push_f64_trimmed(mut s, v, 6)
+    s
+}
+
+/// The description for readers who cannot see the chart.
+priv fn describe(mut s: scene.Scene, name: str, categories: u64, low: f64, high: f64) {
+    let (a, b) = ("", "")
+    std.text.push_f64_trimmed(mut a, low, 6)
+    std.text.push_f64_trimmed(mut b, high, 6)
+    s.descr = .Some("$name. Categories: $categories. Values from $a to $b.")
+}
+
+pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    match c.form {
+        .Pie | .Donut => draw_pie(c, m)?,
+        _ => fail .Unsupported { names: ["this round chart type"] },
+    }
+}

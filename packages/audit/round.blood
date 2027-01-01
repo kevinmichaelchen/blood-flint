@@ -1,0 +1,361 @@
+/// Checks for charts drawn round a circle: pie, donut, rose and radar. Every angle and radius
+/// is read from the corners of the finished paths.
+namespace audit
+
+priv const TAU: f64 = 2.0 * std.f64.PI
+/// How far a corner may be from where a circle would put it.
+priv const GEOM: f64 = 0.05
+/// How far an angle read from corners may be from its share.
+priv const ANGLE: f64 = 0.002
+
+@derive(Copy)
+priv struct ArcRead { rx: f64, ry: f64, large: bool, sweep: bool, x0: f64, y0: f64, x1: f64, y1: f64 }
+
+priv struct PathRead { center: Option<(f64, f64)> = .None, points: Vec<(f64, f64)> = [], arcs: Vec<ArcRead> = [] }
+
+priv struct SliceRead { name: str, paint: scene.Paint = .None, segs: Vec<scene.Seg> = [], has_path: bool = false }
+
+priv struct LineRead {
+    name: str,
+    paint: scene.Paint = .None,
+    segs: Vec<scene.Seg> = [],
+    has_path: bool = false,
+    dots: Vec<(f64, f64)> = [],
+}
+
+priv struct RoundSeen {
+    slices: Vec<SliceRead> = [],
+    lines: Vec<LineRead> = [],
+    grid_cx: f64 = 0.0,
+    grid_cy: f64 = 0.0,
+    grid_r: f64 = 0.0,
+    has_grid: bool = false,
+}
+
+priv struct Wedge {
+    name: str,
+    paint: scene.Paint,
+    cx: f64,
+    cy: f64,
+    r0: f64,
+    r1: f64,
+    a0: f64,
+    span: f64,
+}
+
+priv fn read_round(s: scene.Scene) -> RoundSeen {
+    let out = RoundSeen {}
+    let open: Vec<str> = []
+    for item in s.items {
+        match item {
+            .Open(g) => {
+                open.push(g.class.clone())
+                if g.class == "slice" { out.slices.push(SliceRead { name: g.id.clone() }) }
+                if g.class == "radar-line" { out.lines.push(LineRead { name: g.id.clone() }) }
+            }
+            .Close => {
+                let n = open.len()
+                if n > 0 { open.truncate(n - 1) }
+            }
+            .Shape(sh) => {
+                let top = if open.is_empty() { "" } else { open[open.len() - 1] }
+                if top == "slice" && !out.slices.is_empty() {
+                    let n = out.slices.len() - 1
+                    if !out.slices[n].has_path {
+                        match sh.geom {
+                            .Path { segs } => {
+                                out.slices[n].segs = segs.clone()
+                                out.slices[n].paint = sh.fill
+                                out.slices[n].has_path = true
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if top == "radar-line" && !out.lines.is_empty() {
+                    let n = out.lines.len() - 1
+                    match sh.geom {
+                        .Path { segs } => {
+                            if !out.lines[n].has_path {
+                                out.lines[n].segs = segs.clone()
+                                out.lines[n].paint = sh.stroke
+                                out.lines[n].has_path = true
+                            }
+                        }
+                        .Ellipse { cx, cy, .. } => out.lines[n].dots.push((cx, cy)),
+                        _ => {}
+                    }
+                }
+                if top == "radar-grid" {
+                    match sh.geom {
+                        .Ellipse { cx, cy, rx, .. } => {
+                            if rx > out.grid_r {
+                                out.grid_r = rx
+                                out.grid_cx = cx
+                                out.grid_cy = cy
+                                out.has_grid = true
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn read_path(segs: Vec<scene.Seg>) -> PathRead {
+    let out = PathRead {}
+    let x = 0.0
+    let y = 0.0
+    let first = true
+    for seg in segs {
+        match seg {
+            .Move { x: nx, y: ny } => {
+                if first { out.center = .Some((nx, ny)); first = false }
+                else { out.points.push((nx, ny)) }
+                x = nx
+                y = ny
+            }
+            .Line { x: nx, y: ny } => {
+                out.points.push((nx, ny))
+                x = nx
+                y = ny
+            }
+            .Arc { rx, ry, large, sweep, x: nx, y: ny } => {
+                out.arcs.push(ArcRead { rx, ry, large, sweep, x0: x, y0: y, x1: nx, y1: ny })
+                out.points.push((nx, ny))
+                x = nx
+                y = ny
+            }
+            .Close => {}
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn norm_angle(a: f64) -> f64 {
+    let out = a
+    while out < 0.0 { out += TAU }
+    while out >= TAU { out -= TAU }
+    out
+}
+
+priv fn angle_gap(a: f64, b: f64) -> f64 {
+    let out = norm_angle(a) - norm_angle(b)
+    if out > std.f64.PI { out -= TAU }
+    if out < -std.f64.PI { out += TAU }
+    std.f64.abs(out)
+}
+
+priv fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) <= GEOM }
+
+/// The angle an arc turns, from its corners and its large flag.
+priv fn arc_span(arc: ArcRead, cx: f64, cy: f64) -> f64 {
+    let (ax, ay) = (arc.x0 - cx, arc.y0 - cy)
+    let (bx, by) = (arc.x1 - cx, arc.y1 - cy)
+    let (ra, rb) = (std.f64.hypot(ax, ay), std.f64.hypot(bx, by))
+    if ra <= 0.0 || rb <= 0.0 { return 0.0 }
+    let dot = std.f64.clamp((ax * bx + ay * by) / (ra * rb), -1.0, 1.0)
+    let d = std.f64.acos(dot)
+    if arc.large { TAU - d } else { d }
+}
+
+/// Reads one slice's angles and radii from its path. None if it is not a clean wedge or ring.
+priv fn parse_slice(s: SliceRead) -> Option<Wedge> {
+    if !s.has_path { return .None }
+    let info = read_path(s.segs)
+    let .Some((cx, cy)) = info.center else { return .None }
+    if info.points.is_empty() || info.arcs.is_empty() { return .None }
+    let rmax = 0.0
+    let rmin = std.f64.INFINITY
+    for p in info.points {
+        let r = std.f64.hypot(p.0 - cx, p.1 - cy)
+        if r > rmax { rmax = r }
+        if r > 0.0001 && r < rmin { rmin = r }
+    }
+    if rmax <= 0.0 { return .None }
+    let has_inner = rmin < rmax - GEOM
+    let r0 = if has_inner { rmin } else { 0.0 }
+    for p in info.points {
+        let r = std.f64.hypot(p.0 - cx, p.1 - cy)
+        if !close(r, rmax) && !(has_inner && close(r, r0)) { return .None }
+    }
+    let a0: f64 = -1.0
+    for p in info.points {
+        let r = std.f64.hypot(p.0 - cx, p.1 - cy)
+        if close(r, rmax) && a0 < 0.0 { a0 = norm_angle(std.f64.atan2(p.1 - cy, p.0 - cx)) }
+    }
+    if a0 < 0.0 { return .None }
+    let (outer, inner) = (0.0f64, 0.0f64)
+    let (outer_n, inner_n) = (0u64, 0u64)
+    for arc in info.arcs {
+        if arc.x0 == arc.x1 && arc.y0 == arc.y1 { return .None }
+        let ra = std.f64.hypot(arc.x0 - cx, arc.y0 - cy)
+        let rb = std.f64.hypot(arc.x1 - cx, arc.y1 - cy)
+        if close(ra, rmax) && close(rb, rmax) {
+            if !close(arc.rx, rmax) || !close(arc.ry, rmax) || !arc.sweep { return .None }
+            outer += arc_span(arc, cx, cy)
+            outer_n += 1
+        } else if has_inner && close(ra, r0) && close(rb, r0) {
+            if !close(arc.rx, r0) || !close(arc.ry, r0) || arc.sweep { return .None }
+            inner += arc_span(arc, cx, cy)
+            inner_n += 1
+        } else {
+            return .None
+        }
+    }
+    if outer_n == 0 { return .None }
+    if has_inner {
+        if inner_n == 0 || std.f64.abs(inner - outer) > ANGLE * 2.0 { return .None }
+    } else if inner_n > 0 {
+        return .None
+    }
+    .Some(Wedge { name: s.name.clone(), paint: s.paint, cx, cy, r0, r1: rmax, a0: a0, span: outer })
+}
+
+/// Checks a legend of slices or series against the names and colours in the drawing.
+priv fn check_legend(mut a: Auditor, names: Vec<str>, seen: Seen, notes: Vec<str>, what: str) {
+    if seen.keys.len() != names.len() || seen.swatches.len() != names.len() {
+        a.add(.Names, "${names.len()} $what but ${seen.keys.len()} legend entries")
+        return
+    }
+    let found: Vec<(str, u64)> = []
+    for i in 0..names.len() {
+        let w = seen.keys[i]
+        let c = compare(w.text, names[i])
+        if c.wrong { a.add(.Names, "legend entry $i says \"${w.text}\"") }
+        if c.cut && !noted(notes, "legend label") { a.add(.Names, "\"${w.text}\" is cut, with no note") }
+        if c.numbered && !noted(notes, "numbered") { a.add(.Names, "\"${w.text}\" is numbered, with no note") }
+        found.push((spaced(w.text), i))
+        let sw = seen.swatches[i].at
+        if sw.right() > w.at.x || w.at.x - sw.right() > 12.0 || sw.y < w.at.y || sw.bottom() > w.at.bottom() {
+            a.add(.Colour, "legend entry $i is not beside its colour")
+        }
+    }
+    check_distinct(mut a, mut found)
+    if names.len() > 8 {
+        if !noted(notes, "share one") { a.add(.Colour, "slices share colours, with no note") }
+    } else {
+        for i in 0..names.len() {
+            for j in 0..i {
+                if seen.swatches[i].paint == seen.swatches[j].paint { a.add(.Colour, "slices $j and $i have the same colour") }
+            }
+        }
+    }
+}
+
+/// Whether two paints look the same: `scene` starts its series colours again after eight.
+priv fn same_colour(a: scene.Paint, b: scene.Paint) -> bool {
+    match (a, b) {
+        (.Series(x), .Series(y)) => x % 8 == y % 8,
+        _ => a == b,
+    }
+}
+
+priv fn check_slice_colours(mut a: Auditor, names: Vec<str>, seen: Seen, notes: Vec<str>) {
+    if seen.swatches.len() != names.len() || names.len() < 2 { return }
+    let pairs = 0u64
+    for i in 0..names.len() {
+        let j = if i + 1 == names.len() { 0 } else { i + 1 }
+        if same_colour(seen.swatches[i].paint, seen.swatches[j].paint) { pairs += 1 }
+    }
+    if pairs > 0 && !noted(notes, "neighbouring slices share") {
+        a.add(.Colour, "$pairs neighbouring slices share a colour, with no note")
+    }
+}
+
+priv fn check_pie(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
+    check_title(mut a, seen, "title", c.title, notes)
+    let .Names(names) = t.categories else { a.add(.Round, "the slices have no names"); return }
+    check_legend(mut a, names, seen, notes, "slices")
+    check_slice_colours(mut a, names, seen, notes)
+    let negatives = false
+    let positives: Vec<data.Value> = []
+    let zeros = 0u64
+    let total = 0.0
+    for v in t.values {
+        if v.value < 0.0 { negatives = true }
+        else if v.value == 0.0 { zeros += 1 }
+        else { total += v.value; positives.push(v) }
+    }
+    if negatives { a.add(.Round, "a negative value is drawn in a pie"); return }
+    let rs = read_round(s)
+    if rs.slices.len() != positives.len() {
+        a.add(.Round, "${positives.len()} positive values but ${rs.slices.len()} slices")
+        return
+    }
+    if total <= 0.0 {
+        if zeros > 0 && !noted(notes, "$zeros slice") { a.add(.Round, "$zeros zero slices have no note") }
+        return
+    }
+    let wedges: Vec<Wedge> = []
+    for i in 0..rs.slices.len() {
+        let sl = rs.slices[i]
+        if positives[i].category >= names.len() { a.add(.Round, "slice $i has no name"); return }
+        let want = names[positives[i].category]
+        if sl.name != want { a.add(.Round, "slice $i is \"${sl.name}\", not \"$want\""); return }
+        let .Some(w) = parse_slice(sl) else { a.add(.Round, "the slice \"${sl.name}\" is not a clean wedge or ring"); return }
+        wedges.push(move w)
+    }
+    if wedges.is_empty() { return }
+    let (cx, cy, rad, inner) = (wedges[0].cx, wedges[0].cy, wedges[0].r1, wedges[0].r0)
+    for w in wedges {
+        if !close(w.r1, rad) { a.add(.Round, "the slices have different radii"); return }
+        if !close(w.r0, inner) { a.add(.Round, "the slices have different inner radii"); return }
+        if !close(w.cx, cx) || !close(w.cy, cy) { a.add(.Round, "the slices have different centres"); return }
+        if cx - rad < -GEOM || cx + rad > s.width + GEOM || cy - rad < -GEOM || cy + rad > s.height + GEOM {
+            a.add(.Round, "the circle leaves the drawing"); return
+        }
+    }
+    let start = -std.f64.PI / 2.0
+    let done = 0.0
+    let hidden = zeros
+    let sum_span = 0.0
+    for i in 0..positives.len() {
+        let v = positives[i]
+        let w = wedges[i]
+        let share = v.value / total
+        let want_span = share * TAU
+        let tol = ANGLE + want_span * 0.001
+        if std.f64.abs(w.span - want_span) > tol {
+            a.add(.Round, "slice \"${w.name}\" turns ${w.span} radians, not $want_span")
+            return
+        }
+        let want_a0 = norm_angle(start + done / total * TAU)
+        if angle_gap(w.a0, want_a0) > ANGLE * 2.0 {
+            a.add(.Round, "slice \"${w.name}\" starts at the wrong angle")
+            return
+        }
+        if seen.swatches.len() == names.len() && w.paint != seen.swatches[v.category].paint {
+            a.add(.Colour, "slice \"${w.name}\" has the wrong colour")
+            return
+        }
+        let radial = if inner > 0.0 { rad - inner } else { rad }
+        if std.f64.min(radial, w.span * rad) < 1.0 { hidden += 1 }
+        done += v.value
+        sum_span += w.span
+    }
+    if std.f64.abs(sum_span - TAU) > ANGLE * 2.0 {
+        a.add(.Round, "the slices do not make one turn")
+    }
+    if hidden > 0 && !noted(notes, "$hidden slice") {
+        a.add(.Round, "$hidden zero or thin slices have no note")
+    }
+}
+
+pub fn check_round(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
+    match c.form {
+        .Pie | .Donut => check_pie(mut a, c, t, s, seen, notes),
+        _ => a.add(.Round, "the drawing has a round chart type this check does not know"),
+    }
+    for item in s.items {
+        if item is .Text(label) && label.font.size < 10.0 {
+            a.add(.Readable, "\"${label.text}\" is ${label.font.size} px")
+            break
+        }
+    }
+}

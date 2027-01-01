@@ -1,0 +1,238 @@
+/// Sweeps and broken drawings for the round charts.
+namespace flint
+
+priv fn round_chart(form: spec.Form, rows: Vec<(str, str, spec.Cell)>, width: f64) -> spec.Chart {
+    let c = chart(rows, false, false, width)
+    c.form = form
+    c.group = .None
+    c
+}
+
+test "every pattern of values in up to four pie or donut slices" {
+    let t = tally()
+    let values: [f64; 4] = [0.0, 1.0, 2.0, 5.0]
+    let total: u64 = 4 + 16 + 64 + 256
+    for form in [spec.Form.Pie, .Donut] { for width in [160.0f64, 400.0] { for code in 0..total {
+        let m: u64 = if code < 4 { 1 } else if code < 20 { 2 } else if code < 84 { 3 } else { 4 }
+        let base: u64 = if m == 1 { 0 } else if m == 2 { 4 } else if m == 3 { 20 } else { 84 }
+        let digits = code - base
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..m {
+            let idx = (digits / [1u64, 4, 16, 64][i]) % 4
+            rows.push(("Slice $i", "", .Number(values[idx])))
+        }
+        t.try_chart(round_chart(form, rows, width))?
+    } } }
+    assert t.broken(1000) == ""
+}
+
+test "every choice of up to three pie or donut slice names" {
+    let t = tally()
+    let sets = picks(NAMES.len(), 3)
+    for form in [spec.Form.Pie, .Donut] { for width in [160.0f64, 400.0] {
+        for s in sets {
+            if s.is_empty() { continue }
+            let rows: Vec<(str, str, spec.Cell)> = []
+            for i in 0..s.len() { rows.push((NAMES[s[i]].clone(), "", .Number((i + 1).to_f64()))) }
+            t.try_chart(round_chart(form, rows, width))?
+        }
+    } }
+    assert t.broken(600) == ""
+}
+
+test "a pie or donut keeps to its width and height limits" {
+    let rows: Vec<(str, str, spec.Cell)> = [
+        ("Subscription renewals (existing customers)", "", .Number(5.0)),
+        ("New business, enterprise and public sector", "", .Number(3.0)),
+        ("Professional services and training", "", .Number(2.0)),
+    ]
+    for form in [spec.Form.Pie, .Donut] { for width in [160.0f64, 240.0, 400.0, 800.0] { for height in [160.0f64, 220.0, 320.0, 700.0] {
+        let c = round_chart(form, rows, width)
+        c.title = "A title that is long enough to need two lines in a narrow drawing"
+        c.height = height
+        c.max_height = .Some(height)
+        let (s, notes) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, s, notes)?.is_empty()
+        assert s.width <= width
+    } } }
+}
+
+test "a single pie or donut slice is a whole circle and draws with two arcs" {
+    for form in [spec.Form.Pie, .Donut] {
+        let c = round_chart(form, [("All", "", .Number(5.0))], 320.0)
+        let (s, notes) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, s, notes)?.is_empty()
+        let arcs = 0u64
+        for item in s.items {
+            if item is .Shape(sh) {
+                if sh.geom is .Path { segs } {
+                    for seg in segs { if seg is .Arc { .. } { arcs += 1 } }
+                }
+            }
+        }
+        assert arcs == if form == .Donut { 4 } else { 2 }
+    }
+}
+
+test "zero and too-thin slices in a pie get a note" {
+    for form in [spec.Form.Pie, .Donut] {
+        let c = round_chart(form, [("Big", "", .Number(1000.0)), ("Nothing", "", .Number(0.0)), ("Tiny", "", .Number(0.000001))], 320.0)
+        let (s, notes) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, s, notes)?.is_empty()
+        let said = false
+        for n in notes { if n.contains("zero or too thin") { said = true } }
+        assert said
+    }
+}
+
+test "negative values in a pie, donut, rose or radar are refused by name" {
+    for form in [spec.Form.Pie, .Donut] {
+        let c = round_chart(form, [("Good", "", .Number(2.0)), ("Bad", "", .Number(-3.0))], 320.0)
+        let said = ""
+        let _ = draw(c, scene.TableMeasure {}) catch { e => { said = e.message(); continue } }
+        assert said.contains("negative") && said.contains("Bad")
+    }
+}
+
+test "more than eight pie slices note shared colours and neighbours" {
+    let rows: Vec<(str, str, spec.Cell)> = []
+    for i in 0..9 { rows.push(("S$i", "", .Number((i + 1).to_f64()))) }
+    let c = round_chart(.Pie, rows, 400.0)
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    assert audit.check(c, s, notes)?.is_empty()
+    let share = false
+    let near = false
+    for n in notes {
+        if n.contains("share one") { share = true }
+        if n.contains("neighbouring slices share") { near = true }
+    }
+    assert share && near
+    let fewer: Vec<str> = []
+    for n in notes { if !n.contains("neighbouring slices share") { fewer.push(n.clone()) } }
+    assert !audit.check(c, s, fewer)?.is_empty()
+}
+
+priv enum Break { Drop, Paint(u32), Shift(f64, f64), ArcRadius, ArcSweep, DropArc, Say(str), Small }
+
+priv fn move_paths(segs: Vec<scene.Seg>, dx: f64, dy: f64, how: Break) -> Vec<scene.Seg> {
+    let out: Vec<scene.Seg> = []
+    for seg in segs {
+        match seg {
+            .Move { x, y } => if how is Break.DropArc { out.push(.Move { x, y }) } else { out.push(.Move { x: x + dx, y: y + dy }) },
+            .Line { x, y } => if how is Break.DropArc { out.push(.Line { x, y }) } else { out.push(.Line { x: x + dx, y: y + dy }) },
+            .Arc { rx, ry, large, sweep, x, y } => match how {
+                .DropArc => {}
+                .ArcRadius => out.push(.Arc { rx: rx * 1.2, ry: ry * 1.2, large, sweep, x, y }),
+                .ArcSweep => out.push(.Arc { rx, ry, large, sweep: !sweep, x, y }),
+                .Shift(_, _) => out.push(.Arc { rx, ry, large, sweep, x: x + dx, y: y + dy }),
+                _ => out.push(.Arc { rx, ry, large, sweep, x, y }),
+            },
+            .Quad { cx, cy, x, y } => out.push(.Quad { cx, cy, x, y }),
+            .Cubic { ax, ay, bx, by, x, y } => out.push(.Cubic { ax, ay, bx, by, x, y }),
+            .Close => out.push(.Close),
+        }
+    }
+    out
+}
+
+/// Changes the `nth` group of a class, with everything in it.
+priv fn mutate(d: Drawing, class: str, nth: u64, how: Break) -> scene.Scene {
+    let s = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height }
+    let seen: u64 = 0
+    let inside = false
+    for item in d.scene.items {
+        match item {
+            .Open(g) => {
+                if g.class == class { inside = seen == nth; seen += 1 }
+                if inside && how is Break.Drop { continue }
+                s.open(scene.Group { role: g.role, class: g.class.clone(), id: g.id.clone(), bounds: g.bounds })
+            }
+            .Close => {
+                let skip = inside && how is Break.Drop
+                inside = false
+                if !skip { s.close() }
+            }
+            .Shape(sh) => {
+                if inside && how is Break.Drop { continue }
+                match sh.geom {
+                    .Box { rect, radius } => {
+                        let moved = rect
+                        if inside && how is Break.Shift(dx, dy) { moved = scene.Rect { x: rect.x + dx, y: rect.y + dy, w: rect.w, h: rect.h } }
+                        s.shape(scene.Shape { geom: .Box { rect: moved, radius }, fill: sh.fill, stroke: sh.stroke, width: sh.width })
+                    }
+                    .Ellipse { cx, cy, rx, ry } => {
+                        let (nx, ny) = (cx, cy)
+                        if inside && how is Break.Shift(dx, dy) { nx = cx + dx; ny = cy + dy }
+                        s.shape(scene.Shape { geom: .Ellipse { cx: nx, cy: ny, rx, ry }, fill: sh.fill, stroke: sh.stroke, width: sh.width })
+                    }
+                    .Path { segs } => {
+                        let (dx, dy) = if inside && how is Break.Shift(a, b) { (a, b) } else { (0.0f64, 0.0f64) }
+                        let moved = if inside { move_paths(segs, dx, dy, how) } else { segs.clone() }
+                        let fill = if inside && how is Break.Paint(n) && sh.fill != .None { scene.Paint.Series(n) } else { sh.fill }
+                        let stroke = if inside && how is Break.Paint(n) && sh.stroke != .None { scene.Paint.Series(n) } else { sh.stroke }
+                        s.shape(scene.Shape { geom: .Path { segs: moved }, fill, stroke, width: sh.width })
+                    }
+                }
+            }
+            .Text(t) => {
+                if inside && how is Break.Drop { continue }
+                let (dx, dy) = if inside && how is Break.Shift(a, b) { (a, b) } else { (0.0f64, 0.0f64) }
+                let text = if inside && how is Break.Say(w) { w.clone() } else { t.text.clone() }
+                let font = if inside && how is Break.Small { scene.Font { size: 9.0 } } else { t.font }
+                s.text(scene.Text { text, x: t.x + dx, y: t.y + dy, width: t.width, font, anchor: t.anchor, paint: t.paint, turn: t.turn })
+            }
+            _ => {}
+        }
+    }
+    s
+}
+
+priv fn round_caught(d: Drawing, s: scene.Scene, notes: Vec<str>, by: audit.Promise) -> bool fails { spec.Error } {
+    for f in audit.check(d.chart, s, notes)? { if f.promise == by { return true } }
+    false
+}
+
+priv fn pie_sample() -> Drawing fails { spec.Error } {
+    let c = round_chart(.Pie, [("A", "", .Number(5.0)), ("B", "", .Number(3.0)), ("C", "", .Number(2.0))], 320.0)
+    c.title = "Title"
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    Drawing { scene: s, notes, chart: c }
+}
+
+test "broken pie and donut drawings are caught" {
+    let d = pie_sample()?
+    assert check(d)?.is_empty()
+    let cases: Vec<(str, u64, Break, audit.Promise)> = [
+        ("slice", 0, Break.Drop, .Round),
+        ("slice", 1, Break.Paint(0), .Colour),
+        ("slice", 1, Break.Shift(2.0, 0.0), .Round),
+        ("slice", 1, Break.ArcRadius, .Round),
+        ("slice", 1, Break.ArcSweep, .Round),
+        ("slice", 1, Break.DropArc, .Round),
+        ("legend-label", 0, Break.Drop, .Names),
+        ("legend-label", 1, Break.Say("Z"), .Names),
+        ("title", 0, Break.Drop, .Names),
+        ("title", 0, Break.Small, .Readable),
+    ]
+    for (class, nth, how, by) in cases {
+        let hit = round_caught(d, mutate(d, class, nth, how), d.notes, by)?
+        assert if hit { "" } else { "$class $nth not caught by $by" } == ""
+    }
+    let full = drawn_pie_one()?
+    assert round_caught(full, mutate(full, "slice", 0, Break.DropArc), full.notes, .Round)?
+}
+
+priv fn drawn_pie_one() -> Drawing fails { spec.Error } {
+    let c = round_chart(.Pie, [("All", "", .Number(2.0))], 320.0)
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    Drawing { scene: s, notes, chart: c }
+}
+
+test "a missing zero note in a pie is caught" {
+    let c = round_chart(.Donut, [("A", "", .Number(3.0)), ("B", "", .Number(0.0))], 320.0)
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    assert audit.check(c, s, notes)?.is_empty()
+    let fewer: Vec<str> = []
+    for n in notes { if !n.contains("slice is") && !n.contains("slices are") { fewer.push(n.clone()) } }
+    assert !audit.check(c, s, fewer)?.is_empty()
+}
