@@ -19,7 +19,11 @@ pub struct Trace { pub name: str, pub paint: scene.Paint, pub parts: Vec<Vec<(f6
 /// stand alone, the boxes.
 pub struct Area { pub name: str, pub paint: scene.Paint, pub parts: Vec<Vec<(f64, f64)>>, pub boxes: Vec<scene.Rect> }
 
+/// A thin line with a dot at its end. The line has no ends where the dot is at its start.
+pub struct Stick { pub from: Option<(f64, f64)> = .None, pub to: Option<(f64, f64)> = .None, pub line: scene.Paint = .None, pub dot: Option<Mark> = .None }
+
 pub struct Seen {
+    pub sticks: Vec<Stick> = []
     pub ticks: Vec<Words> = []
     pub names: Vec<Words> = []
     pub keys: Vec<Words> = []
@@ -49,6 +53,7 @@ pub fn read(s: scene.Scene) -> Seen {
                 open.push(g.class.clone())
                 if g.class == "area" { seen.areas.push(Area { name: g.id.clone(), paint: .None, parts: [], boxes: [] }) }
                 if g.class == "line" { seen.lines.push(Trace { name: g.id.clone(), paint: .None, parts: [] }) }
+                if g.class == "stick" { seen.sticks.push(Stick {}) }
                 if g.role != .Label { continue }
                 let .Some(at) = g.bounds else { continue }
                 let text = ""
@@ -90,10 +95,17 @@ pub fn read(s: scene.Scene) -> Seen {
                             seen.areas[n].paint = shape.fill
                             seen.areas[n].parts.push(move corners)
                         }
+                        if open[open.len() - 1] == "stick" && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } {
+                            let n = seen.sticks.len() - 1
+                            seen.sticks[n].from = .Some((x0, y0))
+                            seen.sticks[n].to = .Some((x1, y1))
+                            seen.sticks[n].line = shape.stroke
+                        }
                         // A thinner line could be missed.
                         if open[open.len() - 1] == "line" && shape.width >= 1.5 { seen.lines[seen.lines.len() - 1].follow(segs, shape.stroke) }
                     }
                     .Ellipse { cx, cy, rx, ry } => {
+                        if open[open.len() - 1] == "stick" { let n = seen.sticks.len() - 1; seen.sticks[n].dot = .Some(Mark { at: scene.Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry }, paint: shape.fill }) }
                         if open[open.len() - 1] == "points" { seen.dots.push(Mark { at: scene.Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry }, paint: shape.fill }) }
                         if open[open.len() - 1] == "line" && rx >= 2.0 && ry >= 2.0 {
                             let n = seen.lines.len() - 1

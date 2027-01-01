@@ -24,6 +24,8 @@ pub enum Promise {
     /// Every row of a scatter plot is a dot at its own values, and all dots are the same size. A
     /// note counts the rows without a place, and those with the same values as another.
     Points
+    /// Every value of a lollipop chart is a dot at its own height, on a line from zero, in its own category.
+    Sticks
     /// A larger value never has a shorter bar, unless it is a part that a note calls too thin.
     Order
     /// Every name is shown in full beside what it names, or a note says it was not.
@@ -36,7 +38,7 @@ pub enum Promise {
     Readable
 }
 
-pub const PROMISES: [Promise; 12] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Order, .Names, .Distinct, .Colour, .Readable]
+pub const PROMISES: [Promise; 13] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Order, .Names, .Distinct, .Colour, .Readable]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -141,6 +143,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
         if c.form == .Line { check_lines(mut a, t, seen, axis, notes) }
         else if c.form == .Area { check_areas(mut a, t, seen, axis, notes) }
         else if c.form == .Scatter { check_points(mut a, t, seen, axis, notes) }
+        else if c.form == .Lollipop { check_sticks(mut a, t, seen, axis, notes) }
         else {
             check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, cells_of(mut a, t, seen, notes), seen, axis, notes)
             if c.form == .Histogram { check_bins(mut a, c, t) }
@@ -320,6 +323,7 @@ priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> 
     let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
     for b in seen.bars { top = std.f64.min(top, b.at.y); bottom = std.f64.max(bottom, b.at.bottom()) }
     for d in seen.dots { let y = d.at.y + d.at.h / 2.0; top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) }
+    for w in seen.sticks { if w.dot is .Some(d) { let y = d.at.y + d.at.h / 2.0; top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } }
     for l in seen.areas {
         for part in l.parts { for (_, y) in part { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } }
         for b in l.boxes { top = std.f64.min(top, b.y); bottom = std.f64.max(bottom, b.bottom()) }

@@ -55,10 +55,10 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop }
 
 /// Whether the values can run along x instead of y.
-pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall }
+pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -71,6 +71,7 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Line Chart" => .Some((.Line, ["x", "y", "color"])),
         "Area Chart" => .Some((.Area, ["x", "y", "color"])),
         "Scatter Plot" => .Some((.Scatter, ["x", "y", "color"])),
+        "Lollipop Chart" => .Some((.Lollipop, ["x", "y", "color"])),
         _ => .None,
     }
 }

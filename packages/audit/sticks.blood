@@ -1,0 +1,35 @@
+/// Checks for lollipop charts.
+namespace audit
+
+/// Checks each stick and its dot against its value.
+fn check_sticks(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+    if seen.sticks.len() != t.values.len() { a.add(.Sticks, "${t.values.len()} values but ${seen.sticks.len()} sticks"); return }
+    let count = t.categories.len()
+    let (_, x0, x1) = seen.grid[0]
+    let half = (x1 - x0) / std.num.max(count, 1).to_f64() / 2.0
+    // Side by side if any category has two, which then are in the order of the legend.
+    let side = for i in 1..std.num.max(t.values.len(), 1) { if t.values[i].category == t.values[i - 1].category { break true } } else { false }
+    let centre = (t.series.len().to_f64() - 1.0) / 2.0
+    let lane: Option<f64> = .None
+    let size = 0.0
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        let .Some(dot) = seen.sticks[i].dot else { a.add(.Sticks, "stick $i has no dot"); return }
+        let (x, y) = (dot.at.x + dot.at.w / 2.0, dot.at.y + dot.at.h / 2.0)
+        if i == 0 { size = dot.at.w }
+        if std.f64.abs(dot.at.w - size) > SLACK || std.f64.abs(dot.at.h - size) > SLACK { a.add(.Sticks, "dot $i is not as large as the others"); return }
+        if std.f64.abs(y - axis.y_of(v.value)) > SLACK { a.add(.Sticks, "dot $i is at $y, not ${axis.y_of(v.value)}") }
+        let off = x - middle(seen, count, v.category)
+        let place = if side { v.series.to_f64() - centre } else { 0.0 }
+        if place != 0.0 && lane is .None { lane = .Some(off / place) }
+        if std.f64.abs(off - place * (lane ?? 0.0)) > SLACK || std.f64.abs(off) + size / 2.0 > half + SLACK { a.add(.Sticks, "stick $i is not where it belongs") }
+        if seen.sticks[i].from is .Some((u0, w0)) && seen.sticks[i].to is .Some((u1, w1)) {
+            if std.f64.abs(w0 - axis.zero) > SLACK || std.f64.abs(w1 - y) > SLACK || std.f64.abs(u0 - x) > SLACK || std.f64.abs(u1 - x) > SLACK { a.add(.Sticks, "stick $i does not run from zero to its dot") }
+            if seen.sticks[i].line != dot.paint { a.add(.Colour, "stick $i has another colour than its dot") }
+        } else if std.f64.abs(y - axis.zero) > SLACK { a.add(.Sticks, "dot $i has no stick") }
+        if !t.series.is_empty() && seen.swatches.len() == t.series.len() && dot.paint != seen.swatches[v.series].paint { a.add(.Colour, "dot $i has the wrong colour") }
+    }
+    // Neighbours that touch could be read as one.
+    if lane is .Some(w) && w < size - SLACK { a.add(.Sticks, "the dots of one category cover each other") }
+    if size < 1.0 && size > 0.0 && !noted(notes, "thinner than a pixel") { a.add(.Sticks, "the dots are too small to see, with no note") }
+}
