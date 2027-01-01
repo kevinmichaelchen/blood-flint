@@ -1,0 +1,26 @@
+# blood-flint
+
+A chart renderer written in Blood 0.0.28. It reads a subset of Flint's JSON spec and writes SVG.
+
+Read [docs/architecture.md](docs/architecture.md) first.
+
+## Rules
+
+- **Blood only.** Comparison scripts that run Flint may use JavaScript. They live in `tests/compare/` and are never needed to build or use the tool.
+- **Write it, do not port it.** Flint and Vega-Lite are references for behaviour. Do not translate their source.
+- **Never ignore part of a spec silently.** Report an unsupported chart type, channel or property by name.
+- Spec text and data are untrusted. No input may trap, hang, or produce a script or unsafe link. Bound every loop by input size.
+- The same input must give the same output. No clocks, randomness, local time zone or unordered iteration.
+- `data` and `scale` know nothing about drawing. Test their numbers directly.
+- Use `scene` from blood-pele for drawing, text measuring, SVG and checking. Do not copy it. If it lacks something, say so rather than editing blood-pele.
+- Comments explain why, briefly. No comments that restate code.
+
+## Checks
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+blood check && blood lint && blood test --engine native
+blood build cli.main --release -o ./flint
+```
+
+Language help: `blood guide`, `blood guide std`, `blood guide packages`, `blood show --docs NAME`.
