@@ -1,0 +1,63 @@
+/// Rose charts: one wedge for each category, its radius the square root of its share so that
+/// area, not radius, shows the value.
+namespace round
+
+pub fn draw_rose<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.group(c)?
+    plot.check_limits(t, "slices", spec.MAX_ROWS)?
+    let names = slice_names(t, "x")?
+    for v in t.values {
+        if v.category >= names.len() { fail .Unsupported { names: ["a slice without a name"] } }
+        if v.value < 0.0 {
+            fail .Invalid { message: "Rose Chart cannot draw the negative value ${shown(v.value)} for \"${names[v.category]}\"." }
+        }
+    }
+    let r = plot.RoundRequest {
+        kind: "rose-chart", title: c.title.clone(), key_title: c.x.title.clone(), keys: names.clone(),
+        width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
+    }
+    let p = plot.round_frame(r, m)
+    let notes = t.notes.clone()
+    for n in p.notes { notes.push(n.clone()) }
+
+    let values = Vec.filled<f64>(names.len(), 0.0)
+    let zeros = 0u64
+    let max = 0.0
+    for v in t.values {
+        values[v.category] = v.value
+        if v.value == 0.0 { zeros += 1 }
+        else { max = std.f64.max(max, v.value) }
+    }
+    let hidden = zeros
+    let step = if names.is_empty() { 0.0 } else { TAU / names.len().to_f64() }
+    p.scene.open(scene.Group { class: "slices" })
+    if max > 0.0 {
+        let start = -std.f64.HALF_PI
+        for i in 0..names.len() {
+            let v = values[i]
+            if v <= 0.0 { continue }
+            let a0 = start + i.to_f64() * step
+            let radius = p.radius * std.f64.sqrt(v / max)
+            let segs = slice_path(p.cx, p.cy, 0.0, radius, a0, step)
+            p.scene.open(scene.Group { class: "slice", id: names[i].clone() })
+            p.scene.shape(scene.Shape { geom: .Path { segs }, fill: .Series(i.to_u32()) })
+            p.scene.close()
+            if std.f64.min(radius, step * radius) < VISIBLE { hidden += 1 }
+        }
+    }
+    p.scene.close()
+    if t.values.is_empty() {
+        let l = scene.layout("No data", plot.LABEL, .None, false, m)
+        plot.put(mut p.scene, l, p.cx, p.cy, .Middle, .Muted, "empty")
+    }
+    if names.len() > COLOURS {
+        notes.push("There are ${names.len()} slices but $COLOURS colours, so some slices share one.")
+    }
+    let pairs = shared_pairs(names.len())
+    if pairs > 0 { notes.push("$pairs neighbouring slices share a colour.") }
+    if hidden > 0 {
+        notes.push("$hidden ${if hidden == 1 { "slice is" } else { "slices are" }} zero or too thin to see.")
+    }
+    describe(mut p.scene, "Rose chart", names.len(), 0.0, max)
+    (p.scene, notes)
+}

@@ -347,9 +347,88 @@ priv fn check_pie(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, 
     }
 }
 
+priv fn check_rose(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
+    check_title(mut a, seen, "title", c.title, notes)
+    let .Names(names) = t.categories else { a.add(.Round, "the slices have no names"); return }
+    check_legend(mut a, names, seen, notes, "slices")
+    check_slice_colours(mut a, names, seen, notes)
+    let negatives = false
+    let positives: Vec<(u64, f64)> = []
+    let zeros = 0u64
+    let max = 0.0
+    for v in t.values {
+        if v.category >= names.len() { a.add(.Round, "a slice has no name"); return }
+        if v.value < 0.0 { negatives = true }
+        else if v.value == 0.0 { zeros += 1 }
+        else { positives.push((v.category, v.value)); max = std.f64.max(max, v.value) }
+    }
+    if negatives { a.add(.Round, "a negative value is drawn in a rose"); return }
+    let rs = read_round(s)
+    if rs.slices.len() != positives.len() {
+        a.add(.Round, "${positives.len()} positive values but ${rs.slices.len()} slices")
+        return
+    }
+    if max <= 0.0 {
+        if zeros > 0 && !noted(notes, "$zeros slice") { a.add(.Round, "$zeros zero slices have no note") }
+        return
+    }
+    if names.is_empty() { a.add(.Round, "the slices have no names"); return }
+    let wedges: Vec<Wedge> = []
+    for i in 0..rs.slices.len() {
+        let sl = rs.slices[i]
+        let want = names[positives[i].0]
+        if sl.name != want { a.add(.Round, "slice $i is \"${sl.name}\", not \"$want\""); return }
+        let .Some(w) = parse_slice(sl) else { a.add(.Round, "the slice \"${sl.name}\" is not a clean wedge"); return }
+        wedges.push(move w)
+    }
+    if wedges.is_empty() { return }
+    let (cx, cy) = (wedges[0].cx, wedges[0].cy)
+    let rad = 0.0
+    for w in wedges {
+        if !close(w.cx, cx) || !close(w.cy, cy) { a.add(.Round, "the slices have different centres"); return }
+        if w.r0 > GEOM { a.add(.Round, "a rose slice has a hole"); return }
+        rad = std.f64.max(rad, w.r1)
+    }
+    if cx - rad < -GEOM || cx + rad > s.width + GEOM || cy - rad < -GEOM || cy + rad > s.height + GEOM {
+        a.add(.Round, "the circle leaves the drawing"); return
+    }
+    let step = TAU / names.len().to_f64()
+    let start = -std.f64.PI / 2.0
+    let hidden = zeros
+    for i in 0..positives.len() {
+        let (slot, value) = positives[i]
+        let w = wedges[i]
+        let want_a0 = norm_angle(start + slot.to_f64() * step)
+        if angle_gap(w.a0, want_a0) > ANGLE * 2.0 {
+            a.add(.Round, "slice \"${w.name}\" starts at the wrong angle")
+            return
+        }
+        let tol = ANGLE + step * 0.001
+        if std.f64.abs(w.span - step) > tol {
+            a.add(.Round, "slice \"${w.name}\" turns ${w.span} radians, not $step")
+            return
+        }
+        let want_r = rad * std.f64.sqrt(value / max)
+        let rtol = std.f64.max(GEOM, want_r * 0.002)
+        if std.f64.abs(w.r1 - want_r) > rtol {
+            a.add(.Round, "slice \"${w.name}\" reaches ${w.r1} px, not $want_r for its area")
+            return
+        }
+        if seen.swatches.len() == names.len() && w.paint != seen.swatches[slot].paint {
+            a.add(.Colour, "slice \"${w.name}\" has the wrong colour")
+            return
+        }
+        if std.f64.min(w.r1, w.span * w.r1) < 1.0 { hidden += 1 }
+    }
+    if hidden > 0 && !noted(notes, "$hidden slice") {
+        a.add(.Round, "$hidden zero or thin slices have no note")
+    }
+}
+
 pub fn check_round(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
     match c.form {
         .Pie | .Donut => check_pie(mut a, c, t, s, seen, notes),
+        .Rose => check_rose(mut a, c, t, s, seen, notes),
         _ => a.add(.Round, "the drawing has a round chart type this check does not know"),
     }
     for item in s.items {

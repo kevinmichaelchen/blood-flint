@@ -55,7 +55,7 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Pie, Donut }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Pie, Donut, Rose }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -70,6 +70,7 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Scatter Plot" => .Some((.Scatter, ["x", "y", "color"])),
         "Pie Chart" => .Some((.Pie, ["size", "color"])),
         "Donut Chart" => .Some((.Donut, ["size", "color"])),
+        "Rose Chart" => .Some((.Rose, ["x", "y", "color"])),
         _ => .None,
     }
 }
@@ -276,13 +277,22 @@ pub fn parse(source: str) -> Chart fails { Error } {
             let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
             y = encoding(root, yn, "y", mut unsupported)?
         }
-        if form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
-        if enc.get("color") is .Some(c) && !c.is_null() {
-            let color = encoding(root, c, "color", mut unsupported)?
-            if group is .Some(g) {
-                if g.field != color.field { unsupported.push("chart_spec.encodings.color with a field other than group's") }
-            } else {
-                group = .Some(move color)
+        if form == .Rose {
+            // A rose colours each wedge by its category. Stacking series in one wedge is not drawn yet.
+            if enc.get("color") is .Some(c) && !c.is_null() {
+                let color = encoding(root, c, "color", mut unsupported)?
+                if color.field != x.field { unsupported.push("chart_spec.encodings.color with a field other than x's") }
+                if color.aggregate != .None { unsupported.push("chart_spec.encodings.color.aggregate") }
+            }
+        } else {
+            if form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
+            if enc.get("color") is .Some(c) && !c.is_null() {
+                let color = encoding(root, c, "color", mut unsupported)?
+                if group is .Some(g) {
+                    if g.field != color.field { unsupported.push("chart_spec.encodings.color with a field other than group's") }
+                } else {
+                    group = .Some(move color)
+                }
             }
         }
         if x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }

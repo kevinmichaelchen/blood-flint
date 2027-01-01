@@ -8,11 +8,11 @@ priv fn round_chart(form: spec.Form, rows: Vec<(str, str, spec.Cell)>, width: f6
     c
 }
 
-test "every pattern of values in up to four pie or donut slices" {
+test "round: every pattern of values in up to four pie or donut slices" {
     let t = tally()
     let values: [f64; 4] = [0.0, 1.0, 2.0, 5.0]
     let total: u64 = 4 + 16 + 64 + 256
-    for form in [spec.Form.Pie, .Donut] { for width in [160.0f64, 400.0] { for code in 0..total {
+    for form in [spec.Form.Pie, .Donut, .Rose] { for width in [160.0f64, 400.0] { for code in 0..total {
         let m: u64 = if code < 4 { 1 } else if code < 20 { 2 } else if code < 84 { 3 } else { 4 }
         let base: u64 = if m == 1 { 0 } else if m == 2 { 4 } else if m == 3 { 20 } else { 84 }
         let digits = code - base
@@ -26,10 +26,10 @@ test "every pattern of values in up to four pie or donut slices" {
     assert t.broken(1000) == ""
 }
 
-test "every choice of up to three pie or donut slice names" {
+test "round: every choice of up to three pie or donut slice names" {
     let t = tally()
     let sets = picks(NAMES.len(), 3)
-    for form in [spec.Form.Pie, .Donut] { for width in [160.0f64, 400.0] {
+    for form in [spec.Form.Pie, .Donut, .Rose] { for width in [160.0f64, 400.0] {
         for s in sets {
             if s.is_empty() { continue }
             let rows: Vec<(str, str, spec.Cell)> = []
@@ -40,13 +40,13 @@ test "every choice of up to three pie or donut slice names" {
     assert t.broken(600) == ""
 }
 
-test "a pie or donut keeps to its width and height limits" {
+test "round: a pie or donut keeps to its width and height limits" {
     let rows: Vec<(str, str, spec.Cell)> = [
         ("Subscription renewals (existing customers)", "", .Number(5.0)),
         ("New business, enterprise and public sector", "", .Number(3.0)),
         ("Professional services and training", "", .Number(2.0)),
     ]
-    for form in [spec.Form.Pie, .Donut] { for width in [160.0f64, 240.0, 400.0, 800.0] { for height in [160.0f64, 220.0, 320.0, 700.0] {
+    for form in [spec.Form.Pie, .Donut, .Rose] { for width in [160.0f64, 240.0, 400.0, 800.0] { for height in [160.0f64, 220.0, 320.0, 700.0] {
         let c = round_chart(form, rows, width)
         c.title = "A title that is long enough to need two lines in a narrow drawing"
         c.height = height
@@ -57,8 +57,8 @@ test "a pie or donut keeps to its width and height limits" {
     } } }
 }
 
-test "a single pie or donut slice is a whole circle and draws with two arcs" {
-    for form in [spec.Form.Pie, .Donut] {
+test "round: a single pie, donut or rose slice is a whole circle and draws with two arcs" {
+    for form in [spec.Form.Pie, .Donut, .Rose] {
         let c = round_chart(form, [("All", "", .Number(5.0))], 320.0)
         let (s, notes) = draw(c, scene.TableMeasure {})?
         assert audit.check(c, s, notes)?.is_empty()
@@ -74,8 +74,8 @@ test "a single pie or donut slice is a whole circle and draws with two arcs" {
     }
 }
 
-test "zero and too-thin slices in a pie get a note" {
-    for form in [spec.Form.Pie, .Donut] {
+test "round: zero and too-thin slices in a pie get a note" {
+    for form in [spec.Form.Pie, .Donut, .Rose] {
         let c = round_chart(form, [("Big", "", .Number(1000.0)), ("Nothing", "", .Number(0.0)), ("Tiny", "", .Number(0.000001))], 320.0)
         let (s, notes) = draw(c, scene.TableMeasure {})?
         assert audit.check(c, s, notes)?.is_empty()
@@ -85,8 +85,8 @@ test "zero and too-thin slices in a pie get a note" {
     }
 }
 
-test "negative values in a pie, donut, rose or radar are refused by name" {
-    for form in [spec.Form.Pie, .Donut] {
+test "round: negative values in a pie, donut, rose or radar are refused by name" {
+    for form in [spec.Form.Pie, .Donut, .Rose] {
         let c = round_chart(form, [("Good", "", .Number(2.0)), ("Bad", "", .Number(-3.0))], 320.0)
         let said = ""
         let _ = draw(c, scene.TableMeasure {}) catch { e => { said = e.message(); continue } }
@@ -94,7 +94,7 @@ test "negative values in a pie, donut, rose or radar are refused by name" {
     }
 }
 
-test "more than eight pie slices note shared colours and neighbours" {
+test "round: more than eight pie slices note shared colours and neighbours" {
     let rows: Vec<(str, str, spec.Cell)> = []
     for i in 0..9 { rows.push(("S$i", "", .Number((i + 1).to_f64()))) }
     let c = round_chart(.Pie, rows, 400.0)
@@ -110,6 +110,53 @@ test "more than eight pie slices note shared colours and neighbours" {
     let fewer: Vec<str> = []
     for n in notes { if !n.contains("neighbouring slices share") { fewer.push(n.clone()) } }
     assert !audit.check(c, s, fewer)?.is_empty()
+}
+
+test "round: a rose shows a value by area, not by radius" {
+    let c = round_chart(.Rose, [("Small", "", .Number(1.0)), ("Large", "", .Number(4.0))], 320.0)
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    assert audit.check(c, s, notes)?.is_empty()
+    let radii: Vec<f64> = []
+    let inside = false
+    for item in s.items {
+        match item {
+            .Open(g) => if g.class == "slice" { inside = true },
+            .Close => inside = false,
+            .Shape(sh) => if inside {
+                match sh.geom {
+                    .Path { segs } => for seg in segs {
+                        match seg { .Arc { rx, .. } => { radii.push(rx); break }, _ => {} }
+                    },
+                    _ => {}
+                }
+            } else {},
+            _ => {}
+        }
+    }
+    assert radii.len() == 2 && std.f64.abs(radii[0] / radii[1] - 0.5) < 0.001
+}
+
+test "round: a broken rose is caught" {
+    let c = round_chart(.Rose, [("A", "", .Number(5.0)), ("B", "", .Number(3.0)), ("C", "", .Number(2.0))], 320.0)
+    c.title = "Title"
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    let d = Drawing { scene: s, notes, chart: c }
+    assert check(d)?.is_empty()
+    let cases: Vec<(str, u64, Break, audit.Promise)> = [
+        ("slice", 0, Break.Drop, .Round),
+        ("slice", 1, Break.Paint(0), .Colour),
+        ("slice", 1, Break.Shift(2.0, 0.0), .Round),
+        ("slice", 1, Break.ArcRadius, .Round),
+        ("slice", 1, Break.ArcSweep, .Round),
+        ("slice", 1, Break.DropArc, .Round),
+        ("legend-label", 0, Break.Drop, .Names),
+        ("title", 0, Break.Drop, .Names),
+        ("title", 0, Break.Small, .Readable),
+    ]
+    for (class, nth, how, by) in cases {
+        let hit = round_caught(d, mutate(d, class, nth, how), d.notes, by)?
+        assert if hit { "" } else { "$class $nth not caught by $by" } == ""
+    }
 }
 
 priv enum Break { Drop, Paint(u32), Shift(f64, f64), ArcRadius, ArcSweep, DropArc, Say(str), Small }
@@ -199,7 +246,7 @@ priv fn pie_sample() -> Drawing fails { spec.Error } {
     Drawing { scene: s, notes, chart: c }
 }
 
-test "broken pie and donut drawings are caught" {
+test "round: broken pie and donut drawings are caught" {
     let d = pie_sample()?
     assert check(d)?.is_empty()
     let cases: Vec<(str, u64, Break, audit.Promise)> = [
@@ -228,7 +275,7 @@ priv fn drawn_pie_one() -> Drawing fails { spec.Error } {
     Drawing { scene: s, notes, chart: c }
 }
 
-test "a missing zero note in a pie is caught" {
+test "round: a missing zero note in a pie is caught" {
     let c = round_chart(.Donut, [("A", "", .Number(3.0)), ("B", "", .Number(0.0))], 320.0)
     let (s, notes) = draw(c, scene.TableMeasure {})?
     assert audit.check(c, s, notes)?.is_empty()
