@@ -453,3 +453,60 @@ test "sideways: a broken bullet chart is caught, and what is not one is refused"
     assert refusal(side_spec("Bullet Chart", "\"x\":\"n\",\"y\":\"v\",\"goal\":\"g\"", rows)).contains("an upright bullet chart")
     assert refusal(side_spec("Bullet Chart", "\"x\":\"v\",\"y\":\"n\",\"goal\":\"g\",\"color\":\"n\"", rows)) == "Not supported: chart_spec.encodings.color"
 }
+
+test "any sideways chart passes the checks" (seed: u64, mut random: std.Tape) {
+    let kinds = ["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Waterfall Chart", "Lollipop Chart", "Pyramid Chart", "Gantt Chart", "Bullet Chart"]
+    for _ in 0..12 {
+        let kind = kinds[random.pick(kinds.len())].clone()
+        let dated = random.pick(2) == 0
+        let names: Vec<str> = []
+        for _ in 0..random.pick(25) + 1 { names.push(random_label(mut random)) }
+        let keys: Vec<str> = []
+        for _ in 0..random.pick(if kind == "Pyramid Chart" { 2 } else { 12 }) + 1 { keys.push(random_label(mut random)) }
+        let size = std.f64.pow(10.0, random.pick(24).to_f64() - 12.0)
+        let low = if kind == "Pyramid Chart" { 0.0 } else { [0.0f64, 1000.0, 2000.0][random.pick(3)] }
+        let rows: Vec<str> = []
+        for _ in 0..random.pick(120) {
+            let numbers: Vec<str> = []
+            for _ in 0..2 {
+                let n = ""
+                std.text.push_f64_shortest(mut n, (random.pick(2001).to_f64() - low) * size)
+                numbers.push(if random.pick(12) == 0 { "null" } else { n })
+            }
+            let days: Vec<str> = []
+            for _ in 0..3 { days.push(if random.pick(15) == 0 { "null" } else { "\"20${10 + random.pick(30)}-${10 + random.pick(3)}-${10 + random.pick(19)}${if seed % 2 == 0 { "" } else { "T${10 + random.pick(14)}:${10 + random.pick(50)}" }}\"" }) }
+            let n = if dated && kind != "Gantt Chart" { days[2].clone() } else { std.json.encode(names[random.pick(names.len())]) }
+            rows.push("{\"n\":$n,\"s\":${std.json.encode(keys[random.pick(keys.len())])},\"v\":${numbers[0]},\"g\":${numbers[1]},\"a\":${days[0]},\"b\":${days[1]}}")
+        }
+        // Keeps the fields known to the spec even if every row above lacks them.
+        rows.push("{\"n\":null,\"s\":${std.json.encode(keys[0])},\"v\":0,\"g\":null,\"a\":null,\"b\":null}")
+        let more = match kind { "Gantt Chart" => if dated { ",\"x\":\"a\",\"x2\":\"b\"" } else { ",\"x\":\"v\",\"x2\":\"g\"" }, "Bullet Chart" => ",\"x\":\"v\",\"goal\":\"g\"", "Waterfall Chart" => ",\"x\":\"v\"", "Grouped Bar Chart" => ",\"x\":\"v\",\"group\":\"s\"", _ => ",\"x\":\"v\",\"color\":\"s\"" }
+        let text = side_spec(kind, "\"y\":\"n\"$more", std.text.join(rows, ","), ",\"title\":${std.json.encode(random_label(mut random))}")
+        text = text.replace("{\"n\":\"Category\",", "{\"n\":\"${if dated && kind != "Gantt Chart" { "Date" } else { "Category" }}\",\"g\":\"Number\",\"a\":\"Date\",\"b\":\"Date\",")
+        let w = 160.0 + random.pick(700).to_f64()
+        let d = drawn(text, .Some(w))?
+        let faults = check(d)?
+        // Says enough to draw the same chart again.
+        assert if faults.is_empty() { "" } else { "${faults[0]} | --width $w | $text" } == ""
+        assert d.scene.width <= w && to_svg(d) == to_svg(drawn(text, .Some(w))?)
+    }
+}
+
+// Cuts and changes real specs everywhere. An error is fine; a trap is not.
+test "a damaged sideways spec never traps" {
+    let drew: u64 = 0
+    for good in [
+        side_spec("Gantt Chart", "\"x\":\"v\",\"x2\":\"g\",\"y\":\"n\"", "{\"n\":\"a\",\"v\":2,\"g\":5},{\"n\":\"b\",\"v\":3,\"g\":1}"),
+        side_spec("Bullet Chart", "\"x\":\"v\",\"goal\":\"g\",\"y\":\"n\"", "{\"n\":\"a\",\"v\":2,\"g\":5},{\"n\":\"b\",\"v\":3,\"g\":1}"),
+        side_spec("Pyramid Chart", "\"x\":\"v\",\"color\":\"s\",\"y\":\"n\"", "{\"n\":\"a\",\"s\":\"m\",\"v\":2},{\"n\":\"a\",\"s\":\"f\",\"v\":5}"),
+    ] {
+        for i in 0..good.len() {
+            for bad in [good[0..i].clone(), "${good[0..i]}${good[i + 1..good.len()]}", "${good[0..i]}9${good[i + 1..good.len()]}", "${good[0..i]}é${good[i..good.len()]}"] {
+                let d = drawn(bad) catch { spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } | spec.Error.Limit { .. } => continue }
+                assert std.text.join(check(d)?, "; ") == ""
+                drew += 1
+            }
+        }
+    }
+    assert drew > 100
+}
