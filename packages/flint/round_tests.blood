@@ -254,6 +254,17 @@ test "round: a broken radar is caught" {
     }
 }
 
+test "round: a radar with too many spokes and series is refused" {
+    let rows: Vec<(str, str, spec.Cell)> = []
+    for i in 0..5000u64 { rows.push(("Axis $i", "S0", .Number(1.0))) }
+    for j in 1..51u64 { rows.push(("Axis 0", "S$j", .Number(1.0))) }
+    let c = chart(rows, true, false, 320.0)
+    c.form = .Radar
+    let said = ""
+    let _ = draw(c, scene.TableMeasure {}) catch { e => { said = e.message(); return } }
+    assert said.contains("radar spokes and series")
+}
+
 test "round: more than eight radar series note shared colours" {
     let rows: Vec<(str, str, spec.Cell)> = []
     for s in 0..9 { rows.push(("Axis", "Series $s", .Number((s + 1).to_f64()))) }
