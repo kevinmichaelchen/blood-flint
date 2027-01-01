@@ -6,7 +6,7 @@ Read [docs/architecture.md](docs/architecture.md) first.
 
 ## Rules
 
-- **Blood only.** Comparison scripts that run Flint may use JavaScript. They live in `tests/compare/` and are never needed to build or use the tool. `scripts/` holds Python that only runs other commands.
+- **Blood only.** `packages/web` has the JavaScript a browser needs, and nothing else. Comparison scripts that run Flint may use JavaScript. They live in `tests/compare/` and are never needed to build or use the tool. `scripts/` holds Python that only runs other commands.
 - **Write it, do not port it.** Flint and Vega-Lite are references for behaviour. Do not translate their source.
 - **Never ignore part of a spec silently.** Report an unsupported chart type, channel or property by name.
 - Spec text and data are untrusted. No input may trap, hang, or produce a script or unsafe link. Bound every loop by input size.

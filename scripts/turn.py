@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Shares one machine between agents: each command waits for its turn, across all checkouts.
 
-  scripts/turn.py light CMD...   a check, a lint, or your own tests with -k: two at once
-  scripts/turn.py heavy CMD...   all tests, long fuzzing, broken versions or a release build: one at a time
+  scripts/turn.py light CMD...   a check, a lint, a build, or your own tests with -k: two at once
+  scripts/turn.py heavy CMD...   all tests, long fuzzing, or broken versions: one at a time
   scripts/turn.py bench CMD...   a benchmark: alone, and only on a calm machine. For the orchestrator
   scripts/turn.py status         what runs and waits now, and what ran last
 
@@ -47,7 +47,7 @@ def take(kind: str) -> list:
     if kind == "heavy":
         held = [grab("heavy", True)]
         # Goes ahead after a while, or other projects could block this one for good.
-        settle(BUSY, 180)
+        settle(BUSY, 45)
         return held
     while True:
         for n in LIGHT:

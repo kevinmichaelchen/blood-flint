@@ -21,6 +21,17 @@ blood build cli.main --release -o ./flint
 
 Without a file, or with `-`, it reads standard input. Notes about data or labels that had to change go to standard error.
 
+## In the browser
+
+The same renderer runs as WebAssembly, in a page that redraws as you type:
+
+```sh
+packages/web/build.sh                       # needs Node, and LLVM with wasm-ld
+python3 -m http.server -d dist/web 8000     # then open http://localhost:8000
+```
+
+Its output is byte for byte that of the command line, in tests with every example and 1,200 random or damaged specs. It takes specs up to 2 MB, and the command line up to 16 MB. Charts are shown as images, so nothing in a spec can run.
+
 ## What it reads
 
 | Part of the spec | Supported |
