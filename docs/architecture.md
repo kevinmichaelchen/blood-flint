@@ -12,10 +12,10 @@ It is for static charts in reports, docs and CI. It is not a full Flint replacem
 
 | # | Goal | Done when | So far |
 |---|---|---|---|
-| 1 | **No broken charts, by exhaustive check** | Every small chart up to a stated size, and random large ones, keep every promise below, and planted bugs are caught | Done for grouped bars |
+| 1 | **No broken charts, by exhaustive check** | Every small chart up to a stated size, and random large ones, keep every promise below, and planted bugs are caught | Done for the three bar types |
 | 2 | **Flint's bugs are our tests** | Every layout bug in Flint's tracker is a property our charts pass | Not started |
-| 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Done for grouped bars: the data gets 152 px of height there, and 151 in Flint |
-| 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 1 of 39 |
+| 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Done for bars: the data gets 152 px of height there, and 151 in Flint |
+| 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 3 of 39: plain, grouped and stacked bars, in 34 lines together |
 | 5 | **A million rows in under 100 ms** | Measured from spec to SVG | The limit is 100,000 rows |
 | 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | Not started |
 
@@ -30,20 +30,20 @@ These are targets, not claims, and goal 4 is the least certain. "No broken chart
 | `Clear` | Text overlaps no text and no bar, and nothing leaves the drawing |
 | `Size` | The drawing keeps to its size limits, or a note says it could not |
 | `Axis` | Ticks are even, all different, include zero and span every value |
-| `Bars` | Every value has one bar, in its own place, as long as the axis says, and at least 1 px |
-| `Order` | A larger value never has a shorter bar |
+| `Bars` | Every value has one bar or part of a stack, in its own place, as long as the axis says. A bar is at least 1 px. Parts of a stack keep their true size, and a note counts those under 1 px |
+| `Order` | A larger value never has a shorter bar, among those that can be seen |
 | `Names` | Every name is shown in full beside what it names, or a note says it was not. Dates may be thinned to two or more without a note |
 | `Distinct` | Different names never look the same |
 | `Colour` | A bar has its legend entry's colour. Two entries share one only if a note says so |
 | `Readable` | The data fills at least a quarter of the drawing's height, or a note says it does not. No text is under 10 px |
 
-Tests in `packages/flint/sweep_tests.blood` draw and check about 534,000 charts:
+Tests in `packages/flint/sweep_tests.blood` draw and check about 795,000 charts:
 
-- every pattern of 6 values and a gap, in up to 3 categories × 2 series
+- every pattern of 6 values and a gap in 3 categories × 2 series, grouped and stacked, and in ten smaller charts of every form
 - every choice of up to 3 categories and 2 series from 10 awkward names, at 4 widths, and of 3 or 4 series at 6 widths
 - every set of 10 dates of mixed precision, at 4 widths
-- every width from 160 to 1000 px and every height limit from 160 to 700, for 6 crowded charts
-- every count up to 60 categories × 12 series, at 4 widths
+- every width from 160 to 1000 px and every height limit from 160 to 700, for 6 crowded charts, grouped and stacked
+- every count up to 60 categories × 12 series, at 4 widths, in every form
 - every range from 1 to 99 times 24 powers of ten, at 4 heights
 
 `packages/data/group_tests.blood` compares the grouping of all 191,956 tables of up to 3 rows with a slow version. `mutant_tests.blood` breaks drawings on purpose, so that a check that stops working is noticed.
@@ -68,6 +68,23 @@ A plan costs at least as much as its look, so the search stops as soon as no lat
 
 With a height limit, charts that give the data less than a quarter of the height fell from 1,415 to 758 of 8,292. Those left are forced into very little height, and say so.
 
+## The core
+
+A chart type turns the grouped data into marks and says nothing about layout, axes, legends or text. `bar/span.blood` draws the first kind of mark, a span from one value to another in a slot of a category. `bar/bar.blood` holds the types, each a function from a table to spans.
+
+Flint's 39 types, by the mark they seem to need. This is a guess until each is built:
+
+| Mark | Types | Built |
+|---|---|---|
+| Span | Bar, Grouped Bar, Stacked Bar, Lollipop, Waterfall, Histogram, Bullet, Pyramid, Candlestick, Gantt, Bar Table | 3 of 11 |
+| Line and area | Line, Sparkline, Bump, Slope, Area, Streamgraph, Range Area, Density, Ridgeline, ECDF, Violin | 0 of 11 |
+| Point | Scatter, Regression, Connected Scatter, Ranged Dot, Strip, Boxplot, Marginal | 0 of 7 |
+| Slice and spoke | Pie, Donut, Rose, Radar | 0 of 4 |
+| Cell | Heatmap, Calendar Heatmap, Table, KPI Card | 0 of 4 |
+| Map | Map, Choropleth | 0 of 2. They need outlines of countries, which no other type does |
+
+Some types need more than a mark. Gantt, Bullet and Bar Table run sideways, which the frame cannot do yet.
+
 ## Flow
 
 `spec` → `data` → `scale` → `plot` and a chart package → `scene` → SVG
@@ -78,7 +95,7 @@ With a height limit, charts that give the data less than a quarter of the height
 | `data` | Rows, field types, dates, grouping, aggregation | First |
 | `scale` | Linear and category scales; ticks; number and date formats. A time scale comes with `line`, as bars put dates in equal bands | First |
 | `plot` | Axes, legend, titles, label fitting, plot area, and the check for overlapping text | First |
-| `bar` | Grouped bars; later plain, stacked and histogram | First |
+| `bar` | Spans, and the chart types made of them: plain, grouped and stacked so far | First |
 | `flint` | Picks the chart type, returns SVG | First |
 | `audit` | Checks a finished drawing against its data. Used by tests and `--check`, never to draw | With goal 1 |
 | `cli` | Command-line tool | First |
@@ -102,4 +119,4 @@ A grouped bar chart with dates, negative values and long labels, drawn from a sp
 
 ## Left out
 
-Maps, Excel, other backends, and most interactions.
+Excel, other backends, and most interactions. Maps come last, if at all.

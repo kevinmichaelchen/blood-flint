@@ -53,7 +53,22 @@ pub struct Encoding {
     pub cells: Vec<Cell> = []
 }
 
+/// The chart types this tool draws.
+@derive(Copy, Eq, Show)
+pub enum Form { Bar, GroupedBar, StackedBar }
+
+/// The form with this name, and the channels Flint gives it.
+priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
+    match name {
+        "Bar Chart" => .Some((.Bar, ["x", "y", "color"])),
+        "Grouped Bar Chart" => .Some((.GroupedBar, ["x", "y", "group", "color"])),
+        "Stacked Bar Chart" => .Some((.StackedBar, ["x", "y", "color"])),
+        _ => .None,
+    }
+}
+
 pub struct Chart {
+    pub form: Form = .GroupedBar
     pub title: str = ""
     pub x: Encoding
     pub y: Encoding
@@ -217,18 +232,18 @@ pub fn parse(source: str) -> Chart fails { Error } {
     let .Some(cs) = object(root, "chart_spec")? else { fail invalid("chart_spec is missing.") }
     let .Some(chart_type) = text(cs, "chartType", "chart_spec.")? else { fail invalid("chart_spec.chartType is missing.") }
     // The rest of the spec depends on the type, so there is no use in listing more.
-    if chart_type != "Grouped Bar Chart" { fail .Unsupported { names: ["chart type \"$chart_type\""] } }
+    let .Some((form, channels)) = form_of(chart_type) else { fail .Unsupported { names: ["chart type \"$chart_type\""] } }
     note_unknown(cs, "chart_spec.", ["chartType", "title", "encodings", "baseSize", "canvasSize", "chartProperties"], mut unsupported)
     if object(cs, "chartProperties")? is .Some(p) { note_unknown(p, "chart_spec.chartProperties.", [], mut unsupported) }
 
     let .Some(enc) = object(cs, "encodings")? else { fail invalid("chart_spec.encodings is missing.") }
-    note_unknown(enc, "chart_spec.encodings.", ["x", "y", "group", "color"], mut unsupported)
-    let (.Some(xn), .Some(yn)) = (enc.get("x"), enc.get("y")) else { fail invalid("A grouped bar chart needs the channels x and y.") }
+    note_unknown(enc, "chart_spec.encodings.", channels, mut unsupported)
+    let (.Some(xn), .Some(yn)) = (enc.get("x"), enc.get("y")) else { fail invalid("A $chart_type needs the channels x and y.") }
     let x = encoding(root, xn, "x", mut unsupported)?
     let y = encoding(root, yn, "y", mut unsupported)?
     // Flint takes color as another name for group. Both together only make sense for one field.
     let group: Option<Encoding> = .None
-    if enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
+    if form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
     if enc.get("color") is .Some(c) && !c.is_null() {
         let color = encoding(root, c, "color", mut unsupported)?
         if group is .Some(g) {
@@ -244,7 +259,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     note_unknown(data, "data.", ["values"], mut unsupported)
     if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
 
-    let chart = Chart { title: text(cs, "title", "chart_spec.")? ?? "", x, y, group }
+    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group }
     if object(cs, "baseSize")? is .Some(size) {
         note_unknown(size, "chart_spec.baseSize.", ["width", "height"], mut unsupported)
         chart.width = side(size, "width", "chart_spec.baseSize")? ?? chart.width

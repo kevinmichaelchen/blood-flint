@@ -141,6 +141,8 @@ test "any chart passes the checks" (seed: u64, mut random: std.Tape) {
         rows.push("{\"d\":null,\"g\":null,\"v\":0}")
         let text = example(std.text.join(rows, ","), ",\"title\":${std.json.encode(random_label(mut random))}")
         if !dated { text = text.replace("\"d\":\"Date\"", "\"d\":\"Category\"") }
+        let form = random.pick(3)
+        if form > 0 { text = text.replace("Grouped Bar Chart", if form == 1 { "Bar Chart" } else { "Stacked Bar Chart" }).replace("\"group\":", "\"color\":") }
         let w = 160.0 + random.pick(700).to_f64()
         let d = drawn(text, .Some(w))?
         let faults = check(d)?
@@ -163,4 +165,27 @@ test "a damaged spec never traps" {
         }
     }
     assert drew > 50
+}
+
+priv fn stacked(rows: str) -> str { example(rows).replace("Grouped Bar Chart", "Stacked Bar Chart").replace("\"group\":", "\"color\":") }
+
+priv fn row(g: str, v: str) -> str { "{\"d\":\"2026-01-31\",\"g\":\"$g\",\"v\":$v}" }
+
+test "a stack puts each part on the one before, and negative ones below zero" {
+    let d = drawn(stacked("${row("a", "10")},${row("b", "-5")},${row("c", "20")},${row("d", "-15")}"))?
+    assert check(d)?.is_empty() && d.notes.is_empty()
+    let b = bars(d)
+    assert b.len() == 4
+    assert std.f64.abs(b[2].bottom() - b[0].y) < 0.001 && std.f64.abs(b[2].h - 2.0 * b[0].h) < 0.001
+    assert std.f64.abs(b[1].y - b[0].bottom()) < 0.001 && std.f64.abs(b[3].y - b[1].bottom()) < 0.001
+    // Nothing is made larger to be seen, as that would push the others out of place.
+    let small = drawn(stacked("${row("a", "1000")},${row("b", "0.1")},${row("c", "0")}"))?
+    assert check(small)?.is_empty() && small.notes == ["2 parts of the stacks are zero or too thin to see."]
+}
+
+test "a bar chart with a colour is a stacked one, as in Flint" {
+    let plain = stacked(MIXED).replace("Stacked Bar Chart", "Bar Chart")
+    assert bars(drawn(plain)?) == bars(drawn(stacked(MIXED))?)
+    let bad = spec.parse(example(MIXED).replace("Grouped Bar Chart", "Bar Chart")) catch { e => { assert e.message() == "Not supported: chart_spec.encodings.group"; return } }
+    assert bad.rows == 0
 }

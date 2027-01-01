@@ -6,7 +6,7 @@ Draws charts as SVG from a small subset of [Flint](https://github.com/microsoft/
 
 **Goal:** a chart renderer that is never wrong, and fast enough to redraw on every keystroke. See [all six goals](docs/architecture.md#the-goals).
 
-**Status:** an experiment. Flint's "Grouped Bar Chart" works, and nothing else does yet. Tests draw about 534,000 small charts and check each against its data. See how it [compares with Flint](docs/comparison.md).
+**Status:** an experiment. 3 of Flint's 39 chart types work: plain, grouped and stacked bars. Tests draw about 795,000 small charts and check each against its data. See how it [compares with Flint](docs/comparison.md).
 
 ```sh
 blood build cli.main --release -o ./flint
@@ -26,8 +26,8 @@ Without a file, or with `-`, it reads standard input. Notes about data or labels
 | Part of the spec | Supported |
 |---|---|
 | `data` | `values`, up to 100,000 rows and 5,000 bars |
-| `chartType` | `Grouped Bar Chart`, upright |
-| `encodings` | `x`, `y`, and `group` or `color`, each with `field`, `type`, `title` and, on `y`, `aggregate` |
+| `chartType` | `Bar Chart`, `Grouped Bar Chart` and `Stacked Bar Chart`, upright |
+| `encodings` | `x`, `y` and `color`, or also `group` for grouped bars, each with `field`, `type`, `title` and, on `y`, `aggregate` |
 | `chart_spec` | `title`, `baseSize`, `canvasSize` |
 | `semantic_types` | Dates: Date, DateTime, Timestamp, Year, YearMonth, YearQuarter. Measures: Number, Count, Amount, Price, Quantity, Profit. Names: Category, Name, Status, Boolean, ID and places |
 | `field_display_names` | Yes |
@@ -37,7 +37,7 @@ Anything else, such as facets, sorting, themes, `chartProperties`, subtitles or 
 It differs from Flint in a few ways:
 
 - `baseSize` is the size of the whole drawing, not of the plot.
-- Rows with the same category and series are added up, not stacked.
+- Rows with the same category and series are added up, not stacked. A note says so.
 - No category is ever left out.
 - In little room, text gets smaller, down to 10 px, before the bars get squashed or names get cut.
 - Blank names are shown as `(empty)`, and names that would look the same are numbered.

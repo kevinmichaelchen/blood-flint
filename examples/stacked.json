@@ -1,0 +1,53 @@
+{
+  "data": {
+    "values": [
+      {"month_end": "2026-01-31", "line": "Subscriptions", "change": 182},
+      {"month_end": "2026-01-31", "line": "New business", "change": 96},
+      {"month_end": "2026-01-31", "line": "Services", "change": -12},
+      {"month_end": "2026-01-31", "line": "Refunds", "change": -38},
+      {"month_end": "2026-02-28", "line": "Subscriptions", "change": 176},
+      {"month_end": "2026-02-28", "line": "New business", "change": -23},
+      {"month_end": "2026-02-28", "line": "Services", "change": 18},
+      {"month_end": "2026-02-28", "line": "Refunds", "change": -41},
+      {"month_end": "2026-03-31", "line": "Subscriptions", "change": 202},
+      {"month_end": "2026-03-31", "line": "New business", "change": 149},
+      {"month_end": "2026-03-31", "line": "Services", "change": -7},
+      {"month_end": "2026-03-31", "line": "Refunds", "change": -65},
+      {"month_end": "2026-04-30", "line": "Subscriptions", "change": 191},
+      {"month_end": "2026-04-30", "line": "New business", "change": 72},
+      {"month_end": "2026-04-30", "line": "Services", "change": 25},
+      {"month_end": "2026-04-30", "line": "Refunds", "change": -35},
+      {"month_end": "2026-05-31", "line": "Subscriptions", "change": 168},
+      {"month_end": "2026-05-31", "line": "New business", "change": -54},
+      {"month_end": "2026-05-31", "line": "Services", "change": 31},
+      {"month_end": "2026-05-31", "line": "Refunds", "change": -89},
+      {"month_end": "2026-06-30", "line": "Subscriptions", "change": 215},
+      {"month_end": "2026-06-30", "line": "New business", "change": 134},
+      {"month_end": "2026-06-30", "line": "Services", "change": -20},
+      {"month_end": "2026-06-30", "line": "Refunds", "change": -47}
+    ]
+  },
+  "semantic_types": {
+    "month_end": "Date",
+    "line": "Category",
+    "change": "Profit"
+  },
+  "chart_spec": {
+    "chartType": "Stacked Bar Chart",
+    "title": "Net revenue change by month",
+    "encodings": {
+      "x": "month_end",
+      "y": "change",
+      "color": "line"
+    },
+    "baseSize": {
+      "width": 480,
+      "height": 320
+    }
+  },
+  "field_display_names": {
+    "month_end": "Month end",
+    "line": "Revenue line",
+    "change": "Change (thousand USD)"
+  }
+}

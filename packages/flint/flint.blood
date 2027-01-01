@@ -13,7 +13,6 @@ pub struct Drawing {
 pub fn layout<M: scene.Measure>(text: str, max_width: Option<f64>, m: M) -> Drawing fails { spec.Error } {
     let c = spec.parse(text)?
     if max_width is .Some(w) { c.max_width = .Some(std.f64.min(c.max_width ?? w, w)) }
-    // `parse` refuses every type but this one.
     let (s, notes) = bar.draw(c, m)?
     Drawing { scene: s, notes, chart: c }
 }
