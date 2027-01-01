@@ -53,11 +53,11 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     for v in t.values {
         let x = p.band.middle(v.category) + (v.series.to_f64() - lanes.to_f64() / 2.0) * lane
         let end = p.y_at(v.value)
-        // A zero gets a mark of its own, so that it does not look like a missing value. Other bars
-        // keep their true height, except that none is too thin to see.
-        let h = if v.value == 0.0 { 2.0 } else { std.f64.max(std.f64.abs(end - zero), 1.0) }
-        let down = v.value < 0.0 || zero - 2.0 < p.area.y
-        let rect = scene.Rect { x, y: if down { zero } else { zero - h }, w: lane, h }
+        // Bars keep their true height, except that none is too thin to see. A zero gets a mark
+        // across the line, so that it looks neither missing nor larger than the smallest bar.
+        let h = std.f64.max(std.f64.abs(end - zero), 1.0)
+        let rect = if v.value == 0.0 { scene.Rect { x, y: zero - 1.0, w: lane, h: 2.0 } }
+            else { scene.Rect { x, y: if v.value < 0.0 { zero } else { zero - h }, w: lane, h } }
         let name = category_name(t.categories, v.category)
         if !t.series.is_empty() { name = "$name, ${t.series[v.series]}" }
         p.scene.open(scene.Group { role: .Node, class: "bar", id: name, bounds: .Some(rect) })

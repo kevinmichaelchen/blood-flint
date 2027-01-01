@@ -3,6 +3,8 @@ namespace data
 
 /// Shown for rows that have no category or no series.
 pub const MISSING: str = "(missing)"
+/// Shown for names that are blank, as they could not be seen.
+pub const EMPTY: str = "(empty)"
 
 pub enum Labels {
     Names(Vec<str>)
@@ -46,7 +48,7 @@ priv fn number_names(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
     let found: Vec<(str, u64)> = []
     let missing = false
     for i in 0..cells.len() {
-        if cell_text(cells[i]) is .Some(s) { found.push((s, i)) } else { missing = true }
+        if cell_text(cells[i]) is .Some(s) { found.push((if s.trim().is_empty() { EMPTY.clone() } else { s }, i)) } else { missing = true }
     }
     found.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
     // The sort is stable, so each run of equal names starts with the first row to use it.
@@ -61,7 +63,15 @@ priv fn number_names(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
         let j = at
         while j < found.len() && found[j].0 == names[k] { ids[found[j].1] = k; j += 1 }
     }
-    if missing { names.push(MISSING.clone()) }
+    if missing {
+        // Rows that spell the word out belong with the ones that leave the name out.
+        for k in 0..names.len() {
+            if names[k] != MISSING { continue }
+            for i in 0..cells.len() { if cells[i] == .Missing { ids[i] = k } }
+            return (ids, names)
+        }
+        names.push(MISSING.clone())
+    }
     (ids, names)
 }
 

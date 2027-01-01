@@ -6,6 +6,51 @@ Flint compiles a short spec into Vega-Lite, ECharts, Chart.js, Plotly or Excel, 
 
 It is for static charts in reports, docs and CI. It is not a full Flint replacement.
 
+## The goals
+
+**A chart renderer that is never wrong, and fast enough to redraw on every keystroke.**
+
+| # | Goal | Done when | So far |
+|---|---|---|---|
+| 1 | **No broken charts, by exhaustive check** | Every small chart up to a stated size, and random large ones, keep every promise below, and planted bugs are caught | Done for grouped bars |
+| 2 | **Flint's bugs are our tests** | Every layout bug in Flint's tracker is a property our charts pass | Not started |
+| 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Not started |
+| 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 1 of 39 |
+| 5 | **A million rows in under 100 ms** | Measured from spec to SVG | The limit is 100,000 rows |
+| 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | Not started |
+
+These are targets, not claims, and goals 3 and 4 are the least certain. "No broken charts" means checked for every case up to a stated size, not a mathematical proof.
+
+## The promises
+
+`audit` reads a finished drawing back as a person would: values from the printed ticks, series from the legend's colours, names from the labels. It compares them with the grouped data and never asks the layout code.
+
+| Promise | Meaning |
+|---|---|
+| `Clear` | Text overlaps no text and no bar, and nothing leaves the drawing |
+| `Size` | The drawing keeps to its size limits, or a note says it could not |
+| `Axis` | Ticks are even, all different, include zero and span every value |
+| `Bars` | Every value has one bar, in its own place, as long as the axis says, and at least 1 px |
+| `Order` | A larger value never has a shorter bar |
+| `Names` | Every name is shown in full beside what it names, or a note says it was not. Dates may be thinned to two or more without one |
+| `Distinct` | Different names never look the same |
+| `Colour` | A bar has its legend entry's colour. Two entries share one only if a note says so |
+
+Tests in `packages/flint/sweep_tests.blood` draw and check about 505,000 charts:
+
+- every pattern of 6 values and a gap, in up to 3 categories × 2 series
+- every choice of up to 3 categories and 2 series from 10 awkward names, at 4 widths, and of 3 or 4 series at 6 widths
+- every set of 10 dates of mixed precision, at 4 widths
+- every width from 160 to 1000 px and every height limit from 160 to 700, for 6 crowded charts
+- every count up to 60 categories × 12 series, at 4 widths
+
+`packages/data/group_tests.blood` compares the grouping of all 191,956 tables of up to 3 rows with a slow version. `mutant_tests.blood` breaks drawings on purpose, so that a check that stops working is noticed.
+
+What the promises do not cover yet:
+
+- **Whether a chart is easy to read.** A squashed plot or bars 1 px wide pass. Goal 3 needs a measure for this.
+- **Real fonts.** Text widths come from `scene`'s Helvetica table, so a viewer's fallback font can differ.
+
 ## Flow
 
 `spec` → `data` → `scale` → `plot` and a chart package → `scene` → SVG
@@ -18,6 +63,7 @@ It is for static charts in reports, docs and CI. It is not a full Flint replacem
 | `plot` | Axes, legend, titles, label fitting, plot area, and the check for overlapping text | First |
 | `bar` | Grouped bars; later plain, stacked and histogram | First |
 | `flint` | Picks the chart type, returns SVG | First |
+| `audit` | Checks a finished drawing against its data. Used by tests and `--check`, never to draw | With goal 1 |
 | `cli` | Command-line tool | First |
 | `theme`, `line`, `point`, `box`, `heatmap`, `web` | | Only if the first chart proves itself |
 

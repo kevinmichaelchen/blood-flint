@@ -50,7 +50,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { st
     }
     for n in drawn.notes { std.sys.Stdio.eprintln("note: $n") }
     if checking {
-        let faults = flint.check(drawn)
+        let faults: Vec<str> = flint.check(drawn) catch { e => { let why: Vec<str> = [e.message()]; why } }
         for f in faults { std.sys.Stdio.eprintln("fault: $f") }
         if !faults.is_empty() { return 1 }
     }

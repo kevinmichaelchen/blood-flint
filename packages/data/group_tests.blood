@@ -1,0 +1,79 @@
+/// Groups every small table and compares it with a slow, obvious version.
+namespace data
+
+priv fn cell(i: u64) -> spec.Cell { match i { 0 => .Missing, 1 => .Text("b"), _ => .Text(" ") } }
+priv fn shown(i: u64) -> str { match i { 0 => "(missing)", 1 => "b", _ => "(empty)" } }
+
+/// Empty if `rows`, each a category, series and value, are grouped correctly.
+priv fn wrong(rows: Vec<(u64, u64, u64)>, how: Option<spec.Aggregate>) -> str fails { spec.Error } {
+    let values: [f64; 4] = [0.0, -1.0, 0.0, 2.5]
+    let c = spec.Chart { x: spec.Encoding { field: "c", kind: .Some(.Name) }, y: spec.Encoding { field: "v", aggregate: how }, rows: rows.len() }
+    let g = spec.Encoding { field: "s" }
+    for (x, s, v) in rows {
+        c.x.cells.push(cell(x))
+        g.cells.push(cell(s))
+        // The first stands for a row without a value.
+        c.y.cells.push(if v == 0 { spec.Cell.Missing } else { spec.Cell.Number(values[v]) })
+    }
+    c.group = .Some(move g)
+    let t = group(c)?
+    let .Names(names) = t.categories else { return "not names" }
+    let counting = how == .Some(.Count)
+    let expected: u64 = 0
+    let merged: u64 = 0
+    for x in 0u64..3 { for s in 0u64..3 {
+        let total = 0.0
+        let n: u64 = 0
+        let used = false
+        for (a, b, v) in rows {
+            if a == x && !names.contains(shown(x)) { return "${shown(x)} is not a category" }
+            if b == s && !t.series.contains(shown(s)) { return "${shown(s)} is not a series" }
+            if a != x || b != s || (v == 0 && !counting) { continue }
+            total += if counting { 1.0 } else { values[v] }
+            n += 1
+        }
+        if how == .Some(.Mean) && n > 0 { total /= n.to_f64() }
+        if n > 1 { merged += 1 }
+        if n > 0 { expected += 1 }
+        for v in t.values {
+            if names[v.category] != shown(x) || t.series[v.series] != shown(s) { continue }
+            if used || n == 0 { return "a value too many" }
+            used = true
+            if std.f64.abs(v.value - total) > 1.0e-12 { return "${v.value}, not $total" }
+        }
+        if n > 0 && !used { return "a value is lost" }
+    } }
+    if t.values.len() != expected { return "${t.values.len()} values, not $expected" }
+    let empty: u64 = 0
+    for (_, _, v) in rows { if v == 0 && !counting { empty += 1 } }
+    let notes = (if empty > 0 { 1u64 } else { 0 }) + (if merged > 0 && how is .None { 1u64 } else { 0 })
+    if t.notes.len() != notes { return "${t.notes.len()} notes, not $notes" }
+    if empty > 0 && !t.notes[0].starts_with("$empty row") { return t.notes[0].clone() }
+    ""
+}
+
+test "every table of up to 3 rows is grouped as the slow version does" {
+    let hows: [Option<spec.Aggregate>; 4] = [.None, .Some(.Sum), .Some(.Mean), .Some(.Count)]
+    let tables: u64 = 0
+    for count in 0u64..=3 {
+        let total: u64 = 1
+        for _ in 0..count { total *= 36 }
+        for code in 0..total {
+            let rows: Vec<(u64, u64, u64)> = []
+            let rest = code
+            for _ in 0..count { rows.push((rest % 3, rest / 3 % 3, rest / 9 % 4)); rest /= 36 }
+            for how in hows {
+                let why = wrong(rows, how)?
+                if !why.is_empty() { why = "$why: $rows $how" }
+                assert why == ""
+                tables += 1
+            }
+        }
+    }
+    assert tables == 4 * (1 + 36 + 1296 + 46656)
+}
+
+test "a missing name joins rows that spell it out" {
+    let (ids, names) = number_names([.Text("(missing)"), .Missing, .Text("a"), .Text(""), .Text("  ")])
+    assert ids == [0, 0, 1, 2, 2] && names == ["(missing)", "a", "(empty)"]
+}
