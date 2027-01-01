@@ -25,9 +25,11 @@ priv fn wrong(rows: Vec<(u64, u64, u64)>, how: Option<spec.Aggregate>) -> str fa
         let total = 0.0
         let n: u64 = 0
         let used = false
+        let bare = false
         for (a, b, v) in rows {
             if a == x && !names.contains(shown(x)) { return "${shown(x)} is not a category" }
             if b == s && !t.series.contains(shown(s)) { return "${shown(s)} is not a series" }
+            if a == x && b == s && v == 0 && !counting { bare = true }
             if a != x || b != s || (v == 0 && !counting) { continue }
             total += if counting { 1.0 } else { values[v] }
             n += 1
@@ -42,6 +44,9 @@ priv fn wrong(rows: Vec<(u64, u64, u64)>, how: Option<spec.Aggregate>) -> str fa
             if std.f64.abs(v.value - total) > 1.0e-12 { return "${v.value}, not $total" }
         }
         if n > 0 && !used { return "a value is lost" }
+        let gaps: u64 = 0
+        for (k, j) in t.gaps { if names[k] == shown(x) && t.series[j] == shown(s) { gaps += 1 } }
+        if gaps != (if bare && n == 0 { 1u64 } else { 0 }) { return "$gaps gaps" }
     } }
     if t.values.len() != expected { return "${t.values.len()} values, not $expected" }
     let empty: u64 = 0

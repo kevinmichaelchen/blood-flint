@@ -47,6 +47,11 @@ function measure() {
       return { text: t.textContent, l: b.left + dx, r: b.right - dx, t: b.top + dy, b: b.bottom - dy, mid: (b.top + b.bottom) / 2, el: t };
     });
     const bars = [...svg.querySelectorAll('path[aria-roledescription=bar], .pele-bar rect')].map((e) => e.getBoundingClientRect());
+    // The corners of each line, where they are on the screen.
+    const corners = [...svg.querySelectorAll('path[aria-roledescription="line mark"], .pele-line path')].flatMap((e) => {
+      const at = e.getScreenCTM();
+      return [...e.getAttribute('d').matchAll(/[ML]\s*(-?[\d.e-]+)[ ,]+(-?[\d.e-]+)/g)].map((m) => new DOMPoint(+m[1], +m[2]).matrixTransform(at).y);
+    });
     const hit = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
     const overlaps = [];
     texts.forEach((a, i) => texts.slice(i + 1).forEach((b) => { if (hit(a, b)) overlaps.push(`${a.text} / ${b.text}`); }));
@@ -60,9 +65,10 @@ function measure() {
       const unit = (lo.y - hi.y) / (hi.v - lo.v);
       const zero = ticks.find((t) => t.v === 0).y;
       values = bars.map((b) => ((b.top + b.bottom) / 2 <= zero ? 1 : -1) * b.height / unit);
+      if (corners.length) values = corners.map((y) => (zero - y) / unit);
       beyond = bars.filter((b) => b.top < hi.y - 3 || b.bottom > lo.y + 3).length;
     }
-    results.push({ id: host.id, width: Math.round(all.width), height: Math.round(all.height), bars: bars.length, overlaps, clipped, beyond,
+    results.push({ id: host.id, width: Math.round(all.width), height: Math.round(all.height), bars: bars.length, corners: corners.length, overlaps, clipped, beyond,
       cut: texts.filter((t) => t.text.includes('…') || t.text.startsWith('...')).map((t) => t.text), ticks: ticks.map((t) => t.text), values });
   }
   document.body.innerHTML = `<pre>${JSON.stringify(results).replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>`;
@@ -76,12 +82,12 @@ for (const d of drawings) {
   const m = measured.find((r) => r.id === `${d.name}.${d.tool}`);
   console.log(`\n${d.name} — ${d.tool}${d.said ? `\n  said: ${d.said}` : ''}`);
   if (!m) { console.log('  no drawing'); continue; }
-  console.log(`  ${m.width}×${m.height}, ${m.bars} bars, ticks ${m.ticks.join(' ')}`);
+  console.log(`  ${m.width}×${m.height}, ${m.corners ? `${m.corners} points on lines` : `${m.bars} bars`}, ticks ${m.ticks.join(' ')}`);
   for (const [what, list] of [['overlaps', m.overlaps], ['outside the drawing', m.clipped], ['cut short', m.cut]]) if (list.length) console.log(`  ${what}: ${list.length}: ${list.slice(0, 4).join(' | ')}`);
   if (m.beyond) console.log(`  bars past the end of the axis: ${m.beyond}`);
 }
 
-console.log('\nBar values read back from the drawings, blood against flint-cli:');
+console.log('\nValues read back from the drawings, blood against flint-cli:');
 for (const name of new Set(drawings.map((d) => d.name))) {
   const [a, b] = ['blood', 'flint-cli'].map((t) => measured.find((m) => m.id === `${name}.${t}`));
   if (!b) { console.log(`  ${name}: flint drew nothing`); continue; }
@@ -90,5 +96,5 @@ for (const name of new Set(drawings.map((d) => d.name))) {
   const shown = (v) => v.filter((x) => Math.abs(x) > span * 0.025).sort((x, y) => x - y);
   const [p, q] = [shown(a.values), shown(b.values)];
   const worst = p.length === q.length ? Math.max(0, ...p.map((v, i) => Math.abs(v - q[i]))) / span : NaN;
-  console.log(`  ${name}: ${Number.isNaN(worst) ? `different bars (${p.length} and ${q.length})` : `${p.length} bars, largest difference ${(worst * 100).toFixed(2)}% of the largest value`}`);
+  console.log(`  ${name}: ${Number.isNaN(worst) ? `different values (${p.length} and ${q.length})` : `${p.length} values, largest difference ${(worst * 100).toFixed(2)}% of the largest value`}`);
 }

@@ -25,6 +25,8 @@ pub struct Request {
     pub high: f64
     /// Ticks at whole numbers only.
     pub whole: bool = false
+    /// Dates are as far apart as they are in time, not in equal bands.
+    pub timed: bool = false
     /// How many bars stand side by side in each category.
     pub lanes: u64 = 1
     pub width: f64
@@ -37,6 +39,8 @@ pub struct Plot {
     pub scene: scene.Scene
     pub area: scene.Rect
     pub band: scale.Band
+    /// Set when the chart asked for it and has dates.
+    pub time: Option<scale.Time>
     pub y: scale.Linear
     pub notes: Vec<str>
 }
@@ -52,9 +56,20 @@ priv fn backdrop(w: f64, h: f64) -> scene.Item {
     .Shape(scene.Shape { geom: .Box { rect: scene.Rect { x: 0.0, y: 0.0, w, h }, radius: 0.0 }, fill: .Background })
 }
 
+/// Keeps points at the ends off the edge of the plot.
+priv const INSET: f64 = 8.0
+
+priv fn time_of(r: Request, band: scale.Band) -> Option<scale.Time> {
+    if r.timed && r.categories is .Dates { moments, .. } {
+        let (first, last) = if moments.is_empty() { (0i64, 0i64) } else { (moments[0].seconds, moments[moments.len() - 1].seconds) }
+        return .Some(scale.Time { first, last, start: band.start + INSET, width: band.width - 2.0 * INSET })
+    }
+    .None
+}
+
 /// Wide enough for the bars and for names that are easy to read, if the limits allow.
 priv fn choose_width<M: scene.Measure>(r: Request, left: f64, m: M) -> f64 {
-    let each = (r.lanes + 1).to_f64() * LANE
+    let each = if r.timed && r.categories is .Dates { .. } { 0.0 } else { (r.lanes + 1).to_f64() * LANE }
     if r.categories is .Names(names) {
         let word = 0.0
         for n in names { word = std.f64.max(word, scene.widest_word(literal(n), LABEL, false, m)) }
@@ -177,7 +192,7 @@ priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M)
     let left = k.pad + widest(guessed.labels, k.label, m) + 8.0
     let band = scale.Band { start: left, width: width - left - k.pad, count: r.categories.len() }
 
-    let choices = label_choices(r.categories, band, width, k, m)
+    let choices = label_choices(r.categories, time_of(r, band), band, width, k, m)
     let pick: u64 = 0
     let least = std.f64.INFINITY
     let (y, plot, height) = (copy_linear(guessed), 0.0f64, 0.0f64)
@@ -201,7 +216,7 @@ priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M)
         if cost < least { least = cost; pick = c; y = move ticks; plot = h; height = all }
     }
     if least >= beat { return .None }
-    if is_cramped(r, y, plot, height) { notes.push("The text leaves little room for the bars. A larger baseSize or canvasSize would help.") }
+    if is_cramped(r, y, plot, height) { notes.push("The text leaves little room for the data. A larger baseSize or canvasSize would help.") }
     let below = choices.swap_remove(pick) ?? Below {}
     .Some(Plan { look: k, title, key, y_title, x_title, y, band, below, top, plot, height, notes, cost: least })
 }
@@ -245,13 +260,18 @@ priv fn draw_frame<M: scene.Measure>(r: Request, p: Plan, width: f64, m: M) -> P
         notes.push("The drawing is ${p.height.to_u64()} px high, more than the ${limit.to_u64()} px allowed, as its text needs the room.")
     }
     for n in p.below.notes { notes.push(n.clone()) }
-    let out = Plot { scene: s, area, band: p.band, y: copy_linear(p.y), notes }
+    let out = Plot { scene: s, area, band: p.band, time: time_of(r, p.band), y: copy_linear(p.y), notes }
     out.scene.open(scene.Group { class: "grid" })
     for t in out.y.ticks { let at = out.y_at(t); rule(mut out.scene, left, at, area.right(), at, .SurfaceAlt) }
     out.scene.close()
     for i in 0..out.y.ticks.len() {
         let (l, _) = k.fit(out.y.labels[i], k.label, width, 1, m)
         put(mut out.scene, l, left - 8.0, out.y_at(out.y.ticks[i]), .End, .Ink, "y-label")
+    }
+    if out.time is .Some(_) {
+        out.scene.open(scene.Group { class: "x-tick" })
+        for x in p.below.ticks { rule(mut out.scene, x, area.bottom(), x, area.bottom() + 4.0, .Muted) }
+        out.scene.close()
     }
     let under = area.bottom() + k.gap
     for l in p.below.labels {
@@ -264,7 +284,7 @@ priv fn draw_frame<M: scene.Measure>(r: Request, p: Plan, width: f64, m: M) -> P
     out
 }
 
-/// The line bars start from. Drawn after them, so that it is not broken up.
+/// The line for zero. Drawn after bars, so that it is not broken up.
 pub fn baseline(mut p: Plot) {
     let at = p.y_at(0.0)
     rule(mut p.scene, p.area.x, at, p.area.right(), at, .Ink)

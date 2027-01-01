@@ -12,6 +12,9 @@ pub struct Words {
 @derive(Copy)
 pub struct Mark { pub at: scene.Rect, pub paint: scene.Paint }
 
+/// A line as drawn: its name, its colour, and each unbroken part. A dot is a part of one point.
+pub struct Trace { pub name: str, pub paint: scene.Paint, pub parts: Vec<Vec<(f64, f64)>> }
+
 pub struct Seen {
     pub ticks: Vec<Words> = []
     pub names: Vec<Words> = []
@@ -19,6 +22,9 @@ pub struct Seen {
     /// The square beside each legend entry.
     pub swatches: Vec<Mark> = []
     pub bars: Vec<Mark> = []
+    pub lines: Vec<Trace> = []
+    /// Where each small line under a time axis is.
+    pub marks: Vec<f64> = []
     /// Height and ends of each grid line.
     pub grid: Vec<(f64, f64, f64)> = []
     /// Titles and other single labels, with their class.
@@ -32,6 +38,7 @@ pub fn read(s: scene.Scene) -> Seen {
         match s.items[i] {
             .Open(g) => {
                 open.push(g.class.clone())
+                if g.class == "line" { seen.lines.push(Trace { name: g.id.clone(), paint: .None, parts: [] }) }
                 if g.role != .Label { continue }
                 let .Some(at) = g.bounds else { continue }
                 let text = ""
@@ -63,14 +70,72 @@ pub fn read(s: scene.Scene) -> Seen {
                         if open[open.len() - 1] == "grid" && segs.len() == 2 && segs[0] is .Move { x: x0, y } && segs[1] is .Line { x: x1, .. } {
                             seen.grid.push((y, x0, x1))
                         }
+                        if open[open.len() - 1] == "x-tick" && segs.len() == 2 && segs[0] is .Move { x, .. } { seen.marks.push(x) }
+                        // A thinner line could be missed.
+                        if open[open.len() - 1] == "line" && shape.width >= 1.5 { seen.lines[seen.lines.len() - 1].follow(segs, shape.stroke) }
                     }
-                    .Ellipse { .. } => {}
+                    .Ellipse { cx, cy, rx, ry } => {
+                        if open[open.len() - 1] == "line" && rx >= 2.0 && ry >= 2.0 {
+                            let n = seen.lines.len() - 1
+                            seen.lines[n].paint = shape.fill
+                            seen.lines[n].parts.push([(cx, cy)])
+                        }
+                    }
                 }
             }
             .Text(_) | .Icon(_) => {}
         }
     }
     seen
+}
+
+/// Adds the parts of a path. One that is only a start draws nothing, so it is left out.
+priv fn Trace.follow(mut t: Trace, segs: Vec<scene.Seg>, paint: scene.Paint) {
+    t.paint = paint
+    let part: Vec<(f64, f64)> = []
+    for s in segs {
+        match s {
+            .Move { x, y } => { if part.len() > 1 { t.parts.push(part.clone()) }; part = [(x, y)] }
+            .Line { x, y } => part.push((x, y)),
+            _ => {}
+        }
+    }
+    if part.len() > 1 { t.parts.push(move part) }
+}
+
+priv fn number_of(s: str) -> Option<i64> {
+    let n = std.num.parse_i64(s) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some(n)
+}
+
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// The start of the time a label stands for, in seconds. `far` is what the labels before it said
+/// last about the year, or the day and year, which this one leaves out if it is the same.
+pub fn read_date(label: str, mut far: str) -> Option<i64> {
+    let words: Vec<str> = []
+    for w in label.replace(",", "").split_whitespace() { words.push(w.clone()) }
+    if words.is_empty() { return .None }
+    let clock = words[0].contains(":")
+    // How many words come before the part that may be left out.
+    let near: u64 = if clock || words[0].starts_with("Q") { 1 } else if words[0].len() == 4 { 0 } else if words.len() > 1 && words[1].len() < 4 { 2 } else { 1 }
+    if words.len() > near { far = std.text.join(words[near..words.len()].to_vec(), " ") }
+    let (year, month, day, seconds) = (0i64, 1i64, 1i64, 0i64)
+    let all = "${std.text.join(words[0..near].to_vec(), " ")} $far"
+    for w in all.split_whitespace() {
+        if w.contains(":") {
+            let unit: i64 = 3600
+            for part in w.split(":") { seconds += number_of(part)? * unit; unit /= 60 }
+        } else if w.starts_with("Q") { month = number_of(w[1..w.len()])? * 3 - 2 }
+        else if w.len() == 4 { year = number_of(w)? }
+        else if number_of(w) is .Some(n) { day = n }
+        else {
+            month = for i in 0..12 { if MONTHS[i] == w { break i.to_i64() + 1 } } else { 0 }
+        }
+    }
+    if month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let date = std.time.Date { year: year.to_i32(), month: std.time.Month(month.to_u8()), day: std.time.Day(day.to_u8()) }
+    .Some(std.time.days_from_civil(date) * 86_400 + seconds)
 }
 
 /// The number a tick label stands for.

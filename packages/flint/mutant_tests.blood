@@ -1,7 +1,7 @@
 /// Breaks good drawings on purpose. A check that misses one of these proves nothing.
 namespace flint
 
-priv enum Edit { Shift(f64, f64), Taller(f64), Paint(u32), Say(str), Small, Drop }
+priv enum Edit { Shift(f64, f64), Taller(f64), Paint(u32), Say(str), Small, Drop, Join }
 
 /// Changes the `nth` group of a class, with everything in it.
 priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
@@ -25,11 +25,13 @@ priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
             }
             .Shape(shape) => {
                 if inside && how is .Drop { continue }
-                let fill = if inside && how is .Paint(n) { scene.Paint.Series(n) } else { shape.fill }
+                let fill = if inside && how is .Paint(n) && shape.fill != .None { scene.Paint.Series(n) } else { shape.fill }
+                let stroke = if inside && how is .Paint(n) && shape.stroke != .None { scene.Paint.Series(n) } else { shape.stroke }
+                let (dx, dy) = if inside && how is .Shift(dx, dy) { (dx, dy) } else { (0.0f64, 0.0f64) }
                 match shape.geom {
-                    .Box { rect, radius } => s.shape(scene.Shape { geom: .Box { rect: if inside { moved(rect, how) } else { rect }, radius }, fill, stroke: shape.stroke }),
-                    .Path { segs } => s.shape(scene.Shape { geom: .Path { segs: segs.clone() }, fill, stroke: shape.stroke }),
-                    .Ellipse { .. } => {}
+                    .Box { rect, radius } => s.shape(scene.Shape { geom: .Box { rect: if inside { moved(rect, how) } else { rect }, radius }, fill, stroke }),
+                    .Path { segs } => s.shape(scene.Shape { geom: .Path { segs: shifted(segs, dx, dy, inside && how is .Join) }, fill, stroke, width: shape.width }),
+                    .Ellipse { cx, cy, rx, ry } => s.shape(scene.Shape { geom: .Ellipse { cx: cx + dx, cy: cy + dy, rx, ry }, fill, stroke }),
                 }
             }
             .Text(t) => {
@@ -42,6 +44,19 @@ priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
         }
     }
     s
+}
+
+/// Moves a path, and with `join` draws straight on where it has a break.
+priv fn shifted(segs: Vec<scene.Seg>, dx: f64, dy: f64, join: bool) -> Vec<scene.Seg> {
+    let out: Vec<scene.Seg> = []
+    for s in segs {
+        match s {
+            .Move { x, y } => out.push(if join && !out.is_empty() { .Line { x: x + dx, y: y + dy } } else { .Move { x: x + dx, y: y + dy } }),
+            .Line { x, y } => out.push(.Line { x: x + dx, y: y + dy }),
+            _ => {}
+        }
+    }
+    out
 }
 
 priv fn moved(r: scene.Rect, how: Edit) -> scene.Rect {
@@ -121,4 +136,27 @@ test "a broken stack is caught" {
         assert caught(d, edit(d, "bar", nth, how), d.notes, .Bars)?
     }
     assert caught(d, edit(d, "bar", 1, .Paint(0)), d.notes, .Colour)? && caught(d, d.scene, [], .Bars)?
+}
+
+test "a broken line is caught" {
+    let rows = ""
+    for (day, v) in [(1u64, "3"), (2, "5"), (5, "null"), (9, "4"), (20, "1"), (21, "null"), (28, "2")] { rows.push("{\"d\":\"2026-01-${if day < 10 { "0" } else { "" }}$day\",\"g\":\"a\",\"v\":$v},") }
+    let d = drawn(lines("$rows{\"d\":\"2026-01-03\",\"g\":\"b\",\"v\":2},{\"d\":\"2026-01-28\",\"g\":\"b\",\"v\":0}"))?
+    assert check(d)?.is_empty()
+    let mutants: Vec<(str, u64, Edit, audit.Promise)> = [
+        ("line", 0, .Shift(0.0, 1.0), .Lines), ("line", 0, .Shift(1.0, 0.0), .Lines), ("line", 1, .Shift(-1.0, 0.0), .Lines), ("line", 0, .Drop, .Lines),
+        ("line", 0, .Join, .Lines), ("line", 0, .Shift(0.0, 500.0), .Lines), ("line", 0, .Paint(1), .Colour), ("line", 1, .Paint(5), .Colour),
+        ("x-label", 0, .Say("Jan 4 2026"), .Names), ("x-label", 1, .Say("soon"), .Names), ("x-label", 1, .Drop, .Names), ("x-tick", 0, .Shift(30.0, 0.0), .Names), ("x-tick", 0, .Shift(3.0, 0.0), .Lines),
+        ("y-title", 0, .Shift(60.0, 60.0), .Clear),
+    ]
+    for (class, nth, how, by) in mutants {
+        let hit = caught(d, edit(d, class, nth, how), d.notes, by)?
+        assert if hit { "" } else { "$class $nth breaks $by but is not caught" } == ""
+    }
+}
+
+test "a hidden line or a value without a date is caught unless it is mentioned" {
+    let d = drawn(lines("${row("a", "2")},${row("b", "2")},${row("c", "1")},{\"g\":\"a\",\"v\":9}"))?
+    assert check(d)?.is_empty() && d.notes.len() == 2
+    for n in d.notes { assert caught(d, d.scene, [n.clone()], .Lines)? }
 }

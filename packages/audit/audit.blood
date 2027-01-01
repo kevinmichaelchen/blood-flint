@@ -12,6 +12,10 @@ pub enum Promise {
     /// Every value has one bar or part of a stack, in its own place, as long as the axis says.
     /// Nothing else has one. A note counts the parts that are too thin to see.
     Bars
+    /// Every value is a point on the line of its series, at its own height and its own place along
+    /// the axis. A line breaks only where a row has no value. A note counts the values without a
+    /// date, and the lines that others cover.
+    Lines
     /// A larger value never has a shorter bar, unless it is a part that a note calls too thin.
     Order
     /// Every name is shown in full beside what it names, or a note says it was not.
@@ -24,7 +28,7 @@ pub enum Promise {
     Readable
 }
 
-pub const PROMISES: [Promise; 9] = [.Clear, .Size, .Axis, .Bars, .Order, .Names, .Distinct, .Colour, .Readable]
+pub const PROMISES: [Promise; 10] = [.Clear, .Size, .Axis, .Bars, .Lines, .Order, .Names, .Distinct, .Colour, .Readable]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -108,9 +112,9 @@ priv fn compare(shown: str, name: str) -> Shown {
     Shown { wrong: !kept, cut: kept, numbered }
 }
 
-priv struct Auditor { faults: Vec<Fault> = [] }
+struct Auditor { faults: Vec<Fault> = [] }
 
-priv fn Auditor.add(mut a: Auditor, promise: Promise, what: str) { a.faults.push(Fault { promise, what: what.clone() }) }
+fn Auditor.add(mut a: Auditor, promise: Promise, what: str) { a.faults.push(Fault { promise, what: what.clone() }) }
 
 /// Every broken promise. An empty list means the drawing can be trusted.
 pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails { spec.Error } {
@@ -123,9 +127,13 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
         a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels")
         return a.faults
     }
-    if check_axis(mut a, ends(c.form, t), seen) is .Some(axis) { check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, seen, axis, notes) }
-    check_readable(mut a, t, s, seen, notes)
-    check_categories(mut a, t, seen, notes)
+    let timed = c.form == .Line && t.categories is .Dates { .. }
+    if check_axis(mut a, ends(c.form, t), seen) is .Some(axis) {
+        if c.form == .Line { check_lines(mut a, t, seen, axis, notes) }
+        else { check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, seen, axis, notes) }
+    }
+    check_readable(mut a, c.form, t, s, seen, notes)
+    if !timed { check_categories(mut a, t, seen, notes) }
     check_keys(mut a, t, seen, notes)
     for (class, name) in [("title", c.title.clone()), ("x-title", c.x.title.clone()), ("y-title", c.y.title.clone())] {
         check_title(mut a, seen, class, name, notes)
@@ -146,13 +154,19 @@ priv struct Axis { zero: f64, each: f64, top: f64, bottom: f64 }
 @derive(Copy)
 priv struct Ends { from: f64, to: f64, part: bool }
 
+/// Whether a line chart has to leave this value out, as it has no date.
+fn is_undated(form: spec.Form, t: data.Table, v: data.Value) -> bool {
+    form == .Line && t.categories is .Dates { moments, .. } && v.category >= moments.len()
+}
+
 /// Worked out for each value on its own, from the other values of its category.
 priv fn ends(form: spec.Form, t: data.Table) -> Vec<Ends> {
     let out: Vec<Ends> = []
     for i in 0..t.values.len() {
         let v = t.values[i]
+        if is_undated(form, t, v) { continue }
         let e = Ends { from: 0.0, to: v.value, part: false }
-        if form != .GroupedBar {
+        if form is .Bar | .StackedBar {
             // Values come by category and then series, so the rest of the stack is next to this.
             let first = i
             while first > 0 && t.values[first - 1].category == v.category {
@@ -254,20 +268,23 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, s
 }
 
 /// The share of the height between the highest and lowest end of any bar. None if all are zero.
-pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Error } { share_of(data.group(c)?, s, read(s)) }
+pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Error } { share_of(c.form, data.group(c)?, s, read(s)) }
 
-priv fn share_of(t: data.Table, s: scene.Scene, seen: Seen) -> Option<f64> {
+priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> Option<f64> {
     let any = false
-    for v in t.values { if v.value != 0.0 { any = true } }
+    for v in t.values { if v.value != 0.0 && !is_undated(form, t, v) { any = true } }
     if !any { return .None }
     let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
     for b in seen.bars { top = std.f64.min(top, b.at.y); bottom = std.f64.max(bottom, b.at.bottom()) }
+    for l in seen.lines { for part in l.parts { for (_, y) in part { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } } }
+    // A line is read by its distance from zero, as a bar is.
+    for i in 0..seen.ticks.len() { if !seen.lines.is_empty() && seen.ticks[i].text == "0" { top = std.f64.min(top, seen.grid[i].0); bottom = std.f64.max(bottom, seen.grid[i].0) } }
     .Some((bottom - top) / s.height)
 }
 
-priv fn check_readable(mut a: Auditor, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
+priv fn check_readable(mut a: Auditor, form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
     for item in s.items { if item is .Text(label) && label.font.size < 10.0 { a.add(.Readable, "\"${label.text}\" is ${label.font.size} px"); break } }
-    if share_of(t, s, seen) is .Some(share) && share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the height, with no note") }
+    if share_of(form, t, s, seen) is .Some(share) && share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the height, with no note") }
 }
 
 /// Faults for two different names with the same label. `found` has each label and what it names.
@@ -348,6 +365,9 @@ priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
         if !noted(notes, "share one") { a.add(.Colour, "series share colours, with no note") }
     } else {
         for i in 0..t.series.len() { for j in 0..i { if seen.swatches[i].paint == seen.swatches[j].paint { a.add(.Colour, "series $j and $i have the same colour") } } }
+    }
+    for l in seen.lines {
+        for i in 0..t.series.len() { if t.series[i] == l.name && l.paint != seen.swatches[i].paint { a.add(.Colour, "the line ${l.name} has the wrong colour") } }
     }
     if t.series.is_empty() || seen.bars.len() != t.values.len() { return }
     for i in 0..t.values.len() {

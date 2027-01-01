@@ -85,3 +85,23 @@ test "fewer dates are rounder dates" {
     assert date_choices([]).is_empty()
     assert date_choices(days("2026-01-01", 1)) == [[0], [0]]
 }
+
+priv fn span(from: str, to: str) -> (i64, i64) { (at(from).seconds, at(to).seconds) }
+
+test "ticks on a time scale are round, and no finer than the data" {
+    let secs = span("2026-01-31", "2026-07-31")
+    let by_day = time_ticks(secs.0, secs.1, .Day, 7)
+    assert by_day[0].len() == 6
+    assert date_label(by_day[0][0]) == DateLabel { near: "Feb", far: "2026" }
+    let week = span("2026-01-01", "2026-01-20")
+    // Mondays.
+    assert date_label(time_ticks(week.0, week.1, .Day, 3)[0][0]).near == "Jan 5"
+    for ticks in time_ticks(secs.0, secs.1, .Quarter, 100) { for t in ticks { assert t.unit is .Quarter | .Year | .Month && t.civil().date.day == std.time.Day(1) } }
+    assert time_ticks(secs.0, secs.0, .Day, 9).is_empty()
+}
+
+test "a time scale keeps distances" {
+    let t = Time { first: 100, last: 300, start: 10.0, width: 50.0 }
+    assert t.place(100) == 10.0 && t.place(200) == 35.0 && t.place(300) == 60.0
+    assert Time { first: 5, last: 5, start: 10.0, width: 50.0 }.place(5) == 35.0
+}
