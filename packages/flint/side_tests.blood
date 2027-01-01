@@ -553,3 +553,22 @@ test "sideways types: numbers of any size have an axis, whichever way it runs" {
     let d = drawn(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":\"A\",\"v\":1e-201}"))?
     assert check(d)?.is_empty() && texts(d, "x-label")[0] == "0" && texts(d, "x-label").len() > 2 && (d.scene.descr ?? "").contains("from 0 to 1e−201")
 }
+
+test "sideways types: no text of a spec is written once for every mark" {
+    let long = "goal ".repeat(1600)
+    for (kind, way) in [
+        ("Bullet Chart", "\"x\":\"v\",\"y\":\"n\",\"goal\":{\"field\":\"b\",\"title\":\"$long\"}"), ("Gantt Chart", "\"x\":\"v\",\"x2\":\"b\",\"y\":\"n\",\"color\":{\"field\":\"s\",\"title\":\"$long\"}"),
+        ("Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\""), ("Grouped Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"group\":\"s\""), ("Lollipop Chart", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\""),
+        ("Lollipop Chart", "\"x\":\"n\",\"y\":\"v\",\"color\":\"s\""), ("Pyramid Chart", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\""), ("Waterfall Chart", "\"x\":\"v\",\"y\":\"n\""),
+    ] {
+        let sizes: Vec<u64> = []
+        for name in ["s", long.clone()] {
+            let rows: Vec<str> = []
+            for i in 0..125 { rows.push("{\"n\":\"Row $i\",\"v\":${i + 1},\"b\":${i + 9},\"s\":\"$name\"}") }
+            let d = drawn(side_spec(kind, way, std.text.join(rows, ","), ",\"title\":\"$name\""))?
+            sizes.push(to_svg(d).len())
+        }
+        // Twice as long as it is, for the few places a title or the name of the one series can be in.
+        assert if sizes[1] < sizes[0] + 4 * long.len() { "" } else { "$kind: $sizes" } == ""
+    }
+}

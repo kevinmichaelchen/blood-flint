@@ -49,9 +49,7 @@ fn draw_gantt<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) 
     for i in 0..ends.len() {
         let v = t.values[i]
         let rect = scene.Rect { x: from[i], y: p.band.middle(v.category) + (lane[i].to_f64() - used[v.category].to_f64() / 2.0) * width + gap / 2.0, w: to[i] - from[i], h: width - gap }
-        let name = category_name(t.categories, v.category)
-        if !t.series.is_empty() { name = "$name, ${t.series[v.series]}" }
-        p.scene.open(scene.Group { role: .Node, class: "bar", id: name, bounds: .Some(rect) })
+        p.scene.open(scene.Group { role: .Node, class: "bar", id: mark_id(t, c.form, v.category, v.series), bounds: .Some(rect) })
         p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(v.series.to_u32()) })
         p.scene.close()
     }

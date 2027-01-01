@@ -67,6 +67,16 @@ priv fn category_name(l: data.Labels, i: u64) -> str {
     }
 }
 
+/// What marks a bar in the SVG. Only the places of its category and series, from 1, as the names of both can be
+/// long and are in the drawing already. Upright bars keep the names they always had.
+priv fn mark_id(t: data.Table, form: spec.Form, category: u64, series: u64) -> str {
+    if !t.sideways && form != .Lollipop {
+        let name = category_name(t.categories, category)
+        return if t.series.is_empty() { name } else { "$name, ${t.series[series]}" }
+    }
+    if t.series.is_empty() { "${category + 1}" } else { "${category + 1}, ${series + 1}" }
+}
+
 /// Where the bar would be if the chart stood upright.
 priv fn place(p: plot.Plot, s: Span, x: f64, width: f64, mirrored: bool) -> scene.Rect {
     let (a, b) = (p.level(s.from), p.level(s.to))
@@ -129,8 +139,7 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     p.scene.open(scene.Group { class: "bars" })
     for s in f.spans {
         let middle = if f.bins { p.x_at(t.categories, s.category) + bin / 2.0 } else { p.band.middle(s.category) }
-        let name = category_name(t.categories, s.category)
-        if !t.series.is_empty() { name = "$name, ${t.series[s.series]}" }
+        let name = mark_id(t, c.form, s.category, s.series)
         if f.mark == .Stick { draw_stick(mut p, s, name, middle + (s.slot.to_f64() - (f.slots - 1).to_f64() / 2.0) * width, width); continue }
         let rect = place(p, s, middle + (s.slot.to_f64() - f.slots.to_f64() / 2.0) * width, width, f.mirrored)
         let seen = rect.h >= LEAST
