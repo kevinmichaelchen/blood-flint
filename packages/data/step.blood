@@ -1,0 +1,28 @@
+/// Round steps, for ticks and for the bins of a histogram.
+namespace data
+
+/// A tick step: `digit` times ten to the power of `exponent`.
+@derive(Copy, Eq, Show)
+pub struct Step { pub digit: i64, pub exponent: i64 }
+
+priv fn power(n: i64) -> f64 { std.f64.pow(10.0, n.to_f64()) }
+
+/// `count` steps, without the rounding error of adding them up. Dividing by a whole power of
+/// ten is exact where multiplying by 0.1 is not.
+pub fn Step.times(s: Step, count: i64) -> f64 {
+    let n = (count * s.digit).to_f64()
+    if s.exponent >= 0 { n * power(s.exponent) } else { n / power(-s.exponent) }
+}
+
+/// The smallest step of 1, 2 or 5 that covers `span` in no more than `intervals` parts.
+pub fn step_for(span: f64, intervals: u64) -> Step {
+    let least = span / std.num.max(intervals, 1).to_f64()
+    let exponent = std.f64.floor(std.f64.log10(least)).to_i64()
+    for e in [exponent - 1, exponent, exponent + 1] {
+        for digit in [1i64, 2, 5] {
+            let s = Step { digit, exponent: e }
+            if s.times(1) >= least * (1.0 - 1.0e-9) { return s }
+        }
+    }
+    Step { digit: 1, exponent: exponent + 2 }
+}

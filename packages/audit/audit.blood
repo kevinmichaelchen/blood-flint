@@ -122,7 +122,7 @@ fn Auditor.add(mut a: Auditor, promise: Promise, what: str) { a.faults.push(Faul
 
 /// Every broken promise. An empty list means the drawing can be trusted.
 pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails { spec.Error } {
-    let t = data.group(c)?
+    let t = data.table(c)?
     let a = Auditor {}
     for f in plot.check(s) { a.add(.Clear, f) }
     check_size(mut a, c, s, notes)
@@ -135,7 +135,11 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
     if check_axis(mut a, c.form, ends(c.form, t), seen) is .Some(axis) {
         if c.form == .Line { check_lines(mut a, t, seen, axis, notes) }
         else if c.form == .Scatter { check_points(mut a, t, seen, axis, notes) }
-        else { check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, seen, axis, notes) }
+        else {
+            check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, cells_of(mut a, t, seen, notes), seen, axis, notes)
+            if c.form == .Histogram { check_bins(mut a, c, t) }
+            if c.form == .Waterfall { check_steps(mut a, t, ends(c.form, t), seen, axis) }
+        }
     }
     check_readable(mut a, c.form, t, s, seen, notes)
     if !along { check_categories(mut a, t, seen, notes) }
@@ -160,10 +164,10 @@ fn Axis.y_of(x: Axis, v: f64) -> f64 { if x.each > 0.0 { x.bottom - (v - x.low) 
 
 /// Where a bar should start and end, and whether it is one of several parts in a stack.
 @derive(Copy)
-priv struct Ends { from: f64, to: f64, part: bool }
+struct Ends { from: f64, to: f64, part: bool }
 
 /// Whether the chart keeps the distances between its dates or numbers.
-priv fn is_along(form: spec.Form, t: data.Table) -> bool { form is .Line | .Scatter && !(t.categories is .Names(_)) }
+priv fn is_along(form: spec.Form, t: data.Table) -> bool { form is .Line | .Scatter | .Histogram && !(t.categories is .Names(_)) }
 
 /// Whether the chart has to leave this value out, as it has no date or number.
 priv fn is_lost(form: spec.Form, t: data.Table, v: data.Value) -> bool { is_along(form, t) && v.category >= t.categories.placed() }
@@ -174,8 +178,13 @@ priv fn ends(form: spec.Form, t: data.Table) -> Vec<Ends> {
     for i in 0..t.values.len() {
         let v = t.values[i]
         if is_lost(form, t, v) { continue }
-        let e = Ends { from: 0.0, to: v.value, part: false }
-        if form is .Bar | .StackedBar {
+        let e = Ends { from: if form == .Scatter { v.value } else { 0.0 }, to: v.value, part: false }
+        if form == .Waterfall {
+            for j in 0..i { e.from += t.values[j].value }
+            // The first is a total, and so is a last one that matches the sum so far.
+            if i == 0 || (i + 1 == t.values.len() && std.f64.abs(v.value - e.from) <= 0.005 * std.f64.abs(e.from)) { e.from = 0.0 } else { e.part = true }
+            e.to = e.from + v.value
+        } else if form is .Bar | .StackedBar | .Histogram {
             // Values come by category and then series, so the rest of the stack is next to this.
             let first = i
             while first > 0 && t.values[first - 1].category == v.category {
@@ -221,7 +230,7 @@ priv fn check_axis(mut a: Auditor, form: spec.Form, bars: Vec<Ends>, seen: Seen)
         if std.f64.abs(axis.y_of(values[i]) - seen.grid[i].0) > SLACK { a.add(.Axis, "tick ${seen.ticks[i].text} is in the wrong place") }
     }
     for b in bars {
-        if b.to < values[0] - span * 1.0e-6 || b.to > values[last] + span * 1.0e-6 { a.add(.Axis, "${b.to} is past the end of the axis") }
+        if std.f64.min(b.from, b.to) < values[0] - span * 1.0e-6 || std.f64.max(b.from, b.to) > values[last] + span * 1.0e-6 { a.add(.Axis, "${b.to} is past the end of the axis") }
     }
     .Some(axis)
 }
@@ -232,21 +241,40 @@ priv fn middle(seen: Seen, count: u64, i: u64) -> f64 {
     x0 + (x1 - x0) * (i.to_f64() + 0.5) / std.num.max(count, 1).to_f64()
 }
 
+/// The middle of each category and half its width. For bins, from the labels of the edges.
+priv fn cells_of(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    if t.categories is .Numbers { .. } {
+        let at = places(mut a, t, seen, notes)
+        // Without two labels nothing says where the edges are, but they are still evenly spread.
+        if noted(notes, "place on the x axis has") {
+            let (_, x0, x1) = seen.grid[0]
+            let n = (at.len() - 1).to_f64()
+            for i in 1..at.len() { out.push((x0 + 8.0 + (x1 - x0 - 16.0) * (i.to_f64() - 0.5) / n, (x1 - x0 - 16.0) / n / 2.0)) }
+            return out
+        }
+        for i in 1..std.num.max(at.len(), 1) { if at[i - 1] is .Some(x0) && at[i] is .Some(x1) { out.push(((x0 + x1) / 2.0, (x1 - x0) / 2.0)) } }
+        return out
+    }
+    let count = t.categories.len()
+    let (_, x0, x1) = seen.grid[0]
+    for i in 0..count { out.push((middle(seen, count, i), (x1 - x0) / count.to_f64() / 2.0)) }
+    out
+}
+
 /// How far a bar reaches from zero, towards larger values when positive.
 priv fn reach(m: Mark, zero: f64) -> (f64, f64) { (zero - m.at.y, m.at.bottom() - zero) }
 
-priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, seen: Seen, axis: Axis, notes: Vec<str>) {
+priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, cells: Vec<(f64, f64)>, seen: Seen, axis: Axis, notes: Vec<str>) {
     if seen.bars.len() != t.values.len() { a.add(.Bars, "${t.values.len()} values but ${seen.bars.len()} bars"); return }
-    let count = t.categories.len()
-    let (_, x0, x1) = seen.grid[0]
-    let half = (x1 - x0) / std.num.max(count, 1).to_f64() / 2.0
     // Size of each value, and how far its bar reaches.
     let sizes: Vec<(f64, f64)> = []
     let thin: u64 = 0
     for i in 0..t.values.len() {
         let v = t.values[i]
         let m = seen.bars[i]
-        let mid = middle(seen, count, v.category)
+        if v.category >= cells.len() { a.add(.Bars, "bar $i has no place along x"); return }
+        let (mid, half) = cells[v.category]
         if m.at.x < mid - half - SLACK || m.at.right() > mid + half + SLACK { a.add(.Bars, "bar $i is not in its own category") }
         // Bars side by side are centred together, and a stack by itself.
         let off = if slots > 1 { (v.series.to_f64() - (slots - 1).to_f64() / 2.0) * m.at.w } else { 0.0 }
@@ -272,7 +300,7 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, s
         let want = std.f64.max(std.f64.abs(v.value) / axis.each, LEAST)
         if std.f64.abs(far - want) > SLACK || std.f64.abs(back) > SLACK { a.add(.Bars, "bar $i reaches $far px from zero, not $want") }
     }
-    if thin > 0 && !noted(notes, "$thin part") { a.add(.Bars, "$thin parts are too thin to see, with no note") }
+    if thin > 0 && !noted(notes, "$thin part") && !noted(notes, "$thin step") { a.add(.Bars, "$thin parts are too thin to see, with no note") }
     sizes.sort_by { (p: (f64, f64), q: (f64, f64)) -> Ordering => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } }
     for i in 1..std.num.max(sizes.len(), 1) {
         if sizes[i].0 > sizes[i - 1].0 && sizes[i].1 < sizes[i - 1].1 - SLACK { a.add(.Order, "${sizes[i].0} has a shorter bar than ${sizes[i - 1].0}") }
@@ -280,7 +308,7 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, s
 }
 
 /// The share of the height between the highest and lowest end of any bar. None if all are zero.
-pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Error } { share_of(c.form, data.group(c)?, s, read(s)) }
+pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Error } { share_of(c.form, data.table(c)?, s, read(s)) }
 
 priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> Option<f64> {
     let any = false

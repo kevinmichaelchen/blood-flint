@@ -21,7 +21,7 @@ priv fn read_along(mut a: Auditor, l: data.Labels, seen: Seen, notes: Vec<str>) 
 }
 
 /// Where the axis puts each category. None if it cannot be told from the labels.
-priv fn places(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) -> Vec<Option<f64>> {
+fn places(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) -> Vec<Option<f64>> {
     let out: Vec<Option<f64>> = []
     let all: Vec<f64> = []
     match t.categories {
@@ -79,6 +79,36 @@ priv fn plot_area(seen: Seen) -> scene.Rect {
     let (floor, x0, x1) = seen.grid[0]
     let roof = seen.grid[seen.grid.len() - 1].0
     scene.Rect { x: x0, y: roof, w: x1 - x0, h: floor - roof }
+}
+
+/// Counts the rows of each bin again, straight from the spec.
+fn check_bins(mut a: Auditor, c: spec.Chart, t: data.Table) {
+    let .Numbers { values, .. } = t.categories else { a.add(.Bars, "the bins have no edges"); return }
+    let drawn = Vec.filled<f64>(values.len(), 0.0)
+    for v in t.values { drawn[v.category] += v.value }
+    for i in 1..values.len() {
+        let n: u64 = 0
+        for cell in c.x.cells { if cell is .Number(x) && x >= values[i - 1] && (x < values[i] || (x == values[i] && i + 1 == values.len())) { n += 1 } }
+        if n.to_f64() != drawn[i - 1] { a.add(.Bars, "the bin from ${values[i - 1]} holds $n rows, not ${drawn[i - 1]}") }
+    }
+    let (all, held) = (0u64, 0.0f64)
+    for cell in c.x.cells { if cell is .Number(_) { all += 1 } }
+    for d in drawn { held += d }
+    if held != all.to_f64() { a.add(.Bars, "the bins hold $held of $all rows") }
+}
+
+/// Checks what sets a waterfall apart: which bars are totals, and the lines between bars.
+fn check_steps(mut a: Auditor, t: data.Table, bars: Vec<Ends>, seen: Seen, axis: Axis) {
+    if seen.bars.len() != bars.len() || seen.links.len() + 1 != std.num.max(bars.len(), 1) { a.add(.Bars, "${bars.len()} steps but ${seen.links.len()} lines between them"); return }
+    let sum = 0.0
+    for i in 0..bars.len() {
+        let kind = if !bars[i].part { "Total" } else if t.values[i].value < 0.0 { "Decrease" } else { "Increase" }
+        if t.series[t.values[i].series] != kind { a.add(.Colour, "step $i is not shown as $kind") }
+        sum += t.values[i].value
+        if i + 1 == bars.len() { break }
+        let (y, x0, x1) = seen.links[i]
+        if std.f64.abs(y - axis.y_of(sum)) > SLACK || std.f64.abs(x0 - seen.bars[i].at.right()) > SLACK || std.f64.abs(x1 - seen.bars[i + 1].at.x) > SLACK { a.add(.Bars, "the line after step $i is in the wrong place") }
+    }
 }
 
 /// No text may be where lines and dots can go.

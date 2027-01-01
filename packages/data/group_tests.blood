@@ -110,3 +110,31 @@ test "every table of up to 4 numbers keeps each row of a scatter plot as it is" 
         }
     }
 }
+
+test "every histogram of up to 4 numbers has round, equal bins that hold every row once" {
+    let at: [f64; 7] = [-1.0, 0.0, 0.1, 0.3, 0.7, 2.0, 1000.0]
+    for code in 0u64..4096 {
+        let c = spec.Chart { form: .Histogram, x: spec.Encoding { field: "x" }, y: spec.Encoding { aggregate: .Some(.Count) } }
+        let g = spec.Encoding { field: "g" }
+        let given: Vec<f64> = []
+        let rest = code
+        for i in 0..4 {
+            if rest % 8 < 7 { given.push(at[rest % 8]); c.x.cells.push(.Number(at[rest % 8])); g.cells.push(.Text("k${i % 2}")) }
+            rest /= 8
+        }
+        c.rows = given.len()
+        c.group = .Some(g.clone())
+        let t = table(c)?
+        let .Numbers { values: edges, .. } = t.categories else { assert false; return }
+        if given.is_empty() { assert edges.is_empty() && t.values.is_empty(); continue }
+        assert edges.len() >= 2 && edges.len() <= 13
+        for i in 2..edges.len() { assert std.f64.abs(edges[i] - 2.0 * edges[i - 1] + edges[i - 2]) < 1.0e-9 }
+        for b in 1..edges.len() { for s in 0..t.series.len() {
+            let want: u64 = 0
+            for i in 0..given.len() { if g.cells[i] == .Text(t.series[s].clone()) && given[i] >= edges[b - 1] && (given[i] < edges[b] || (b + 1 == edges.len() && given[i] == edges[b])) { want += 1 } }
+            let got = 0.0
+            for v in t.values { if v.category == b - 1 && v.series == s { got += v.value } }
+            assert got == want.to_f64()
+        } }
+    }
+}

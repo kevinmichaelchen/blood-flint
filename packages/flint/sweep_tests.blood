@@ -60,7 +60,7 @@ priv fn picks(n: u64, most: u64) -> Vec<Vec<u64>> {
     out
 }
 
-priv const FORMS: [spec.Form; 5] = [.GroupedBar, .Bar, .StackedBar, .Line, .Scatter]
+priv const FORMS: [spec.Form; 6] = [.GroupedBar, .Bar, .StackedBar, .Line, .Scatter, .Waterfall]
 
 priv const NAMES: [str; 10] = [
     "a", "a ", "(missing)", "Manufacturing transportation", "-", "", "Supercalifragilisticexpialidocious-and-more", "日本語の長い名前です、とても長い",
@@ -89,6 +89,7 @@ priv fn try_values(form: spec.Form, cats: u64, keys: u64, dated: bool = false) -
         }
         let c = chart(rows, keys > 1, dated, 320.0)
         c.form = form
+        if form == .Waterfall { c.group = .None }
         t.try_chart(c)?
     }
     t
@@ -233,6 +234,8 @@ test "every number of categories to 60 and series to 12, at 4 widths" {
         } }
         let c = chart(rows, keys > 0, dated, width)
         c.form = form
+        // A waterfall has no series of its own.
+        if form == .Waterfall { c.group = .None }
         t.try_chart(c)?
     } } } } }
     assert t.broken(19_000) == ""
@@ -248,6 +251,54 @@ test "every range of values from 1 to 99 times a power of ten, at 4 heights" {
         t.try_chart(c)?
     } } } }
     assert t.broken(28_000) == ""
+}
+
+test "every waterfall of up to 6 steps from 7 sizes" {
+    let t = tally()
+    for steps in 1u64..=6 {
+        let total: u64 = 1
+        for _ in 0..steps { total *= 7 }
+        for code in 0..total {
+            let rows: Vec<(str, str, spec.Cell)> = []
+            let rest = code
+            for i in 0..steps { rows.push(("s$i", "", .Number([0.0f64, 5.0, -5.0, 0.02, 10.0, -15.0, 9.96][rest % 7]))); rest /= 7 }
+            let c = chart(rows, false, false, 320.0)
+            c.form = .Waterfall
+            t.try_chart(c)?
+        }
+    }
+    assert t.broken(137_000) == ""
+}
+
+priv fn histogram(values: Vec<f64>, series: u64, width: f64) -> spec.Chart {
+    let x = spec.Encoding { field: "x", title: "Size", kind: .Some(.Measure) }
+    let g = spec.Encoding { field: "g", title: "Kind" }
+    for i in 0..values.len() { x.cells.push(number_or_gap(values[i])); g.cells.push(.Text("k${i % std.num.max(series, 1)}")) }
+    spec.Chart { form: .Histogram, x, y: spec.Encoding { title: "Count", aggregate: .Some(.Count) }, group: if series > 0 { .Some(g) } else { .None }, rows: values.len(), width, max_width: .Some(width) }
+}
+
+test "every histogram of up to 4 numbers from 12" {
+    let t = tally()
+    let at: [f64; 12] = [-7.0, -0.3, 0.0, 0.1, 0.3, 1.0, 1.0000000001, 3.0, 10.0, 99.0, 0.7, 1000.0]
+    for series in [0u64, 2] { for width in [160.0f64, 400.0] { for code in 0u64..28_561 {
+        let values: Vec<f64> = []
+        let rest = code
+        // The last stands for no row.
+        for _ in 0..4 { if rest % 13 < 12 { values.push(at[rest % 13]) }; rest /= 13 }
+        t.try_chart(histogram(values, series, width))?
+    } } }
+    assert t.broken(114_000) == ""
+}
+
+test "histograms of numbers of any size and offset" {
+    let t = tally()
+    for width in [160.0f64, 300.0, 900.0] { for power in 0u64..=40 { for first in [-7.0f64, 0.0, 3.0, 1000.0, 1.0e8] { for span in 1u64..=40 {
+        let size = std.f64.pow(10.0, power.to_f64() - 20.0)
+        let values: Vec<f64> = []
+        for i in 0u64..30 { values.push((first + span.to_f64() * (i * i % 30).to_f64() / 29.0) * size) }
+        t.try_chart(histogram(values, 3, width))?
+    } } } }
+    assert t.broken(24_000) == ""
 }
 
 priv fn number_or_gap(v: f64) -> spec.Cell { if v == 99.0 { .Missing } else { .Number(v) } }

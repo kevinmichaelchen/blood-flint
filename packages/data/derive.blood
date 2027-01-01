@@ -1,0 +1,95 @@
+/// Tables that a chart type works out from the rows, where it does not draw them as they are.
+namespace data
+
+/// The table a chart draws.
+pub fn table(c: spec.Chart) -> Table fails { spec.Error } {
+    match c.form {
+        .Histogram => bins(c)?,
+        .Waterfall => steps(group(c)?),
+        _ => group(c)?,
+    }
+}
+
+/// No more bins than this. Fewer, wider bins hide less of the shape than many that hold little.
+priv const MOST_BINS: u64 = 10
+
+/// Counts the rows in equal bins with round edges. The categories are the edges, one more than
+/// there are bins, and a value's category is the edge its bin starts from. A bin holds its first
+/// edge, and only the last bin its second one too.
+priv fn bins(c: spec.Chart) -> Table fails { spec.Error } {
+    if c.x.kind is .Some(.Name) | .Some(.Date) { fail .Unsupported { names: ["a histogram of names or dates (chart_spec.encodings.x must be a measure)"] } }
+    let numbers: Vec<(f64, u64)> = []
+    let lost: u64 = 0
+    for i in 0..c.x.cells.len() {
+        match c.x.cells[i] {
+            .Number(n) => numbers.push((n + 0.0, i)),
+            .Missing => lost += 1,
+            .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${c.x.field} is not a number." },
+        }
+    }
+    let of = Vec.filled<u64>(c.rows, 0)
+    let series: Vec<str> = []
+    if c.group is .Some(g) {
+        let (ids, names) = number_names(g.cells)
+        of = ids
+        series = names
+    }
+    let notes: Vec<str> = []
+    if lost > 0 { notes.push("${rows_are(lost)} without a value for ${c.x.field} ${if lost == 1 { "is" } else { "are" }} left out.") }
+    if numbers.is_empty() { return Table { categories: .Numbers { values: [], missing: false }, series, values: [], gaps: [], notes } }
+
+    let (low, high) = (numbers[0].0, numbers[0].0)
+    for (n, _) in numbers { low = std.f64.min(low, n); high = std.f64.max(high, n) }
+    let edges = bin_edges(low, high)
+    let width = std.num.max(series.len(), 1)
+    let counts = Vec.filled<u64>((edges.len() - 1) * width, 0)
+    for (n, row) in numbers {
+        // The bin of the last edge at or below the number.
+        let b: u64 = 0
+        while b + 2 < edges.len() && edges[b + 1] <= n { b += 1 }
+        counts[b * width + of[row]] += 1
+    }
+    let values: Vec<Value> = []
+    for i in 0..counts.len() { if counts[i] > 0 { values.push(Value { category: i / width, series: i % width, value: counts[i].to_f64() }) } }
+    Table { categories: .Numbers { values: edges, missing: false }, series, values, gaps: [], notes }
+}
+
+/// At least two round edges around the values.
+priv fn bin_edges(low: f64, high: f64) -> Vec<f64> {
+    let top = std.f64.max(std.f64.abs(low), std.f64.abs(high))
+    // Values that are all the same get one bin, a tenth or so of their own size.
+    let span = if high - low > 1.0e-9 * top { high - low } else if top > 0.0 { top } else { 1.0 }
+    let step = step_for(span, MOST_BINS)
+    let size = step.times(1)
+    let from = std.f64.floor(low / size + 1.0e-9).to_i64()
+    if step.times(from) > low { from -= 1 }
+    let to = std.num.max(std.f64.ceil(high / size - 1.0e-9).to_i64(), from + 1)
+    if step.times(to) < high { to += 1 }
+    let edges: Vec<f64> = []
+    for i in from..=to { edges.push(step.times(i)) }
+    edges
+}
+
+pub const TOTAL: u64 = 0
+pub const DECREASE: u64 = 1
+pub const INCREASE: u64 = 2
+
+/// How far the last step of a waterfall may be from the sum of the others and still be their
+/// total, as a share of that sum. Totals in reports are often rounded.
+pub const ROUNDED: f64 = 0.005
+
+/// Sorts the values of a waterfall into totals and changes. The first is where it starts. The
+/// last is a total if it is the sum of all before it, and another change if not.
+priv fn steps(move t: Table) -> Table {
+    t.series = ["Total", "Decrease", "Increase"]
+    let sum = 0.0
+    let last = t.values.len()
+    for i in 0..last {
+        let v = t.values[i]
+        let ends = i > 0 && i + 1 == last && std.f64.abs(v.value - sum) <= ROUNDED * std.f64.abs(sum)
+        t.values[i].series = if i == 0 || ends { TOTAL } else if v.value < 0.0 { DECREASE } else { INCREASE }
+        if ends { t.notes.push("The last bar is drawn as a total, as it matches the sum of the others.") }
+        sum += v.value
+    }
+    t
+}

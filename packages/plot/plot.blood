@@ -27,6 +27,8 @@ pub struct Request {
     pub whole: bool = false
     /// Dates and numbers are as far apart as they really are, not in equal bands.
     pub spaced: bool = false
+    /// For bins: labels along x are no closer together than the edges are.
+    pub edges: bool = false
     /// How many bars stand side by side in each category.
     pub lanes: u64 = 1
     pub width: f64
@@ -205,7 +207,7 @@ priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M)
     let left = k.pad + widest(guessed.labels, k.label, m) + 8.0
     let band = scale.Band { start: left, width: width - left - k.pad, count: r.categories.len() }
 
-    let choices = label_choices(r.categories, along_of(r, band), band, width, k, m)
+    let choices = label_choices(r.categories, along_of(r, band), r.edges, band, width, k, m)
     let pick: u64 = 0
     let least = std.f64.INFINITY
     let (y, plot, height) = (copy_linear(guessed), 0.0f64, 0.0f64)

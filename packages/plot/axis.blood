@@ -74,8 +74,8 @@ priv fn upright_labels<M: scene.Measure>(names: Vec<str>, band: scale.Band, widt
 }
 
 /// Every way to label the categories that is worth trying. There is always at least one.
-priv fn label_choices<M: scene.Measure>(categories: data.Labels, along: Option<scale.Along>, band: scale.Band, width: f64, k: Look, m: M) -> Vec<Below> {
-    if along is .Some(t) { return [stop_labels(along_stops(categories, t), categories.placed(), band, width, ALONG_APART, k, m)] }
+priv fn label_choices<M: scene.Measure>(categories: data.Labels, along: Option<scale.Along>, edges: bool, band: scale.Band, width: f64, k: Look, m: M) -> Vec<Below> {
+    if along is .Some(t) { return [stop_labels(along_stops(categories, t, edges), categories.placed(), band, width, ALONG_APART, k, m)] }
     match categories {
         .Dates { moments, undated } => {
             [stop_labels(band_stops(moments, undated, band), moments.len(), band, width, APART, k, m)]
@@ -120,10 +120,11 @@ priv const NARROWEST: f64 = 25.0
 
 /// Round times or numbers, then a last choice of two labels: the ends of the data, or two round
 /// numbers, as exact ones can be very long.
-priv fn along_stops(l: data.Labels, t: scale.Along) -> Vec<Vec<Stop>> {
+priv fn along_stops(l: data.Labels, t: scale.Along, edges: bool) -> Vec<Vec<Stop>> {
     let out: Vec<Vec<Stop>> = []
     if l.placed() == 0 { return out }
     let most = std.num.max((t.width / NARROWEST).to_u64(), 2)
+    if edges { most = std.num.min(most, l.placed()) }
     let last = l.placed() - 1
     let ends: Vec<Stop> = []
     match l {

@@ -5,6 +5,8 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     match c.form {
         .GroupedBar => draw_spans(c, grouped, m)?,
         .Bar => draw_spans(c, plain, m)?,
+        .Histogram => draw_spans(c, histogram, m)?,
+        .Waterfall => draw_spans(c, waterfall, m)?,
         // `flint` sends no other form here.
         _ => draw_spans(c, stacked, m)?,
     }
@@ -20,6 +22,23 @@ priv fn grouped(t: data.Table) -> Form {
 priv fn plain(t: data.Table) -> Form { Form { kind: "plain-bar", name: "Bar chart", slots: 1, spans: stack(t.values) } }
 
 priv fn stacked(t: data.Table) -> Form { Form { kind: "stacked-bar", name: "Stacked bar chart", slots: 1, spans: stack(t.values) } }
+
+/// The table already holds bins and their counts.
+priv fn histogram(t: data.Table) -> Form { Form { kind: "histogram", name: "Histogram", slots: 1, spans: stack(t.values), bins: true } }
+
+/// Each change starts where the one before ended, and a total starts from zero.
+priv fn waterfall(t: data.Table) -> Form {
+    let spans: Vec<Span> = []
+    let levels: Vec<f64> = []
+    let sum = 0.0
+    for v in t.values {
+        let from = if v.series == data.TOTAL { 0.0 } else { sum }
+        spans.push(Span { category: v.category, series: v.series, slot: 0, from, to: from + v.value, stacked: v.series != data.TOTAL })
+        sum += v.value
+        levels.push(sum)
+    }
+    Form { kind: "waterfall", name: "Waterfall chart", slots: 1, spans, levels, part: "step", whole: "waterfall" }
+}
 
 /// Puts the values of each category on top of each other, and negative ones below zero. A
 /// category with one value is an ordinary bar, as is the first zero where there is nothing else.
