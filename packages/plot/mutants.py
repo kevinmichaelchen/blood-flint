@@ -14,4 +14,5 @@ MUTANTS = [
     ("side.blood", "filled < width * LEAST_SHARE || ", ""),
     ("side.blood", " || h < all * LEAST_SHARE", ""),
     ("side.blood", "cost += TOO_HIGH + all - limit", "cost += 0.0"),
+    ("side.blood", "if fits { 0.0 } else { TOO_HIGH } + squashed", "squashed"),
 ]

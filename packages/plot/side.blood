@@ -83,7 +83,8 @@ priv fn best_foot<M: scene.Measure>(r: Request, k: Look, left: f64, width: f64, 
             if !fits && !(turned && n == 1) { continue }
             let share = side_used(r, y)
             let few = if last > 0 && last < 4 { 2.0 * (4 - last).to_f64() } else { 0.0 }
-            let cost = squashed(w * share, want) + few + 6.0 * (1.0 - share) + if turned { TURNED } else { 0.0 }
+            // Labels over each other are the last resort, after every smaller text.
+            let cost = if fits { 0.0 } else { TOO_HIGH } + squashed(w * share, want) + few + 6.0 * (1.0 - share) + if turned { TURNED } else { 0.0 }
             if cost >= least { continue }
             least = cost
             best = .Some(Foot { height: if turned { widest(y.labels, k.label, m) } else { k.line() }, y, turned, left: from, right, cost })
