@@ -17,6 +17,10 @@ pub enum Promise {
     /// the axis. A line breaks only where a row has no value. A note counts the values without a
     /// date, and the lines that others cover.
     Lines
+    /// At every place along x, each series of an area chart is as thick as its value there, and rests
+    /// on those before it on the same side of zero. Nothing is drawn beside a row without a value.
+    /// Notes count the values estimated between two others, and areas too thin to see.
+    Areas
     /// Every row of a scatter plot is a dot at its own values, and all dots are the same size. A
     /// note counts the rows without a place, and those with the same values as another.
     Points
@@ -32,7 +36,7 @@ pub enum Promise {
     Readable
 }
 
-pub const PROMISES: [Promise; 11] = [.Clear, .Size, .Axis, .Bars, .Lines, .Points, .Order, .Names, .Distinct, .Colour, .Readable]
+pub const PROMISES: [Promise; 12] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Order, .Names, .Distinct, .Colour, .Readable]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -134,6 +138,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
     let along = is_along(c.form, t)
     if check_axis(mut a, c.form, ends(c.form, t), seen) is .Some(axis) {
         if c.form == .Line { check_lines(mut a, t, seen, axis, notes) }
+        else if c.form == .Area { check_areas(mut a, t, seen, axis, notes) }
         else if c.form == .Scatter { check_points(mut a, t, seen, axis, notes) }
         else {
             check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, cells_of(mut a, t, seen, notes), seen, axis, notes)
@@ -167,7 +172,7 @@ fn Axis.y_of(x: Axis, v: f64) -> f64 { if x.each > 0.0 { x.bottom - (v - x.low) 
 struct Ends { from: f64, to: f64, part: bool }
 
 /// Whether the chart keeps the distances between its dates or numbers.
-priv fn is_along(form: spec.Form, t: data.Table) -> bool { form is .Line | .Scatter | .Histogram && !(t.categories is .Names(_)) }
+priv fn is_along(form: spec.Form, t: data.Table) -> bool { form is .Line | .Area | .Scatter | .Histogram && !(t.categories is .Names(_)) }
 
 /// Whether the chart has to leave this value out, as it has no date or number.
 priv fn is_lost(form: spec.Form, t: data.Table, v: data.Value) -> bool { is_along(form, t) && v.category >= t.categories.placed() }
@@ -246,13 +251,6 @@ priv fn cells_of(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) -> 
     let out: Vec<(f64, f64)> = []
     if t.categories is .Numbers { .. } {
         let at = places(mut a, t, seen, notes)
-        // Without two labels nothing says where the edges are, but they are still evenly spread.
-        if noted(notes, "place on the x axis has") {
-            let (_, x0, x1) = seen.grid[0]
-            let n = (at.len() - 1).to_f64()
-            for i in 1..at.len() { out.push((x0 + 8.0 + (x1 - x0 - 16.0) * (i.to_f64() - 0.5) / n, (x1 - x0 - 16.0) / n / 2.0)) }
-            return out
-        }
         for i in 1..std.num.max(at.len(), 1) { if at[i - 1] is .Some(x0) && at[i] is .Some(x1) { out.push(((x0 + x1) / 2.0, (x1 - x0) / 2.0)) } }
         return out
     }
@@ -317,6 +315,10 @@ priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> 
     let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
     for b in seen.bars { top = std.f64.min(top, b.at.y); bottom = std.f64.max(bottom, b.at.bottom()) }
     for d in seen.dots { let y = d.at.y + d.at.h / 2.0; top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) }
+    for l in seen.areas {
+        for part in l.parts { for (_, y) in part { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } }
+        for b in l.boxes { top = std.f64.min(top, b.y); bottom = std.f64.max(bottom, b.bottom()) }
+    }
     for l in seen.lines { for part in l.parts { for (_, y) in part { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } } }
     // A line is read by its distance from zero, as a bar is.
     for i in 0..seen.ticks.len() { if seen.bars.is_empty() && seen.ticks[i].text == "0" { top = std.f64.min(top, seen.grid[i].0); bottom = std.f64.max(bottom, seen.grid[i].0) } }
@@ -408,6 +410,9 @@ priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
         if !noted(notes, "share one") { a.add(.Colour, "series share colours, with no note") }
     } else {
         for i in 0..t.series.len() { for j in 0..i { if seen.swatches[i].paint == seen.swatches[j].paint { a.add(.Colour, "series $j and $i have the same colour") } } }
+    }
+    for l in seen.areas {
+        for i in 0..t.series.len() { if t.series[i] == l.name && l.paint != seen.swatches[i].paint { a.add(.Colour, "the area ${l.name} has the wrong colour") } }
     }
     for l in seen.lines {
         for i in 0..t.series.len() { if t.series[i] == l.name && l.paint != seen.swatches[i].paint { a.add(.Colour, "the line ${l.name} has the wrong colour") } }

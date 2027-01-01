@@ -15,6 +15,10 @@ pub struct Mark { pub at: scene.Rect, pub paint: scene.Paint }
 /// A line as drawn: its name, its colour, and each unbroken part. A dot is a part of one point.
 pub struct Trace { pub name: str, pub paint: scene.Paint, pub parts: Vec<Vec<(f64, f64)>> }
 
+/// A filled shape as drawn: its name, its colour, the corners of each part and, for values that
+/// stand alone, the boxes.
+pub struct Area { pub name: str, pub paint: scene.Paint, pub parts: Vec<Vec<(f64, f64)>>, pub boxes: Vec<scene.Rect> }
+
 pub struct Seen {
     pub ticks: Vec<Words> = []
     pub names: Vec<Words> = []
@@ -27,6 +31,7 @@ pub struct Seen {
     pub links: Vec<(f64, f64, f64)> = []
     /// The dots that stand alone, each in a box of its size.
     pub dots: Vec<Mark> = []
+    pub areas: Vec<Area> = []
     /// Where each small line under an axis of time or numbers is.
     pub marks: Vec<f64> = []
     /// Height and ends of each grid line.
@@ -42,6 +47,7 @@ pub fn read(s: scene.Scene) -> Seen {
         match s.items[i] {
             .Open(g) => {
                 open.push(g.class.clone())
+                if g.class == "area" { seen.areas.push(Area { name: g.id.clone(), paint: .None, parts: [], boxes: [] }) }
                 if g.class == "line" { seen.lines.push(Trace { name: g.id.clone(), paint: .None, parts: [] }) }
                 if g.role != .Label { continue }
                 let .Some(at) = g.bounds else { continue }
@@ -67,6 +73,7 @@ pub fn read(s: scene.Scene) -> Seen {
                 if open.is_empty() { continue }
                 match shape.geom {
                     .Box { rect, .. } => {
+                        if open[open.len() - 1] == "area" { let n = seen.areas.len() - 1; seen.areas[n].paint = shape.fill; seen.areas[n].boxes.push(rect) }
                         if open[open.len() - 1] == "bar" { seen.bars.push(Mark { at: rect, paint: shape.fill }) }
                         if open[open.len() - 1] == "legend" { seen.swatches.push(Mark { at: rect, paint: shape.fill }) }
                     }
@@ -76,6 +83,13 @@ pub fn read(s: scene.Scene) -> Seen {
                         }
                         if open[open.len() - 1] == "links" && segs.len() == 2 && segs[0] is .Move { x: x0, y } && segs[1] is .Line { x: x1, .. } { seen.links.push((y, x0, x1)) }
                         if open[open.len() - 1] == "x-tick" && segs.len() == 2 && segs[0] is .Move { x, .. } { seen.marks.push(x) }
+                        if open[open.len() - 1] == "area" {
+                            let n = seen.areas.len() - 1
+                            let corners: Vec<(f64, f64)> = []
+                            for g in segs { match g { .Move { x, y } => corners.push((x, y)), .Line { x, y } => corners.push((x, y)), _ => {} } }
+                            seen.areas[n].paint = shape.fill
+                            seen.areas[n].parts.push(move corners)
+                        }
                         // A thinner line could be missed.
                         if open[open.len() - 1] == "line" && shape.width >= 1.5 { seen.lines[seen.lines.len() - 1].follow(segs, shape.stroke) }
                     }

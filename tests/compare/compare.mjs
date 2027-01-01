@@ -47,8 +47,8 @@ function measure() {
       return { text: t.textContent, l: b.left + dx, r: b.right - dx, t: b.top + dy, b: b.bottom - dy, mid: (b.top + b.bottom) / 2, el: t };
     });
     const bars = [...svg.querySelectorAll('path[aria-roledescription=bar], .pele-bar rect')].map((e) => e.getBoundingClientRect());
-    // The corners of each line, where they are on the screen.
-    const corners = [...svg.querySelectorAll('path[aria-roledescription="line mark"], .pele-line path')].flatMap((e) => {
+    // The corners of each line and area, where they are on the screen.
+    const corners = [...svg.querySelectorAll('path[aria-roledescription="line mark"], path[aria-roledescription="area mark"], .pele-line path, .pele-area path')].flatMap((e) => {
       const at = e.getScreenCTM();
       return [...e.getAttribute('d').matchAll(/[ML]\s*(-?[\d.e-]+)[ ,]+(-?[\d.e-]+)/g)].map((m) => new DOMPoint(+m[1], +m[2]).matrixTransform(at).y);
     });
@@ -85,7 +85,7 @@ for (const d of drawings) {
   const m = measured.find((r) => r.id === `${d.name}.${d.tool}`);
   console.log(`\n${d.name} — ${d.tool}${d.said ? `\n  said: ${d.said}` : ''}`);
   if (!m) { console.log('  no drawing'); continue; }
-  console.log(`  ${m.width}×${m.height}, ${m.dots ? `${m.dots} dots` : m.corners ? `${m.corners} points on lines` : `${m.bars} bars`}, ticks ${m.ticks.join(' ')}`);
+  console.log(`  ${m.width}×${m.height}, ${m.dots ? `${m.dots} dots` : m.corners ? `${m.corners} corners of lines or areas` : `${m.bars} bars`}, ticks ${m.ticks.join(' ')}`);
   for (const [what, list] of [['overlaps', m.overlaps], ['outside the drawing', m.clipped], ['cut short', m.cut]]) if (list.length) console.log(`  ${what}: ${list.length}: ${list.slice(0, 4).join(' | ')}`);
   if (m.beyond) console.log(`  bars past the end of the axis: ${m.beyond}`);
 }

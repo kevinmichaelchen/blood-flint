@@ -189,3 +189,23 @@ test "a broken waterfall or histogram is caught" {
         assert caught(h, edit(h, class, nth, how), h.notes, by)?
     }
 }
+
+test "a broken area is caught" {
+    let d = drawn(areas("${at(1, "a", "3")},${at(3, "a", "-2")},${at(4, "a", "1")},${at(5, "a", "null")},${at(7, "a", "2")},${at(1, "b", "2")},${at(2, "b", "1")},${at(4, "b", "null")},${at(7, "b", "1")},${at(1, "c", "1")},${at(7, "c", "4")},${at(1, "e", "0")},${at(7, "e", "0")},{\"g\":\"a\",\"v\":9}"))?
+    assert check(d)?.is_empty() && d.notes.len() == 4
+    let mutants: Vec<(str, u64, Edit, audit.Promise)> = [
+        ("area", 0, .Shift(0.0, 1.0), .Areas), ("area", 0, .Shift(1.0, 0.0), .Areas), ("area", 2, .Shift(0.0, -0.1), .Areas), ("area", 2, .Shift(-0.1, 0.0), .Areas),
+        ("area", 1, .Drop, .Areas), ("area", 3, .Drop, .Areas), ("area", 1, .Taller(1.0), .Areas), ("area", 2, .Shift(0.0, 500.0), .Areas),
+        ("area", 0, .Paint(1), .Colour), ("area", 2, .Paint(7), .Colour), ("x-tick", 0, .Shift(3.0, 0.0), .Areas), ("y-label", 0, .Say("−9"), .Axis),
+    ]
+    for (class, nth, how, by) in mutants {
+        let hit = caught(d, edit(d, class, nth, how), d.notes, by)?
+        assert if hit { "" } else { "$class $nth breaks $by but is not caught" } == ""
+    }
+    // All but the first note, which the line chart covers, say something only an area chart has to.
+    for k in 1..d.notes.len() {
+        let notes: Vec<str> = []
+        for i in 0..d.notes.len() { if i != k { notes.push(d.notes[i].clone()) } }
+        assert caught(d, d.scene, notes, .Areas)?
+    }
+}

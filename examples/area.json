@@ -1,0 +1,289 @@
+{
+ "data": {
+  "values": [
+   {
+    "month": "2025-01-01",
+    "output": 400,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-01-01",
+    "output": 40,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-01-01",
+    "output": 220,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-02-01",
+    "output": 389,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-02-01",
+    "output": 60,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-02-01",
+    "output": 241,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-03-01",
+    "output": 357,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-03-01",
+    "output": 108,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-03-01",
+    "output": 257,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-04-01",
+    "output": 313,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-04-01",
+    "output": 172,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-04-01",
+    "output": 263,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-05-01",
+    "output": 269,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-05-01",
+    "output": 236,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-05-01",
+    "output": 259,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-06-01",
+    "output": 237,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-06-01",
+    "output": 284,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-06-01",
+    "output": 245,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-07-01",
+    "output": 226,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-07-01",
+    "output": 304,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-07-01",
+    "output": 226,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-08-01",
+    "output": 239,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-08-01",
+    "output": 292,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-09-01",
+    "output": 273,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-09-01",
+    "output": 252,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-10-01",
+    "output": 319,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-10-01",
+    "output": 196,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-10-01",
+    "output": 189,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-11-01",
+    "output": 365,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-11-01",
+    "output": 140,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-11-01",
+    "output": 195,
+    "source": "Hydro"
+   },
+   {
+    "month": "2025-12-01",
+    "output": 399,
+    "source": "Wind"
+   },
+   {
+    "month": "2025-12-01",
+    "output": 100,
+    "source": "Solar"
+   },
+   {
+    "month": "2025-12-01",
+    "output": 211,
+    "source": "Hydro"
+   },
+   {
+    "month": "2026-01-01",
+    "output": 412,
+    "source": "Wind"
+   },
+   {
+    "month": "2026-01-01",
+    "output": 88,
+    "source": "Solar"
+   },
+   {
+    "month": "2026-01-01",
+    "output": 232,
+    "source": "Hydro"
+   },
+   {
+    "month": "2026-02-01",
+    "output": 401,
+    "source": "Wind"
+   },
+   {
+    "month": "2026-02-01",
+    "output": 108,
+    "source": "Solar"
+   },
+   {
+    "month": "2026-02-01",
+    "output": 253,
+    "source": "Hydro"
+   },
+   {
+    "month": "2026-03-01",
+    "output": 369,
+    "source": "Wind"
+   },
+   {
+    "month": "2026-03-01",
+    "output": 156,
+    "source": "Solar"
+   },
+   {
+    "month": "2026-03-01",
+    "output": 269,
+    "source": "Hydro"
+   },
+   {
+    "month": "2026-04-01",
+    "output": 325,
+    "source": "Wind"
+   },
+   {
+    "month": "2026-04-01",
+    "output": 220,
+    "source": "Solar"
+   },
+   {
+    "month": "2026-04-01",
+    "output": 275,
+    "source": "Hydro"
+   },
+   {
+    "month": "2026-05-01",
+    "output": 281,
+    "source": "Wind"
+   },
+   {
+    "month": "2026-05-01",
+    "output": 284,
+    "source": "Solar"
+   },
+   {
+    "month": "2026-05-01",
+    "output": 271,
+    "source": "Hydro"
+   },
+   {
+    "month": "2026-06-01",
+    "output": 249,
+    "source": "Wind"
+   },
+   {
+    "month": "2026-06-01",
+    "output": 332,
+    "source": "Solar"
+   },
+   {
+    "month": "2026-06-01",
+    "output": 257,
+    "source": "Hydro"
+   }
+  ]
+ },
+ "semantic_types": {
+  "month": "YearMonth",
+  "output": "Quantity",
+  "source": "Category"
+ },
+ "field_display_names": {
+  "month": "Month",
+  "output": "GWh",
+  "source": "Source"
+ },
+ "chart_spec": {
+  "chartType": "Area Chart",
+  "title": "Electricity from three sources",
+  "encodings": {
+   "x": "month",
+   "y": "output",
+   "color": "source"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 340
+  }
+ }
+}

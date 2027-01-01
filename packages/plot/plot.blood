@@ -73,13 +73,11 @@ priv fn along_of(r: Request, band: scale.Band) -> Option<scale.Along> {
 }
 
 /// Where category `i` of `l` is.
-pub fn Plot.x_at(p: Plot, l: data.Labels, i: u64) -> f64 {
-    let .Some(a) = p.along else { return p.band.middle(i) }
-    match l {
-        .Dates { moments, .. } => a.place(moments[i].seconds.to_f64()),
-        .Numbers { values, .. } => a.place(values[i]),
-        .Names(_) => p.band.middle(i),
-    }
+pub fn Plot.x_at(p: Plot, l: data.Labels, i: u64) -> f64 { p.x_of(l.position(i)) }
+
+/// The same for any position along the axis, such as one between two categories.
+pub fn Plot.x_of(p: Plot, at: f64) -> f64 {
+    if p.along is .Some(a) { a.place(at) } else { p.band.start + (at + 0.5) * p.band.part() }
 }
 
 /// Wide enough for the bars and for names that are easy to read, if the limits allow.
