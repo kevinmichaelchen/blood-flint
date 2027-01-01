@@ -82,3 +82,31 @@ test "a missing name joins rows that spell it out" {
     let (ids, names) = number_names([.Text("(missing)"), .Missing, .Text("a"), .Text(""), .Text("  ")])
     assert ids == [0, 0, 1, 2, 2] && names == ["(missing)", "a", "(empty)"]
 }
+
+test "every table of up to 4 numbers keeps each row of a scatter plot as it is" {
+    // The last stands for a row without a number.
+    let at: [f64; 6] = [-2.0, -0.0, 0.0, 0.001, 0.002, 99.0]
+    for code in 0u64..1296 {
+        let c = spec.Chart { form: .Scatter, x: spec.Encoding { field: "x", kind: .Some(.Measure) }, y: spec.Encoding { field: "y" }, rows: 4 }
+        let rest = code
+        let given: Vec<f64> = []
+        for i in 0..4 {
+            let v = at[rest % 6]
+            rest /= 6
+            given.push(v)
+            c.x.cells.push(if v == 99.0 { .Missing } else { .Number(v) })
+            // The value says which row it came from.
+            c.y.cells.push(.Number((i % 3).to_f64()))
+        }
+        let t = group(c)?
+        let .Numbers { values, missing } = t.categories else { assert false; return }
+        assert t.values.len() == 4 && missing == given.contains(99.0)
+        for i in 1..std.num.max(values.len(), 1) { assert values[i] > values[i - 1] }
+        for i in 0..4 {
+            let (want, got) = (0u64, 0u64)
+            for j in 0..4 { if given[j] == given[i] && j % 3 == i % 3 { want += 1 } }
+            for v in t.values { if v.value == (i % 3).to_f64() && (if v.category < values.len() { values[v.category] } else { 99.0 }) == given[i] { got += 1 } }
+            assert want == got
+        }
+    }
+}

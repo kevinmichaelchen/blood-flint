@@ -1,0 +1,45 @@
+/// Scatter plots: a dot for each row.
+namespace point
+
+/// Smaller dots leave more to see where there are many.
+priv fn radius(n: u64) -> f64 { if n <= 300 { 3.5 } else if n <= 3_000 { 2.5 } else { 1.5 } }
+
+/// How many dots have exactly the values of another.
+priv fn repeats(values: Vec<data.Value>) -> u64 {
+    let all: Vec<(u64, f64)> = []
+    for v in values { all.push((v.category, v.value)) }
+    all.sort_by { (a: (u64, f64), b: (u64, f64)) -> Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal } }
+    let n: u64 = 0
+    for i in 1..std.num.max(all.len(), 1) { if all[i] == all[i - 1] { n += 1 } }
+    n
+}
+
+pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.group(c)?
+    plot.check_limits(t, "points", spec.MAX_ROWS)?
+    let kept: Vec<data.Value> = []
+    for v in t.values { if v.category < t.categories.placed() { kept.push(v) } }
+    let (low, high) = if kept.is_empty() { (0.0f64, 0.0f64) } else { (kept[0].value, kept[0].value) }
+    for v in kept { low = std.f64.min(low, v.value); high = std.f64.max(high, v.value) }
+    let (from, to) = scale.range(low, high)
+    let r = plot.request(c, t, "scatter-plot", from, to)
+    r.spaced = true
+    let p = plot.frame(r, m)
+    plot.describe(mut p, "Scatter plot", t, low, high)
+    plot.baseline(mut p)
+
+    let size = radius(kept.len())
+    p.scene.open(scene.Group { class: "points" })
+    for v in kept {
+        // A thin edge keeps dots apart where they touch.
+        p.scene.shape(scene.Shape { geom: .Ellipse { cx: p.x_at(t.categories, v.category), cy: p.y_at(v.value), rx: size, ry: size }, fill: .Series(v.series.to_u32()), stroke: if size > 2.0 { .Background } else { .None }, width: 0.5 })
+    }
+    p.scene.close()
+    if kept.is_empty() { plot.no_data(mut p, m) }
+
+    let notes = plot.all_notes(t, p)
+    plot.note_lost(mut notes, t.values.len() - kept.len())
+    let same = repeats(kept)
+    if same > 0 { notes.push("$same ${if same == 1 { "point lies" } else { "points lie" }} exactly on another.") }
+    (p.scene, notes)
+}

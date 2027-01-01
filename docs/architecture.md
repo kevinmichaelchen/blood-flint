@@ -12,10 +12,10 @@ It is for static charts in reports, docs and CI. It is not a full Flint replacem
 
 | # | Goal | Done when | So far |
 |---|---|---|---|
-| 1 | **No broken charts, by exhaustive check** | Every small chart up to a stated size, and random large ones, keep every promise below, and planted bugs are caught | Done for bars and lines |
+| 1 | **No broken charts, by exhaustive check** | Every small chart up to a stated size, and random large ones, keep every promise below, and planted bugs are caught | Done for bars, lines and dots |
 | 2 | **Flint's bugs are our tests** | Every layout bug in Flint's tracker is a property our charts pass | Not started |
 | 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Done for bars: the data gets 152 px of height there, and 151 in Flint |
-| 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 4 of 39: three bar types in 34 lines together, and lines in 81, with a new mark |
+| 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 5 of 39: three bar types in 34 lines together, lines in 80 and scatter plots in 36 |
 | 5 | **A million rows in under 100 ms** | Measured from spec to SVG | The limit is 100,000 rows |
 | 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | Not started |
 
@@ -29,23 +29,26 @@ These are targets, not claims, and goal 4 is the least certain. "No broken chart
 |---|---|
 | `Clear` | Text overlaps no text and no bar, and nothing leaves the drawing |
 | `Size` | The drawing keeps to its size limits, or a note says it could not |
-| `Axis` | Ticks are even, all different, include zero and span every value |
+| `Axis` | Ticks are even, all different, and span every value. One is zero, except in scatter plots, where only the place of a dot matters |
 | `Bars` | Every value has one bar or part of a stack, in its own place, as long as the axis says. A bar is at least 1 px. Parts of a stack keep their true size, and a note counts those under 1 px |
 | `Lines` | Every value is a point on its series' line, at its own height and its true place in time. A line breaks only where a row has no value. A value alone gets a dot. A note counts values without a date, and lines that others cover completely |
+| `Points` | Every row of a scatter plot is a dot at its own values, and all dots are the same size. A note counts rows without a place, and dots exactly on others |
 | `Order` | A larger value never has a shorter bar, among those that can be seen |
 | `Names` | Every name is shown in full beside what it names, or a note says it was not. Dates may be thinned to two or more without a note. On a time scale the labels are read back as dates, and every point has to agree with them |
 | `Distinct` | Different names never look the same |
 | `Colour` | A bar has its legend entry's colour. Two entries share one only if a note says so |
 | `Readable` | The data fills at least a quarter of the drawing's height, or a note says it does not. No text is under 10 px |
 
-Tests in `packages/flint/sweep_tests.blood` draw and check about 1,008,000 charts:
+Tests in `packages/flint/sweep_tests.blood` draw and check about 1,485,000 charts:
 
 - every pattern of 6 values and a gap in 3 categories × 2 series, grouped and stacked, and in ten smaller charts of every form
-- the same for lines over 3 uneven dates × 2 series, and over 5 uneven dates, where one of the values is a row without one
+- the same for lines and dots over 3 uneven dates × 2 series, and over 5 uneven dates, where one of the values is a row without one
+- every set of up to 3 points from 7 places and 7 heights, as dots and as lines, at 2 widths
+- numbers along x of 41 sizes, 5 offsets and 40 spans, as dots and as lines, at 3 widths
 - lines over spans of up to 360 seconds, minutes, days, months, quarters and years, at 5 widths
 - every choice of up to 3 categories and 2 series from 10 awkward names, at 4 widths, and of 3 or 4 series at 6 widths
-- every set of 10 dates of mixed precision, at 4 widths, as bars and as lines
-- every width from 160 to 1000 px and every height limit from 160 to 700, for 6 crowded charts, grouped, stacked and as lines
+- every set of 10 dates of mixed precision, at 4 widths, as bars, lines and dots
+- every width from 160 to 1000 px and every height limit from 160 to 700, for 6 crowded charts, grouped, stacked, as lines and as dots
 - every count up to 60 categories × 12 series, at 4 widths, in every form
 - every range from 1 to 99 times 24 powers of ten, at 4 heights
 
@@ -54,7 +57,7 @@ Tests in `packages/flint/sweep_tests.blood` draw and check about 1,008,000 chart
 What the promises do not cover yet:
 
 - **Everything that makes a chart easy to read.** Bars 1 px wide still pass, and so does a tangle of a hundred lines.
-- **Lines that partly cover each other.** Only one that is hidden from end to end gets a note.
+- **Lines and dots that partly cover each other.** Only a line hidden from end to end, or a dot exactly on another, gets a note.
 - **Real fonts.** Text widths come from `scene`'s Helvetica table, so a viewer's fallback font can differ.
 
 ## The layout search
@@ -76,7 +79,7 @@ With a height limit, charts that give the data less than a quarter of the height
 
 A chart type turns the grouped data into marks and says nothing about layout, axes, legends or text. `bar/span.blood` draws the first kind of mark, a span from one value to another in a slot of a category. `bar/bar.blood` holds the types, each a function from a table to spans.
 
-`line/line.blood` draws the second kind, a line through values in order. It puts dates on a time scale, where `bar` gives each an equal band, and it keeps zero on the value axis, as Flint does for the field types supported here. Two rules decide where a line goes:
+`line/line.blood` draws the second kind, a line through values in order. It puts dates on a time scale, where `bar` gives each an equal band, and it keeps zero on the value axis, as Flint does for the field types supported here. `line` and `point` put numbers on x in the same way as dates. Two rules decide where a line goes:
 
 - **A row with no value breaks the line.** Nothing is known there, and a line would claim otherwise.
 - **A date with no row does not.** Series are often measured at different times, and breaking every line at every other series' dates would leave only dots.
@@ -87,7 +90,7 @@ Flint's 39 types, by the mark they seem to need. This is a guess until each is b
 |---|---|---|
 | Span | Bar, Grouped Bar, Stacked Bar, Lollipop, Waterfall, Histogram, Bullet, Pyramid, Candlestick, Gantt, Bar Table | 3 of 11 |
 | Line and area | Line, Sparkline, Bump, Slope, Area, Streamgraph, Range Area, Density, Ridgeline, ECDF, Violin | 1 of 11 |
-| Point | Scatter, Regression, Connected Scatter, Ranged Dot, Strip, Boxplot, Marginal | 0 of 7 |
+| Point | Scatter, Regression, Connected Scatter, Ranged Dot, Strip, Boxplot, Marginal | 1 of 7 |
 | Slice and spoke | Pie, Donut, Rose, Radar | 0 of 4 |
 | Cell | Heatmap, Calendar Heatmap, Table, KPI Card | 0 of 4 |
 | Map | Map, Choropleth | 0 of 2. They need outlines of countries, which no other type does |
@@ -106,10 +109,11 @@ Some types need more than a mark. Gantt, Bullet and Bar Table run sideways, whic
 | `plot` | Axes, legend, titles, label fitting, plot area, and the check for overlapping text | First |
 | `bar` | Spans, and the chart types made of them: plain, grouped and stacked so far | First |
 | `line` | Lines through values in order | After bars |
+| `point` | A dot for each row | After lines |
 | `flint` | Picks the chart type, returns SVG | First |
 | `audit` | Checks a finished drawing against its data. Used by tests and `--check`, never to draw | With goal 1 |
 | `cli` | Command-line tool | First |
-| `theme`, `point`, `box`, `heatmap`, `web` | | Only if the first chart proves itself |
+| `theme`, `box`, `heatmap`, `web` | | Only if the first chart proves itself |
 
 `scene` comes from `packages/scene` in blood-pele, as a Git dependency pinned to a tag:
 

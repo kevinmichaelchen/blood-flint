@@ -7,7 +7,8 @@ pub enum Promise {
     Clear
     /// The drawing keeps to the size limits, or a note says it could not.
     Size
-    /// Ticks are evenly placed, all different, include zero and span every value.
+    /// Ticks are evenly placed, all different, and span every value. Except in scatter
+    /// plots, one is zero.
     Axis
     /// Every value has one bar or part of a stack, in its own place, as long as the axis says.
     /// Nothing else has one. A note counts the parts that are too thin to see.
@@ -16,6 +17,9 @@ pub enum Promise {
     /// the axis. A line breaks only where a row has no value. A note counts the values without a
     /// date, and the lines that others cover.
     Lines
+    /// Every row of a scatter plot is a dot at its own values, and all dots are the same size. A
+    /// note counts the rows without a place, and those with the same values as another.
+    Points
     /// A larger value never has a shorter bar, unless it is a part that a note calls too thin.
     Order
     /// Every name is shown in full beside what it names, or a note says it was not.
@@ -28,7 +32,7 @@ pub enum Promise {
     Readable
 }
 
-pub const PROMISES: [Promise; 10] = [.Clear, .Size, .Axis, .Bars, .Lines, .Order, .Names, .Distinct, .Colour, .Readable]
+pub const PROMISES: [Promise; 11] = [.Clear, .Size, .Axis, .Bars, .Lines, .Points, .Order, .Names, .Distinct, .Colour, .Readable]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -127,13 +131,14 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
         a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels")
         return a.faults
     }
-    let timed = c.form == .Line && t.categories is .Dates { .. }
-    if check_axis(mut a, ends(c.form, t), seen) is .Some(axis) {
+    let along = is_along(c.form, t)
+    if check_axis(mut a, c.form, ends(c.form, t), seen) is .Some(axis) {
         if c.form == .Line { check_lines(mut a, t, seen, axis, notes) }
+        else if c.form == .Scatter { check_points(mut a, t, seen, axis, notes) }
         else { check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, seen, axis, notes) }
     }
     check_readable(mut a, c.form, t, s, seen, notes)
-    if !timed { check_categories(mut a, t, seen, notes) }
+    if !along { check_categories(mut a, t, seen, notes) }
     check_keys(mut a, t, seen, notes)
     for (class, name) in [("title", c.title.clone()), ("x-title", c.x.title.clone()), ("y-title", c.y.title.clone())] {
         check_title(mut a, seen, class, name, notes)
@@ -148,23 +153,27 @@ priv fn check_size(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str
 
 /// What the printed axis says: the value at `y` is `zero - y` times `each`.
 @derive(Copy)
-priv struct Axis { zero: f64, each: f64, top: f64, bottom: f64 }
+struct Axis { zero: f64, each: f64, top: f64, bottom: f64, low: f64 }
+
+/// The height of `v`. Counted from the lowest tick, as zero can be far off.
+fn Axis.y_of(x: Axis, v: f64) -> f64 { if x.each > 0.0 { x.bottom - (v - x.low) / x.each } else { x.zero } }
 
 /// Where a bar should start and end, and whether it is one of several parts in a stack.
 @derive(Copy)
 priv struct Ends { from: f64, to: f64, part: bool }
 
-/// Whether a line chart has to leave this value out, as it has no date.
-fn is_undated(form: spec.Form, t: data.Table, v: data.Value) -> bool {
-    form == .Line && t.categories is .Dates { moments, .. } && v.category >= moments.len()
-}
+/// Whether the chart keeps the distances between its dates or numbers.
+priv fn is_along(form: spec.Form, t: data.Table) -> bool { form is .Line | .Scatter && !(t.categories is .Names(_)) }
+
+/// Whether the chart has to leave this value out, as it has no date or number.
+priv fn is_lost(form: spec.Form, t: data.Table, v: data.Value) -> bool { is_along(form, t) && v.category >= t.categories.placed() }
 
 /// Worked out for each value on its own, from the other values of its category.
 priv fn ends(form: spec.Form, t: data.Table) -> Vec<Ends> {
     let out: Vec<Ends> = []
     for i in 0..t.values.len() {
         let v = t.values[i]
-        if is_undated(form, t, v) { continue }
+        if is_lost(form, t, v) { continue }
         let e = Ends { from: 0.0, to: v.value, part: false }
         if form is .Bar | .StackedBar {
             // Values come by category and then series, so the rest of the stack is next to this.
@@ -184,29 +193,32 @@ priv fn ends(form: spec.Form, t: data.Table) -> Vec<Ends> {
     out
 }
 
-priv fn check_axis(mut a: Auditor, bars: Vec<Ends>, seen: Seen) -> Option<Axis> {
+priv fn check_axis(mut a: Auditor, form: spec.Form, bars: Vec<Ends>, seen: Seen) -> Option<Axis> {
     let values: Vec<f64> = []
-    let zero: Option<f64> = .None
+    let has_zero = false
     for i in 0..seen.ticks.len() {
         let w = seen.ticks[i]
         let y = seen.grid[i].0
         if std.f64.abs(w.at.y + w.at.h / 2.0 - y) > SLACK { a.add(.Axis, "tick ${w.text} is not beside its line") }
         let .Some(v) = read_number(w.text) else { a.add(.Axis, "tick ${w.text} is not a number"); return .None }
-        if v == 0.0 { zero = .Some(y) }
+        if v == 0.0 { has_zero = true }
         if i > 0 && v <= values[i - 1] { a.add(.Axis, "tick ${w.text} is out of order or repeated") }
         values.push(v)
     }
-    let .Some(z) = zero else { a.add(.Axis, "no tick for zero"); return .None }
+    // A dot is read by where it is, and a bar or a line also by how far it is from zero.
+    if !has_zero && form != .Scatter { a.add(.Axis, "no tick for zero"); return .None }
     let last = values.len() - 1
     if last == 0 {
-        for b in bars { if b.to != 0.0 { a.add(.Axis, "only zero is on the axis, but there are other values"); return .None } }
-        return .Some(Axis { zero: z, each: 0.0, top: z - 1.0e9, bottom: z + 1.0e9 })
+        for b in bars { if b.to != 0.0 || !has_zero { a.add(.Axis, "only one tick, but there are other values"); return .None } }
+        let y = seen.grid[0].0
+        return .Some(Axis { zero: y, each: 0.0, top: y - 1.0e9, bottom: y + 1.0e9, low: 0.0 })
     }
     let (bottom, top) = (seen.grid[0].0, seen.grid[last].0)
     let span = values[last] - values[0]
-    let axis = Axis { zero: z, each: span / (bottom - top), top, bottom }
+    let each = span / (bottom - top)
+    let axis = Axis { zero: bottom + values[0] / each, each, top, bottom, low: values[0] }
     for i in 0..=last {
-        if std.f64.abs((z - seen.grid[i].0) * axis.each - values[i]) > span * 1.0e-6 { a.add(.Axis, "tick ${seen.ticks[i].text} is in the wrong place") }
+        if std.f64.abs(axis.y_of(values[i]) - seen.grid[i].0) > SLACK { a.add(.Axis, "tick ${seen.ticks[i].text} is in the wrong place") }
     }
     for b in bars {
         if b.to < values[0] - span * 1.0e-6 || b.to > values[last] + span * 1.0e-6 { a.add(.Axis, "${b.to} is past the end of the axis") }
@@ -272,13 +284,14 @@ pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Err
 
 priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> Option<f64> {
     let any = false
-    for v in t.values { if v.value != 0.0 && !is_undated(form, t, v) { any = true } }
+    for v in t.values { if v.value != 0.0 && !is_lost(form, t, v) { any = true } }
     if !any { return .None }
     let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
     for b in seen.bars { top = std.f64.min(top, b.at.y); bottom = std.f64.max(bottom, b.at.bottom()) }
+    for d in seen.dots { let y = d.at.y + d.at.h / 2.0; top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) }
     for l in seen.lines { for part in l.parts { for (_, y) in part { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } } }
     // A line is read by its distance from zero, as a bar is.
-    for i in 0..seen.ticks.len() { if !seen.lines.is_empty() && seen.ticks[i].text == "0" { top = std.f64.min(top, seen.grid[i].0); bottom = std.f64.max(bottom, seen.grid[i].0) } }
+    for i in 0..seen.ticks.len() { if seen.bars.is_empty() && seen.ticks[i].text == "0" { top = std.f64.min(top, seen.grid[i].0); bottom = std.f64.max(bottom, seen.grid[i].0) } }
     .Some((bottom - top) / s.height)
 }
 
@@ -320,6 +333,7 @@ priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<s
                     // others without spaces may break anywhere.
                     if hit && !(w.turned && longest_word(names[i]) > 24) && !c.cut && !c.numbered && plain(names[i]) && splits_word(spaced(w.text), spaced(names[i])) { a.add(.Names, "\"${w.text}\" breaks a word") }
                 }
+                .Numbers { .. } => {}
                 .Dates { moments, .. } => {
                     if i >= moments.len() {
                         hit = w.text == data.MISSING
@@ -342,8 +356,9 @@ priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<s
             if hidden > 0 && !noted(notes, if hidden == 1 { "1 category has no label" } else { "$hidden categories have no label" }) { a.add(.Names, "$hidden categories have no label, with no note") }
             check_distinct(mut a, mut found)
         }
+        .Numbers { .. } => {}
         // Dates run evenly enough to follow from a few, but not from one.
-        .Dates { .. } => if count > 1 && found.len() < 2 && !noted(notes, "Only one date") { a.add(.Names, "$count dates but ${found.len()} labels") }
+        .Dates { .. } => if count > 1 && found.len() < 2 && !noted(notes, "Only one place") { a.add(.Names, "$count dates but ${found.len()} labels") }
     }
 }
 

@@ -160,3 +160,17 @@ test "a hidden line or a value without a date is caught unless it is mentioned" 
     assert check(d)?.is_empty() && d.notes.len() == 2
     for n in d.notes { assert caught(d, d.scene, [n.clone()], .Lines)? }
 }
+
+test "a broken scatter plot is caught" {
+    let d = drawn(dots("{\"d\":41,\"g\":\"a\",\"v\":101},{\"d\":47,\"g\":\"b\",\"v\":109},{\"d\":53,\"g\":\"a\",\"v\":101},{\"d\":53,\"g\":\"b\",\"v\":101},{\"g\":\"a\",\"v\":3}"))?
+    assert check(d)?.is_empty() && d.notes.len() == 2
+    let mutants: Vec<(str, Edit, audit.Promise)> = [
+        ("points", .Shift(0.0, 1.0), .Points), ("points", .Shift(1.0, 0.0), .Points), ("points", .Drop, .Points), ("points", .Paint(1), .Colour),
+        ("x-tick", .Shift(3.0, 0.0), .Points), ("x-label", .Say("43"), .Names), ("y-label", .Say("99"), .Axis),
+    ]
+    for (class, how, by) in mutants {
+        let hit = caught(d, edit(d, class, 0, how), d.notes, by)?
+        assert if hit { "" } else { "$class breaks $by but is not caught" } == ""
+    }
+    for n in d.notes { assert caught(d, d.scene, [n.clone()], .Points)? }
+}

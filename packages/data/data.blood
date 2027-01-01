@@ -10,10 +10,17 @@ pub enum Labels {
     Names(Vec<str>)
     /// In time order. The last category has no date when `undated` is set.
     Dates { moments: Vec<Moment>, undated: bool }
+    /// From small to large. The last category has no number when `missing` is set.
+    Numbers { values: Vec<f64>, missing: bool }
+}
+
+/// How many categories have a place on an axis of time or numbers. Every name has one.
+pub fn Labels.placed(l: Labels) -> u64 {
+    match l { .Names(names) => names.len(), .Dates { moments, .. } => moments.len(), .Numbers { values, .. } => values.len() }
 }
 
 pub fn Labels.len(l: Labels) -> u64 {
-    match l { .Names(names) => names.len(), .Dates { moments, undated } => moments.len() + if undated { 1 } else { 0 } }
+    match l { .Names(names) => names.len(), .Dates { moments, undated } => moments.len() + if undated { 1 } else { 0 }, .Numbers { values, missing } => values.len() + if missing { 1 } else { 0 } }
 }
 
 @derive(Copy, Eq, Show)
@@ -23,7 +30,8 @@ pub struct Table {
     pub categories: Labels
     /// Empty when the chart has no group channel. All values then belong to series 0.
     pub series: Vec<str>
-    /// Only what the rows hold, by category and then series. A missing value has no entry.
+    /// Only what the rows hold, by category and then series. A missing value has no entry. Points
+    /// are not combined, so there can be several with the same category and series.
     pub values: Vec<Value>
     /// The category and series of rows that hold no value, where no other row has one.
     pub gaps: Vec<(u64, u64)>
@@ -113,25 +121,53 @@ priv fn number_dates(cells: Vec<spec.Cell>, field: str) -> (Vec<u64>, Labels) fa
     (ids, .Dates { moments, undated })
 }
 
+priv fn number_numbers(cells: Vec<spec.Cell>, field: str) -> (Vec<u64>, Labels) fails { spec.Error } {
+    let found: Vec<(f64, u64)> = []
+    let ids = Vec.filled<u64>(cells.len(), 0)
+    for i in 0..cells.len() {
+        match cells[i] {
+            // Adding zero makes -0 into 0.
+            .Number(n) => found.push((n + 0.0, i)),
+            .Missing => {}
+            .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: $field is not a number." },
+        }
+    }
+    found.sort_by { (a: (f64, u64), b: (f64, u64)) -> Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let values: Vec<f64> = []
+    for (n, row) in found {
+        if values.is_empty() || values[values.len() - 1] != n { values.push(n) }
+        ids[row] = values.len() - 1
+    }
+    let missing = false
+    for i in 0..cells.len() { if cells[i] == .Missing { ids[i] = values.len(); missing = true } }
+    (ids, .Numbers { values, missing })
+}
+
+/// Whether the column holds a number, which makes it a measure where the spec does not say.
+priv fn any_number(cells: Vec<spec.Cell>) -> bool {
+    for c in cells { if c is .Number(_) { return true } }
+    false
+}
+
 priv fn rows_are(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
 
 pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
-    if chart.x.kind == .Some(.Measure) {
-        fail .Unsupported { names: [if chart.form == .Line { "numbers on x (chart_spec.encodings.x is a measure)" } else { "horizontal bars, or a number on both axes (chart_spec.encodings.x is a measure)" }] }
+    let along = chart.form is .Line | .Scatter
+    if chart.x.kind == .Some(.Measure) && !along {
+        fail .Unsupported { names: ["horizontal bars, or a number on both axes (chart_spec.encodings.x is a measure)"] }
     }
     let counting = chart.y.aggregate == .Some(.Count)
     if !counting && (chart.y.kind is .Some(.Name) | .Some(.Date)) {
         fail .Unsupported { names: ["a category or date on y (chart_spec.encodings.y must be a measure)"] }
     }
-    if chart.x.kind is .None {
-        for c in chart.x.cells {
-            if c is .Number(_) {
-                fail .Invalid { message: "${chart.x.field} holds numbers. Give it a semantic type such as Year or Category to use it as a category." }
-            }
-        }
+    let numbers = chart.x.kind == .Some(.Measure) || (chart.x.kind is .None && any_number(chart.x.cells))
+    if numbers && !along {
+        fail .Invalid { message: "${chart.x.field} holds numbers. Give it a semantic type such as Year or Category to use it as a category." }
     }
     let dated = chart.x.kind == .Some(.Date) || (chart.x.kind is .None && all_dates(chart.x.cells))
-    let (at, categories) = if dated {
+    let (at, categories) = if numbers {
+        number_numbers(chart.x.cells, chart.x.field)?
+    } else if dated {
         number_dates(chart.x.cells, chart.x.field)?
     } else {
         let (ids, names) = number_names(chart.x.cells)
@@ -162,6 +198,7 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
         found.push((at[i] * width + of[i], v))
     }
     found.sort_by { (a: (u64, f64), b: (u64, f64)) -> Ordering => a.0.cmp(b.0) }
+    let apart = chart.form == .Scatter && chart.y.aggregate is .None
     let values: Vec<Value> = []
     let repeated: u64 = 0
     let i: u64 = 0
@@ -169,7 +206,7 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
         let code = found[i].0
         let total = 0.0
         let n: u64 = 0
-        while i < found.len() && found[i].0 == code { total += found[i].1; n += 1; i += 1 }
+        while i < found.len() && found[i].0 == code && !(apart && n > 0) { total += found[i].1; n += 1; i += 1 }
         if n > 1 { repeated += 1 }
         if chart.y.aggregate == .Some(.Mean) { total = total / n.to_f64() }
         values.push(Value { category: code / width, series: code % width, value: total })
@@ -186,7 +223,7 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     }
 
     let notes: Vec<str> = []
-    if empty > 0 { notes.push("${rows_are(empty)} without a value for ${chart.y.field} left a gap.") }
+    if empty > 0 { notes.push("${rows_are(empty)} without a value for ${chart.y.field} ${if chart.form != .Scatter { "left a gap" } else if empty == 1 { "is left out" } else { "are left out" }}.") }
     if repeated > 0 && chart.y.aggregate is .None {
         notes.push("$repeated of the ${if chart.form == .Line { "points" } else { "bars" }} ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
     }

@@ -1,7 +1,7 @@
 /// Scales that turn values into positions, with their ticks and labels.
 namespace scale
 
-/// A value axis. Always includes zero, as a bar's length only means something from there.
+/// A value axis.
 pub struct Linear {
     pub low: f64
     pub high: f64
@@ -21,7 +21,7 @@ priv fn power(n: i64) -> f64 { std.f64.pow(10.0, n.to_f64()) }
 
 /// `count` steps, without the rounding error of adding them up. Dividing by a whole power of
 /// ten is exact where multiplying by 0.1 is not.
-priv fn Step.times(s: Step, count: i64) -> f64 {
+fn Step.times(s: Step, count: i64) -> f64 {
     let n = (count * s.digit).to_f64()
     if s.exponent >= 0 { n * power(s.exponent) } else { n / power(-s.exponent) }
 }
@@ -39,12 +39,20 @@ priv fn step_for(span: f64, intervals: u64) -> Step {
     Step { digit: 1, exponent: exponent + 2 }
 }
 
+/// Whether two values are too close to tell apart by labels of a sane length.
+pub fn is_flat(a: f64, b: f64) -> bool { std.f64.abs(b - a) <= 1.0e-9 * std.f64.max(std.f64.abs(a), std.f64.abs(b)) }
+
+/// The range to draw for values from `low` to `high`. If they are all the same, only zero gives
+/// them a size.
+pub fn range(low: f64, high: f64) -> (f64, f64) {
+    if is_flat(low, high) { (std.f64.min(low, 0.0), std.f64.max(high, 0.0)) } else { (low, high) }
+}
+
 /// Rounds the domain out to whole steps. `intervals` is how many steps there is room for; one
 /// more can be needed when the data is on both sides of zero. `whole` keeps the ticks to whole
 /// numbers, for counts.
 pub fn linear(min: f64, max: f64, intervals: u64, whole: bool = false) -> Linear {
-    let low = std.f64.min(min, 0.0)
-    let high = std.f64.max(max, 0.0)
+    let (low, high) = range(min, max)
     // With nothing to show but zero, any other tick would suggest a range the data does not have.
     if high - low < 1.0e-200 { return Linear { low: 0.0, high: 1.0, ticks: [0.0], labels: ["0"] } }
     let step = step_for(high - low, intervals)
@@ -55,7 +63,7 @@ pub fn linear(min: f64, max: f64, intervals: u64, whole: bool = false) -> Linear
     let to = std.f64.ceil(high / size - 1.0e-9).to_i64()
     let ticks: Vec<f64> = []
     for i in from..=to { ticks.push(step.times(i)) }
-    let top = std.f64.max(-step.times(from), step.times(to))
+    let top = std.f64.max(std.f64.abs(step.times(from)), std.f64.abs(step.times(to)))
     let labels: Vec<str> = []
     for t in ticks { labels.push(number(t, step, top)) }
     Linear { low: step.times(from), high: step.times(to), ticks, labels }

@@ -1,0 +1,629 @@
+{
+ "data": {
+  "values": [
+   {
+    "flipper": 190,
+    "mass": 3825,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 187,
+    "mass": 3650,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 196,
+    "mass": 4075,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 199,
+    "mass": 3975,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 190,
+    "mass": 3550,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 185,
+    "mass": 3425,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 191,
+    "mass": 3875,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 193,
+    "mass": 4375,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 195,
+    "mass": 3600,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 191,
+    "mass": 3625,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 187,
+    "mass": 3850,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 189,
+    "mass": 3175,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 192,
+    "mass": 3725,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 183,
+    "mass": 3125,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 186,
+    "mass": 3500,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 187,
+    "mass": 3600,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 201,
+    "mass": 4075,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 185,
+    "mass": 3400,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 197,
+    "mass": 3875,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 199,
+    "mass": 3825,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 184,
+    "mass": 3375,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 185,
+    "mass": 3300,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 193,
+    "mass": 4000,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 191,
+    "mass": 3675,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 198,
+    "mass": 4200,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 189,
+    "mass": 3900,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 185,
+    "mass": 3475,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 194,
+    "mass": 3900,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 187,
+    "mass": 3600,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 187,
+    "mass": 3400,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 184,
+    "mass": 3700,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 187,
+    "mass": 3800,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 192,
+    "mass": 3750,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 194,
+    "mass": 3975,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 191,
+    "mass": 3425,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 190,
+    "mass": 3925,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 193,
+    "mass": 4075,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 199,
+    "mass": 4250,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 202,
+    "mass": 3950,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 189,
+    "mass": 3050,
+    "species": "Adelie"
+   },
+   {
+    "flipper": 202,
+    "mass": 4000,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 208,
+    "mass": 4150,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 182,
+    "mass": 3425,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 187,
+    "mass": 3025,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 195,
+    "mass": 3825,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 192,
+    "mass": 3625,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 183,
+    "mass": 3575,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 196,
+    "mass": 3725,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 200,
+    "mass": 3950,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 197,
+    "mass": 3575,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 195,
+    "mass": 3800,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 203,
+    "mass": 4025,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 197,
+    "mass": 3825,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 200,
+    "mass": 3950,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 194,
+    "mass": 3525,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 204,
+    "mass": 4125,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 196,
+    "mass": 4525,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 202,
+    "mass": 4200,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 197,
+    "mass": 3550,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 204,
+    "mass": 4050,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 196,
+    "mass": 3975,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 203,
+    "mass": 4100,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 196,
+    "mass": 4225,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 200,
+    "mass": 3675,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 201,
+    "mass": 4000,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 196,
+    "mass": 3900,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 198,
+    "mass": 4250,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 197,
+    "mass": 3850,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 204,
+    "mass": 3950,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 203,
+    "mass": 4025,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 204,
+    "mass": 3900,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 199,
+    "mass": 3500,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 193,
+    "mass": 3600,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 199,
+    "mass": 4325,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 209,
+    "mass": 3975,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 191,
+    "mass": 3800,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 199,
+    "mass": 3550,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 199,
+    "mass": 3625,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 190,
+    "mass": 3175,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 194,
+    "mass": 4175,
+    "species": "Chinstrap"
+   },
+   {
+    "flipper": 219,
+    "mass": 5175,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 232,
+    "mass": 5725,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 216,
+    "mass": 4975,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 220,
+    "mass": 5125,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 226,
+    "mass": 5450,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 220,
+    "mass": 5300,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 212,
+    "mass": 4600,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 217,
+    "mass": 4550,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 217,
+    "mass": 5100,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 218,
+    "mass": 5100,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 219,
+    "mass": 5100,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 221,
+    "mass": 4900,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 222,
+    "mass": 5150,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 220,
+    "mass": 5125,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 214,
+    "mass": 4775,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 225,
+    "mass": 5225,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 210,
+    "mass": 4775,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 219,
+    "mass": 5175,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 211,
+    "mass": 4650,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 222,
+    "mass": 5125,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 221,
+    "mass": 5425,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 218,
+    "mass": 4850,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 228,
+    "mass": 5675,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 218,
+    "mass": 5050,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 211,
+    "mass": 4725,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 218,
+    "mass": 4950,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 218,
+    "mass": 5375,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 220,
+    "mass": 5200,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 223,
+    "mass": 5600,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 222,
+    "mass": 5175,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 206,
+    "mass": 4725,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 217,
+    "mass": 5025,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 220,
+    "mass": 5125,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 213,
+    "mass": 5300,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 208,
+    "mass": 4800,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 223,
+    "mass": 5800,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 219,
+    "mass": 5275,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 212,
+    "mass": 4825,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 204,
+    "mass": 4325,
+    "species": "Gentoo"
+   },
+   {
+    "flipper": 217,
+    "mass": 5050,
+    "species": "Gentoo"
+   }
+  ]
+ },
+ "semantic_types": {
+  "flipper": "Number",
+  "mass": "Quantity",
+  "species": "Category"
+ },
+ "field_display_names": {
+  "flipper": "Flipper length (mm)",
+  "mass": "Body mass (g)",
+  "species": "Species"
+ },
+ "chart_spec": {
+  "chartType": "Scatter Plot",
+  "title": "Made-up penguins: longer flippers, heavier birds",
+  "encodings": {
+   "x": "flipper",
+   "y": "mass",
+   "color": "species"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 360
+  }
+ }
+}

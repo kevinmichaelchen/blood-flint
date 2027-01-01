@@ -1,42 +1,92 @@
-/// Checks for charts made of lines.
+/// Checks for charts made of lines and points.
 namespace audit
 
-/// What a time axis says: each label's time, and where it points.
-priv fn read_times(mut a: Auditor, moments: Vec<data.Moment>, seen: Seen, notes: Vec<str>) -> Vec<(i64, f64)> {
-    let out: Vec<(i64, f64)> = []
-    if seen.marks.len() != seen.names.len() { a.add(.Names, "${seen.names.len()} date labels but ${seen.marks.len()} marks"); return out }
+/// What an axis of time or numbers says: what each label stands for, and where it points.
+priv fn read_along(mut a: Auditor, l: data.Labels, seen: Seen, notes: Vec<str>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    if seen.marks.len() != seen.names.len() { a.add(.Names, "${seen.names.len()} labels along x but ${seen.marks.len()} marks"); return out }
     let far = ""
     for i in 0..seen.names.len() {
         let w = seen.names[i]
         let x = seen.marks[i]
         if x < w.at.x - SLACK || x > w.at.right() + SLACK { a.add(.Names, "\"${w.text}\" is not below its mark") }
-        let .Some(t) = read_date(w.text, mut far) else { a.add(.Names, "\"${w.text}\" is not a date"); return out }
-        if i > 0 && t <= out[i - 1].0 { a.add(.Names, "\"${w.text}\" is out of order") }
-        out.push((t, x))
+        let value = if l is .Dates { .. } { read_date(w.text, mut far).map { move t => t.to_f64() } } else { read_number(w.text) }
+        let .Some(v) = value else { a.add(.Names, "\"${w.text}\" cannot be read"); return out }
+        if i > 0 && v <= out[i - 1].0 { a.add(.Names, "\"${w.text}\" is out of order") }
+        out.push((v, x))
     }
-    if moments.len() > 0 && out.is_empty() { a.add(.Names, "no date has a label") }
-    if moments.len() > 1 && out.len() == 1 && !noted(notes, "Only one date") { a.add(.Names, "${moments.len()} dates but one label") }
+    if l.placed() > 0 && out.is_empty() && !noted(notes, "No place on the x axis") { a.add(.Names, "nothing along x has a label") }
+    if l.placed() > 1 && out.len() == 1 && !noted(notes, "Only one place") { a.add(.Names, "${l.placed()} places along x but one label") }
     out
 }
 
 /// Where the axis puts each category. None if it cannot be told from the labels.
 priv fn places(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) -> Vec<Option<f64>> {
     let out: Vec<Option<f64>> = []
-    let .Dates { moments, .. } = t.categories else {
-        for i in 0..t.categories.len() { out.push(.Some(middle(seen, t.categories.len(), i))) }
-        return out
+    let all: Vec<f64> = []
+    match t.categories {
+        .Names(names) => {
+            for i in 0..names.len() { out.push(.Some(middle(seen, names.len(), i))) }
+            return out
+        }
+        .Dates { moments, .. } => { for m in moments { all.push(m.seconds.to_f64()) } }
+        .Numbers { values, .. } => { for v in values { all.push(v) } }
     }
-    let told = read_times(mut a, moments, seen, notes)
+    let told = read_along(mut a, t.categories, seen, notes)
     if told.len() > 1 {
-        let (t0, x0) = told[0]
-        let (t1, x1) = told[told.len() - 1]
-        let each = (x1 - x0) / (t1 - t0).to_f64()
-        for (at, x) in told { if std.f64.abs(x0 + (at - t0).to_f64() * each - x) > SLACK { a.add(.Names, "the dates are not evenly spread") } }
-        for m in moments { out.push(.Some(x0 + (m.seconds - t0).to_f64() * each)) }
+        let (v0, x0) = told[0]
+        let (v1, x1) = told[told.len() - 1]
+        for (v, x) in told { if std.f64.abs(x0 + (v - v0) / (v1 - v0) * (x1 - x0) - x) > SLACK { a.add(.Names, "the labels along x are not evenly spread") } }
+        for v in all { out.push(.Some(x0 + (v - v0) / (v1 - v0) * (x1 - x0))) }
     } else {
-        for m in moments { out.push(if told.len() == 1 && told[0].0 == m.seconds { .Some(told[0].1) } else { .None }) }
+        let right = told.is_empty() || all.len() != 1 || std.f64.abs(told[0].0 - all[0]) <= 1.0e-8 * std.f64.abs(all[0])
+        if !right { a.add(.Names, "the label along x is not ${all[0]}") }
+        for _ in all { out.push(if told.len() == 1 && all.len() == 1 { .Some(told[0].1) } else { .None }) }
     }
     out
+}
+
+/// Checks each dot against its row.
+fn check_points(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+    let places = places(mut a, t, seen, notes)
+    let plot = plot_area(seen)
+    let size = if seen.dots.is_empty() { 0.0 } else { seen.dots[0].at.w / 2.0 }
+    keep_out(mut a, seen, plot.grow(size))
+    let want: Vec<data.Value> = []
+    for v in t.values { if v.category < places.len() { want.push(v) } }
+    let lost = t.values.len() - want.len()
+    if lost > 0 && !noted(notes, "$lost of the values") { a.add(.Points, "$lost values have no place, with no note") }
+    if seen.dots.len() != want.len() { a.add(.Points, "${want.len()} values but ${seen.dots.len()} dots"); return }
+    for i in 0..want.len() {
+        let d = seen.dots[i]
+        let (x, y) = (d.at.x + d.at.w / 2.0, d.at.y + d.at.h / 2.0)
+        if d.at.w < 3.0 - SLACK || d.at.w != d.at.h || d.at.w != seen.dots[0].at.w { a.add(.Points, "dot $i has the wrong size"); return }
+        if std.f64.abs(y - axis.y_of(want[i].value)) > SLACK { a.add(.Points, "dot $i is at height $y, not ${axis.y_of(want[i].value)}"); return }
+        if places[want[i].category] is .Some(at) && std.f64.abs(x - at) > 0.05 { a.add(.Points, "dot $i is at $x, not $at"); return }
+        if i > 0 && want[i].category > want[i - 1].category && x < seen.dots[i - 1].at.x + size - SLACK { a.add(.Points, "dot $i goes back"); return }
+        if !plot.grow(SLACK).contains(x, y) { a.add(.Points, "dot $i leaves the plot"); return }
+        if !t.series.is_empty() && seen.swatches.len() == t.series.len() && d.paint != seen.swatches[want[i].series].paint { a.add(.Colour, "dot $i has the wrong colour"); return }
+    }
+    // Rows come by category, so equal ones share a run.
+    want.sort_by { (p: data.Value, q: data.Value) -> Ordering => if p.category != q.category { p.category.cmp(q.category) } else if p.value < q.value { .Less } else if p.value > q.value { .Greater } else { .Equal } }
+    let same: u64 = 0
+    for i in 1..std.num.max(want.len(), 1) { if want[i].category == want[i - 1].category && want[i].value == want[i - 1].value { same += 1 } }
+    let said = for n in notes { if n.starts_with("$same point") { break true } } else { false }
+    if same > 0 && !said { a.add(.Points, "$same dots cover others, with no note") }
+}
+
+priv fn plot_area(seen: Seen) -> scene.Rect {
+    let (floor, x0, x1) = seen.grid[0]
+    let roof = seen.grid[seen.grid.len() - 1].0
+    scene.Rect { x: x0, y: roof, w: x1 - x0, h: floor - roof }
+}
+
+/// No text may be where lines and dots can go.
+priv fn keep_out(mut a: Auditor, seen: Seen, plot: scene.Rect) {
+    stay_out(mut a, seen.ticks, plot)
+    stay_out(mut a, seen.names, plot)
+    stay_out(mut a, seen.keys, plot)
+    for (class, w) in seen.others { if class != "empty" { stay_out(mut a, [w.clone()], plot) } }
 }
 
 /// Lines may go anywhere in the plot, so no text may.
@@ -46,13 +96,8 @@ priv fn stay_out(mut a: Auditor, labels: Vec<Words>, plot: scene.Rect) {
 
 fn check_lines(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
     let places = places(mut a, t, seen, notes)
-    let (_, x0, x1) = seen.grid[0]
-    let (floor, roof) = (seen.grid[0].0, seen.grid[seen.grid.len() - 1].0)
-    let plot = scene.Rect { x: x0, y: roof, w: x1 - x0, h: floor - roof }
-    stay_out(mut a, seen.ticks, plot)
-    stay_out(mut a, seen.names, plot)
-    stay_out(mut a, seen.keys, plot)
-    for (class, w) in seen.others { if class != "empty" { stay_out(mut a, [w.clone()], plot) } }
+    let plot = plot_area(seen)
+    keep_out(mut a, seen, plot)
 
     // What each series should look like: parts of points, in order.
     let want: Vec<Vec<Vec<(Option<f64>, f64)>>> = []
@@ -69,9 +114,9 @@ fn check_lines(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
         while before[s] < holes[s].len() && holes[s][before[s]] < v.category { before[s] += 1; broken = true }
         if broken { want[s].push([]) }
         let n = want[s].len() - 1
-        want[s][n].push((places[v.category], axis.zero - if axis.each > 0.0 { v.value / axis.each } else { 0.0 }))
+        want[s][n].push((places[v.category], axis.y_of(v.value)))
     }
-    if lost > 0 && !noted(notes, "$lost of the values") { a.add(.Lines, "$lost values have no date, with no note") }
+    if lost > 0 && !noted(notes, "$lost of the values") { a.add(.Lines, "$lost values have no place, with no note") }
 
     let drawn: u64 = 0
     for s in 0..want.len() {
@@ -84,7 +129,7 @@ fn check_lines(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
         compare_line(mut a, name, want[s], seen.lines[hits[0]])
     }
     if seen.lines.len() != drawn { a.add(.Lines, "$drawn series but ${seen.lines.len()} lines") }
-    for l in seen.lines { for part in l.parts { for (x, y) in part { if x < x0 - SLACK || x > x1 + SLACK || y < roof - SLACK || y > floor + SLACK { a.add(.Lines, "the line ${l.name} leaves the plot"); return } } } }
+    for l in seen.lines { for part in l.parts { for (x, y) in part { if !plot.grow(SLACK).contains(x, y) { a.add(.Lines, "the line ${l.name} leaves the plot"); return } } } }
     let covered: u64 = 0
     for i in 0..seen.lines.len() { for j in i + 1..seen.lines.len() { if covers(seen.lines[j], seen.lines[i]) { covered += 1; break } } }
     let said = for n in notes { if n.starts_with("$covered line") { break true } } else { false }

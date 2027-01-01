@@ -45,3 +45,8 @@ pub fn all_notes(t: data.Table, p: Plot) -> Vec<str> {
     if t.series.len() > COLOURS { notes.push("There are ${t.series.len()} series but $COLOURS colours, so some series share one.") }
     notes
 }
+
+/// For values that `Labels.placed` does not count.
+pub fn note_lost(mut notes: Vec<str>, lost: u64) {
+    if lost > 0 { notes.push("$lost of the values ${if lost == 1 { "has" } else { "have" }} no place on the x axis, so ${if lost == 1 { "it is" } else { "they are" }} left out.") }
+}
