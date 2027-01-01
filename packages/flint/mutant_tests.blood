@@ -1,7 +1,7 @@
 /// Breaks good drawings on purpose. A check that misses one of these proves nothing.
 namespace flint
 
-priv enum Edit { Shift(f64, f64), Taller(f64), Paint(u32), Say(str), Drop }
+priv enum Edit { Shift(f64, f64), Taller(f64), Paint(u32), Say(str), Small, Drop }
 
 /// Changes the `nth` group of a class, with everything in it.
 priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
@@ -36,7 +36,7 @@ priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
                 if inside && how is .Drop { continue }
                 let (dx, dy) = if inside && how is .Shift(dx, dy) { (dx, dy) } else { (0.0f64, 0.0f64) }
                 let text = if inside && how is .Say(w) { w.clone() } else { t.text.clone() }
-                s.text(scene.Text { text, x: t.x + dx, y: t.y + dy, width: t.width, font: t.font, anchor: t.anchor, paint: t.paint, turn: t.turn })
+                s.text(scene.Text { text, x: t.x + dx, y: t.y + dy, width: t.width, font: if inside && how is .Small { scene.Font { size: 9.0 } } else { t.font }, anchor: t.anchor, paint: t.paint, turn: t.turn })
             }
             .Icon(_) => {}
         }
@@ -75,6 +75,7 @@ test "every kind of broken drawing is caught, under the right promise" {
         ("title", 0, .Say("Ti…"), .Names), ("legend-label", 0, .Say("b"), .Names), ("legend-label", 1, .Drop, .Names), ("x-title", 0, .Say("v"), .Names),
         ("legend-label", 0, .Say("b"), .Distinct),
         ("bar", 0, .Paint(1), .Colour), ("legend-label", 0, .Shift(40.0, 0.0), .Colour),
+        ("title", 0, .Small, .Readable),
     ]
     for (class, nth, how, by) in mutants {
         let hit = caught(d, edit(d, class, nth, how), d.notes, by)?
@@ -105,4 +106,10 @@ test "a missing note is caught" {
         assert notes.len() + 1 == d.notes.len()
         assert caught(d, d.scene, notes, by)?
     }
+}
+
+test "a cramped plot that is not mentioned is caught" {
+    let d = drawn(example(MIXED, ",\"title\":\"A title that needs more than one line here\",\"canvasSize\":{\"width\":160,\"height\":160}").replace("\"g\":\"a\"", "\"g\":\"Subscription renewals of existing customers\"").replace("\"g\":\"b\"", "\"g\":\"New business, enterprise and public sector\""))?
+    assert check(d)?.is_empty() && d.notes.len() > 0
+    assert caught(d, d.scene, [], .Readable)?
 }

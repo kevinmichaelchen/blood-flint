@@ -87,11 +87,14 @@ test "every pattern of values in up to 3 categories and 2 series" {
     assert t.broken(120_000) == ""
 }
 
-priv fn try_names(width: f64) -> Tally fails { spec.Error } {
+/// A quarter of the charts, so that the quarters run side by side.
+priv fn try_names(width: f64, quarter: u64) -> Tally fails { spec.Error } {
     let t = tally()
     let cats = picks(NAMES.len(), 3)
     let keys = picks(NAMES.len(), 2)
-    for c in cats { for k in keys {
+    for n in 0..cats.len() { for k in keys {
+        if n % 4 != quarter { continue }
+        let c = cats[n]
         let rows: Vec<(str, str, spec.Cell)> = []
         for i in 0..c.len() { for j in 0..std.num.max(k.len(), 1) {
             rows.push((NAMES[c[i]].clone(), if k.is_empty() { "" } else { NAMES[k[j]].clone() }, .Number((i * 5 + j).to_f64() - 4.0)))
@@ -101,11 +104,22 @@ priv fn try_names(width: f64) -> Tally fails { spec.Error } {
     t
 }
 
-// One test for each width, so that they run side by side.
-test "every choice of up to 3 names and 2 series names, 160 wide" { assert try_names(160.0)?.broken(80_000) == "" }
-test "every choice of up to 3 names and 2 series names, 240 wide" { assert try_names(240.0)?.broken(80_000) == "" }
-test "every choice of up to 3 names and 2 series names, 400 wide" { assert try_names(400.0)?.broken(80_000) == "" }
-test "every choice of up to 3 names and 2 series names, 800 wide" { assert try_names(800.0)?.broken(80_000) == "" }
+test "every choice of up to 3 names and 2 series names, 160 wide, part 1 of 4" { assert try_names(160.0, 0)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 160 wide, part 2 of 4" { assert try_names(160.0, 1)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 160 wide, part 3 of 4" { assert try_names(160.0, 2)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 160 wide, part 4 of 4" { assert try_names(160.0, 3)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 240 wide, part 1 of 4" { assert try_names(240.0, 0)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 240 wide, part 2 of 4" { assert try_names(240.0, 1)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 240 wide, part 3 of 4" { assert try_names(240.0, 2)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 240 wide, part 4 of 4" { assert try_names(240.0, 3)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 400 wide, part 1 of 4" { assert try_names(400.0, 0)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 400 wide, part 2 of 4" { assert try_names(400.0, 1)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 400 wide, part 3 of 4" { assert try_names(400.0, 2)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 400 wide, part 4 of 4" { assert try_names(400.0, 3)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 800 wide, part 1 of 4" { assert try_names(800.0, 0)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 800 wide, part 2 of 4" { assert try_names(800.0, 1)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 800 wide, part 3 of 4" { assert try_names(800.0, 2)?.broken(20_000) == "" }
+test "every choice of up to 3 names and 2 series names, 800 wide, part 4 of 4" { assert try_names(800.0, 3)?.broken(20_000) == "" }
 
 test "every choice of 3 or 4 series names, at 6 widths" {
     let t = tally()
@@ -160,4 +174,31 @@ test "every number of categories to 60 and series to 12, at 4 widths" {
         t.try_chart(chart(rows, keys > 0, dated, width))?
     } } } }
     assert t.broken(6_000) == ""
+}
+
+test "every range of values from 1 to 99 times a power of ten, at 4 heights" {
+    let t = tally()
+    for height in [160.0f64, 220.0, 300.0, 420.0] { for power in 0u64..24 { for top in 1u64..100 { for below in [0.0f64, 0.3, 1.0] {
+        let size = top.to_f64() * std.f64.pow(10.0, power.to_f64() - 9.0)
+        let c = chart([(NAMES[6].clone(), "", .Number(size)), (NAMES[7].clone(), "", .Number(-size * below)), ("a", "", .Number(size / 3.0))], false, false, 200.0)
+        c.height = height
+        c.max_height = .Some(height)
+        t.try_chart(c)?
+    } } } }
+    assert t.broken(28_000) == ""
+}
+
+// Flint gives the data 151 px here, in a drawing 468 px wide with four names cut short.
+test "four long series fit 320 by 320 with nothing cut and nearly half the height for the data" {
+    let t: Vec<(str, str, spec.Cell)> = []
+    let keys = ["Subscription renewals (existing customers)", "New business, enterprise and public sector", "Professional services and training", "Refunds, credits and chargebacks"]
+    let values: [f64; 4] = [215.0, 134.0, -20.0, -88.0]
+    for month in 1..7 { for k in 0..4 { t.push(("2026-0$month-28", keys[k].clone(), .Number(values[k]))) } }
+    let c = chart(t, true, true, 320.0)
+    c.title = "Net revenue change by revenue line, first half of 2026"
+    c.max_height = .Some(320.0)
+    let (s, notes) = bar.draw(c, scene.TableMeasure {})?
+    assert notes.is_empty() && audit.check(c, s, notes)?.is_empty()
+    assert s.width <= 320.0 && s.height <= 320.0
+    assert (audit.data_share(c, s)? ?? 0.0) > 0.45
 }

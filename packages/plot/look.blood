@@ -1,0 +1,91 @@
+/// The choices the layout search makes, and what each one costs the reader.
+namespace plot
+
+/// Text sizes, line spacing and gaps that go together.
+@derive(Copy)
+struct Look {
+    label: scene.Font
+    title: scene.Font
+    /// Line height, as a multiple of the font size.
+    leading: f64
+    pad: f64
+    gap: f64
+    cost: f64
+}
+
+/// From the most comfortable to the most compact. Text never gets smaller than 10 px.
+priv const LOOKS: [Look; 5] = [
+    Look { label: scene.Font { size: 12.0 }, title: scene.Font { size: 15.0, bold: true }, leading: 1.5, pad: 12.0, gap: 6.0, cost: 0.0 },
+    Look { label: scene.Font { size: 12.0 }, title: scene.Font { size: 14.0, bold: true }, leading: 1.25, pad: 10.0, gap: 5.0, cost: 3.0 },
+    Look { label: scene.Font { size: 11.0 }, title: scene.Font { size: 13.0, bold: true }, leading: 1.25, pad: 10.0, gap: 5.0, cost: 8.0 },
+    Look { label: scene.Font { size: 10.0 }, title: scene.Font { size: 12.0, bold: true }, leading: 1.2, pad: 8.0, gap: 4.0, cost: 15.0 },
+    Look { label: scene.Font { size: 10.0 }, title: scene.Font { size: 11.0, bold: true }, leading: 1.2, pad: 8.0, gap: 4.0, cost: 17.0 },
+]
+
+/// Costs are points on one scale, where 3 is hardly noticed and 20 is a real loss. They only
+/// order layouts that keep every promise, so a wrong weight makes a chart plainer, never false.
+priv const CUT: f64 = 20.0
+priv const TURNED: f64 = 6.0
+priv const TOO_HIGH: f64 = 1000.0
+/// The share of the height that the data itself should get.
+priv const DATA_SHARE: f64 = 0.4
+/// With a smaller share than this, a note says that the plot is cramped.
+priv const LEAST_SHARE: f64 = 0.25
+priv const CRAMPED: f64 = 10.0
+
+fn Look.line(k: Look) -> f64 { k.label.size * k.leading }
+
+/// The side of a legend square.
+fn Look.swatch(k: Look) -> f64 { std.f64.round(k.label.size * 0.9) }
+
+fn Look.tighten(k: Look, mut l: scene.Label) {
+    l.line_height = l.font.size * k.leading
+    l.height = l.line_height * l.lines.len().to_f64()
+}
+
+fn Look.fit<M: scene.Measure>(k: Look, raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
+    if raw.is_empty() { return (scene.Label {}, false) }
+    let (l, cut) = fit(raw, font, room, lines, m)
+    k.tighten(mut l)
+    (l, cut)
+}
+
+fn Look.fit_all<M: scene.Measure>(k: Look, names: Vec<str>, room: f64, lines: u64, m: M) -> Fitted {
+    let out = fit_all(names, k.label, room, lines, m)
+    for l in mut out.labels { k.tighten(mut l) }
+    out
+}
+
+/// What is lost when `part` of `all` names are not shown as they are.
+priv fn loss(part: u64, all: u64, weight: f64) -> f64 {
+    if part == 0 { 0.0 } else { weight / 2.0 + weight * 1.5 * part.to_f64() / all.to_f64() }
+}
+
+fn Fitted.cost(f: Fitted) -> f64 { loss(f.cut, f.labels.len(), CUT) + loss(f.numbered, f.labels.len(), CUT / 2.0) }
+
+/// What a plot costs in which the data is `data` px high, if `want` would be comfortable.
+priv fn squashed(data: f64, want: f64) -> f64 { 60.0 * std.f64.max(want / std.f64.max(data, 1.0) - 1.0, 0.0) }
+
+/// The share of the axis that the data fills.
+priv fn used(y: scale.Linear, low: f64, high: f64) -> f64 {
+    if y.ticks.len() < 2 { 1.0 } else { (std.f64.max(high, 0.0) - std.f64.min(low, 0.0)) / (y.high - y.low) }
+}
+
+/// The ticks that suit a plot of height `h` best, from all the steps that leave room for the labels.
+priv fn best_ticks(r: Request, k: Look, h: f64) -> (scale.Linear, f64) {
+    let want = goal(r) * DATA_SHARE
+    let best = scale.linear(r.low, r.high, 1, r.whole)
+    let least = std.f64.INFINITY
+    for n in 1..=std.num.clamp(std.f64.max(h / (k.line() + 8.0), 2.0).to_u64(), 2, 12) {
+        let y = scale.linear(r.low, r.high, n, r.whole)
+        let gaps = y.ticks.len() - 1
+        if gaps > 0 && h / gaps.to_f64() < k.line() + 1.0 { continue }
+        let share = used(y, r.low, r.high)
+        // Fewer than four steps make values hard to read off. An empty part of the axis is a
+        // little wasteful even in a large plot.
+        let few = if gaps > 0 && gaps < 4 { 2.0 * (4 - gaps).to_f64() } else { 0.0 }
+        let cost = squashed(h * share, want) + few + 6.0 * (1.0 - share)
+        if cost < least { least = cost; best = y }
+    }
+    (best, least)
+}

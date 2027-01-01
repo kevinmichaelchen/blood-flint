@@ -28,65 +28,64 @@ pub fn literal(raw: str) -> str {
 
 /// A label with at most `lines` lines no wider than `room`. The second result says whether
 /// some of the text had to go.
-pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
-    fit_ends(raw, "", false, font, room, lines, m)
-}
+pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(raw, "", font, room, lines, m) }
 
-/// The same, with `suffix` always kept. With `tail`, a cut is made in the middle of the last line.
-priv fn fit_ends<M: scene.Measure>(raw: str, suffix: str, tail: bool, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
+/// The same, with `suffix` always kept.
+priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
     let all = scene.layout(literal("$raw$suffix"), font, .Some(room), false, m)
     let cut = raw.len() > MAX_LABEL
-    if all.lines.len() <= lines && all.width <= room { return (all, cut) }
+    if !cut && all.lines.len() <= lines && all.width <= room { return (all, false) }
+    if !suffix.is_empty() { all = scene.layout(literal(raw), font, .Some(room), false, m) }
     let out = scene.Label { line_height: all.line_height, font }
     let rest = ""
-    if !suffix.is_empty() { all = scene.layout(literal(raw), font, .Some(room), false, m) }
     for i in 0..all.lines.len() {
         if i + 1 >= lines { rest.push(all.lines[i].text); rest.push(" "); continue }
         out.width = std.f64.max(out.width, all.lines[i].width)
         out.lines.push(all.lines[i].clone())
     }
-    let last = scene.layout(literal(squeeze(rest.trim(), suffix, tail, font, room, m)), font, .None, false, m)
-    out.width = std.f64.max(out.width, last.width)
-    for line in last.lines { out.lines.push(line.clone()) }
+    if !rest.is_empty() || !suffix.is_empty() {
+        let last = scene.layout(literal(squeeze(rest.trim(), suffix, font, room, m)), font, .None, false, m)
+        out.width = std.f64.max(out.width, last.width)
+        for line in last.lines { out.lines.push(line.clone()) }
+    }
     out.height = out.line_height * out.lines.len().to_f64()
     (out, true)
 }
 
-/// As much of `text` as `room` allows, with "…" for the rest.
-priv fn squeeze<M: scene.Measure>(text: str, suffix: str, tail: bool, font: scene.Font, room: f64, m: M) -> str {
-    let ends: Vec<u64> = [0]
+/// As much of `text` as `room` allows, then "…" and `suffix`.
+priv fn squeeze<M: scene.Measure>(text: str, suffix: str, font: scene.Font, room: f64, m: M) -> str {
+    let free = room - m.width("…$suffix", font)
     let at: u64 = 0
     while at < text.len() {
         let end = std.text.cluster_at(text, at).end
-        if end <= at { break }
+        if end <= at || m.width(text[0..end], font) > free { break }
         at = end
-        ends.push(at)
     }
-    let free = room - m.width("…$suffix", font)
-    let right = ends.len() - 1
-    while tail && right > 1 && m.width(text[ends[right - 1]..at], font) <= free / 2.0 { right -= 1 }
-    let kept = text[ends[right]..at].trim_start()
-    let left: u64 = 0
-    while left < right && m.width(text[0..ends[left + 1]], font) + m.width(kept, font) <= free { left += 1 }
-    "${text[0..ends[left]].trim_end()}…$kept$suffix"
+    "${text[0..at].trim_end()}…$suffix"
 }
 
 priv fn joined(l: scene.Label) -> str {
     let out = ""
-    for line in l.lines { out.push(line.text.trim()); out.push(" ") }
+    // Browsers draw a run of spaces as one.
+    for line in l.lines { for word in line.text.split_whitespace() { out.push(word); out.push(" ") } }
     out
 }
 
-/// For each label, its place among those that look the same, counting from 1, or 0 if it is alone.
-priv fn clashes(labels: Vec<scene.Label>) -> Vec<u64> {
+/// The labels that look the same, in groups of two or more.
+priv fn clashes(labels: Vec<scene.Label>) -> Vec<Vec<u64>> {
     let found: Vec<(str, u64)> = []
     for i in 0..labels.len() { found.push((joined(labels[i]), i)) }
     found.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
-    let out = Vec.filled<u64>(labels.len(), 0)
-    for k in 1..std.num.max(found.len(), 1) {
-        if found[k].0 != found[k - 1].0 { continue }
-        if out[found[k - 1].1] == 0 { out[found[k - 1].1] = 1 }
-        out[found[k].1] = out[found[k - 1].1] + 1
+    let out: Vec<Vec<u64>> = []
+    let from: u64 = 0
+    for i in 1..=found.len() {
+        if i < found.len() && found[i].0 == found[from].0 { continue }
+        if i - from > 1 {
+            let group: Vec<u64> = []
+            for j in from..i { group.push(found[j].1) }
+            out.push(move group)
+        }
+        from = i
     }
     out
 }
@@ -97,8 +96,37 @@ pub struct Fitted {
     pub numbered: u64 = 0
 }
 
-/// Fits names that must stay apart. Those that would look the same keep their ends, which is
-/// where long names tend to differ, and get a number if that is not enough.
+/// The start of the first word in which these names differ.
+priv fn parting(names: Vec<str>, group: Vec<u64>) -> u64 {
+    let first = names[group[0]]
+    let same = first.len()
+    for g in group {
+        let n = names[g]
+        let i: u64 = 0
+        while i < same && i < n.len() && n.byte(i) == first.byte(i) { i += 1 }
+        same = i
+    }
+    while !first.is_char_boundary(same) { same -= 1 }
+    while same > 0 && first.byte(same - 1) != 32 { same -= 1 }
+    same
+}
+
+/// `raw` without the part before `from`, or with only its start, as far as there is room.
+priv fn fit_from<M: scene.Measure>(raw: str, from: u64, font: scene.Font, room: f64, lines: u64, m: M) -> scene.Label {
+    let rest = raw[from..raw.len()]
+    for head in [24u64, 16, 8, 4] {
+        if head >= from { continue }
+        let text = "${raw[0..raw.floor_char_boundary(head)].trim_end()}…$rest"
+        if scene.widest_word(literal(text), font, false, m) > room { continue }
+        let (l, cut) = fit(text, font, room, lines, m)
+        if !cut { return l }
+    }
+    let (l, _) = fit("…$rest", font, room, lines, m)
+    l
+}
+
+/// Fits names that must stay apart. Those cut to the same text show the part where they differ,
+/// and any that still look the same get a number.
 pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, lines: u64, m: M) -> Fitted {
     let out = Fitted {}
     let short: Vec<bool> = []
@@ -107,22 +135,29 @@ pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, l
         out.labels.push(move l)
         short.push(cut)
     }
-    let same = clashes(out.labels)
-    for i in 0..names.len() {
-        if same[i] == 0 || !short[i] { continue }
-        let (l, _) = fit_ends(names[i], "", true, font, room, lines, m)
-        out.labels[i] = move l
+    for group in clashes(out.labels) {
+        if !short[group[0]] { continue }
+        let from = parting(names, group)
+        if from == 0 { continue }
+        for i in group { if from < names[i].len() { out.labels[i] = fit_from(names[i], from, font, room, lines, m) } }
     }
-    same = clashes(out.labels)
-    for i in 0..names.len() {
-        if same[i] > 0 {
-            let (l, cut) = fit_ends(names[i], " (${same[i]})", true, font, room, lines, m)
+    // No number is used twice, as two groups can be cut to the same text. A number can also match
+    // a name that ends in one, which then gets its own.
+    let numbered = Vec.filled<bool>(names.len(), false)
+    let next: u64 = 1
+    for _ in 0..3 {
+        let groups = clashes(out.labels)
+        if groups.is_empty() { break }
+        for group in groups { for i in group {
+            let (l, cut) = fit_with(names[i], " ($next)", font, room, lines, m)
             out.labels[i] = move l
             short[i] = cut
-            out.numbered += 1
-        }
-        if short[i] { out.cut += 1 }
+            numbered[i] = true
+            next += 1
+        } }
     }
+    for n in numbered { if n { out.numbered += 1 } }
+    for s in short { if s { out.cut += 1 } }
     out
 }
 

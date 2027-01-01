@@ -2,15 +2,14 @@
 namespace plot
 
 pub const LABEL: scene.Font = scene.Font { size: 12.0 }
-priv const TITLE: scene.Font = scene.Font { size: 15.0, bold: true }
-priv const PAD: f64 = 12.0
-priv const SWATCH: f64 = 11.0
 /// Flint's own limit on how far a chart may grow past its base size for crowded data.
 priv const STRETCH: f64 = 1.5
 /// The least width for one bar, and for the space between two groups of them.
 priv const LANE: f64 = 5.0
 /// A band this wide holds three upright lines of text.
 priv const UPRIGHT: f64 = 60.0
+/// The least height of a plot.
+priv const LEAST: f64 = 60.0
 
 pub struct Request {
     /// For the class and role description of the SVG.
@@ -61,126 +60,208 @@ priv fn choose_width<M: scene.Measure>(r: Request, left: f64, m: M) -> f64 {
         for n in names { word = std.f64.max(word, scene.widest_word(literal(n), LABEL, false, m)) }
         each = std.f64.max(each, std.f64.min(word + APART + 1.0, UPRIGHT))
     }
-    let need = left + PAD + r.categories.len().to_f64() * each
+    let need = left + LOOKS[0].pad + r.categories.len().to_f64() * each
     let w = std.f64.clamp(need, r.width, r.width * STRETCH)
     std.f64.min(w, r.max_width ?? w)
 }
 
-/// Lays the legend out in rows from `top`, drawing it, and returns its height.
-priv fn legend<M: scene.Measure>(mut s: scene.Scene, r: Request, top: f64, mut notes: Vec<str>, m: M) -> f64 {
-    if r.keys.is_empty() { return 0.0 }
-    let room = s.width - 2.0 * PAD
-    let x = PAD
-    let y = top
-    let row = 0.0
-    let cut: u64 = 0
-    if !r.key_title.is_empty() {
-        let (l, short) = fit(r.key_title, LABEL, room, 2, m)
-        if short { cut += 1 }
-        put(mut s, l, x, y + l.height / 2.0, .Start, .Muted, "legend-title")
-        x += l.width + 14.0
-        row = l.height
-    }
-    s.open(scene.Group { class: "legend" })
-    let all = fit_all(r.keys, LABEL, room - SWATCH - 6.0, 3, m)
-    cut += all.cut
-    if all.numbered > 0 { notes.push(numbered_note(all.numbered)) }
-    for i in 0..r.keys.len() {
-        let l = scene.copy_label(all.labels[i])
-        if x > PAD && x + SWATCH + 6.0 + l.width > s.width - PAD {
-            x = PAD
-            y += row
-            row = 0.0
-        }
-        let first = y + LABEL.line_height() / 2.0
-        s.shape(scene.Shape { geom: .Box { rect: scene.Rect { x, y: first - SWATCH / 2.0, w: SWATCH, h: SWATCH }, radius: 2.0 }, fill: .Series(i.to_u32()) })
-        put(mut s, l, x + SWATCH + 6.0, y + l.height / 2.0, .Start, .Ink, "legend-label")
-        x += SWATCH + 6.0 + l.width + 16.0
+/// The height to aim for, and the most the drawing may grow to.
+priv fn goal(r: Request) -> f64 { std.f64.min(r.height, r.max_height ?? r.height) }
+priv fn cap(r: Request) -> f64 { r.max_height ?? r.height * STRETCH }
+
+/// A legend with the place of each entry, measured from its own corner.
+priv struct Key { title: scene.Label = scene.Label {}, entries: Vec<(scene.Label, f64, f64)> = [], height: f64 = 0.0, notes: Vec<str> = [], cost: f64 = 0.0 }
+
+/// Lays the legend out in rows, with no entry wider than `most`.
+priv fn flow<M: scene.Measure>(r: Request, k: Look, room: f64, most: f64, m: M) -> Key {
+    let out = Key {}
+    let (x, y, row) = (0.0f64, 0.0f64, 0.0f64)
+    let (title, short) = k.fit(r.key_title, k.label, room, 2, m)
+    if title.width > 0.0 { x = title.width + 14.0; row = title.height }
+    let all = k.fit_all(r.keys, most - k.swatch() - 6.0, 3, m)
+    for l in all.labels {
+        if x > 0.0 && x + k.swatch() + 6.0 + l.width > room { x = 0.0; y += row; row = 0.0 }
+        out.entries.push((scene.copy_label(l), x, y))
+        x += k.swatch() + 6.0 + l.width + 16.0
         row = std.f64.max(row, l.height)
     }
-    s.close()
-    if cut > 0 { notes.push("${plural(cut, "legend label was", "legend labels were")} shortened to fit.") }
-    y + row - top
+    out.title = title
+    out.height = y + row
+    out.cost = all.cost() + if short { CUT } else { 0.0 }
+    let cut = all.cut + if short { 1 } else { 0 }
+    if all.numbered > 0 { out.notes.push(numbered_note(all.numbered)) }
+    if cut > 0 { out.notes.push("${plural(cut, "legend label was", "legend labels were")} shortened to fit.") }
+    out
 }
 
-priv fn widest<M: scene.Measure>(labels: Vec<str>, m: M) -> f64 {
+/// The legend that loses least, and is lowest. Two columns can beat one when names wrap.
+priv fn choose_key<M: scene.Measure>(r: Request, k: Look, room: f64, m: M) -> Key {
+    if r.keys.is_empty() { return Key {} }
+    let best = flow(r, k, room, room, m)
+    // Narrower columns only help where names already wrap. With too many entries the legend is
+    // out of hand in any form.
+    let wraps = for (l, _, _) in best.entries { if l.lines.len() > 1 { break true } } else { false }
+    if !wraps || r.keys.len() > 60 { return best }
+    for columns in [2.0f64, 3.0] {
+        let most = (room - 16.0 * (columns - 1.0)) / columns
+        if most < 70.0 { break }
+        let next = flow(r, k, room, most, m)
+        if next.cost < best.cost || (next.cost == best.cost && next.height < best.height) { best = next }
+    }
+    best
+}
+
+priv fn draw_key(mut s: scene.Scene, key: Key, k: Look, top: f64) {
+    if key.entries.is_empty() { return }
+    put(mut s, key.title, k.pad, top + key.title.height / 2.0, .Start, .Muted, "legend-title")
+    s.open(scene.Group { class: "legend" })
+    for i in 0..key.entries.len() {
+        let (l, dx, dy) = key.entries[i]
+        let (x, y) = (k.pad + dx, top + dy)
+        s.shape(scene.Shape { geom: .Box { rect: scene.Rect { x, y: y + (k.line() - k.swatch()) / 2.0, w: k.swatch(), h: k.swatch() }, radius: 2.0 }, fill: .Series(i.to_u32()) })
+        put(mut s, l, x + k.swatch() + 6.0, y + l.height / 2.0, .Start, .Ink, "legend-label")
+    }
+    s.close()
+}
+
+priv fn widest<M: scene.Measure>(labels: Vec<str>, font: scene.Font, m: M) -> f64 {
     let w = 0.0
-    for l in labels { w = std.f64.max(w, m.width(l, LABEL)) }
+    for l in labels { w = std.f64.max(w, m.width(l, font)) }
     w
 }
 
-/// How many tick intervals suit a plot of this height.
-priv fn intervals(height: f64) -> u64 { std.f64.max(height / 26.0, 2.0).to_u64() }
+/// One way to draw the frame, with everything in its place, and what it costs the reader.
+priv struct Plan {
+    look: Look
+    title: scene.Label
+    key: Key
+    y_title: scene.Label
+    x_title: scene.Label
+    y: scale.Linear
+    band: scale.Band
+    below: Below
+    top: f64
+    /// Height of the plot, and of the drawing.
+    plot: f64
+    height: f64
+    notes: Vec<str>
+    cost: f64
+}
 
-/// Draws everything but the data.
-pub fn frame<M: scene.Measure>(r: Request, m: M) -> Plot {
+/// The best plan with this look, or none if it cannot cost less than `beat`.
+priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M) -> Option<Plan> {
+    let room = width - 2.0 * k.pad
     let notes: Vec<str> = []
-    let goal = std.f64.min(r.height, r.max_height ?? r.height)
-    let cap = r.max_height ?? r.height * STRETCH
-    // The legend's height depends on the width, which depends a little on the tick labels, whose
-    // number depends on the legend's height. A first guess at the labels settles the width.
-    let guess = scale.linear(r.low, r.high, intervals(goal * 0.6), r.whole)
-    let width = choose_width(r, widest(guess.labels, m) + PAD + 8.0, m)
-    let s = scene.Scene { kind: r.kind.clone(), width, height: goal, title: if r.title.is_empty() { .None } else { .Some(r.title.clone()) } }
-    let room = width - 2.0 * PAD
+    let fixed = k.cost
+    let (title, t) = k.fit(r.title, k.title, room, 4, m)
+    if t { notes.push("The title was shortened to fit."); fixed += CUT }
+    let key = choose_key(r, k, room, m)
+    fixed += key.cost
+    for n in key.notes { notes.push(n.clone()) }
+    let (y_title, yt) = k.fit(r.y_title, k.label, room, 2, m)
+    if yt { notes.push("The y-axis title was shortened to fit."); fixed += CUT }
+    let (x_title, xt) = k.fit(r.x_title, k.label, room, 2, m)
+    if xt { notes.push("The x-axis title was shortened to fit."); fixed += CUT }
 
-    // The height is only known at the end, so the background is filled in then.
-    s.items.push(backdrop(width, goal))
-    let top = PAD
-    if !r.title.is_empty() {
-        let (l, short) = fit(r.title, TITLE, room, 4, m)
-        if short { notes.push("The title was shortened to fit.") }
-        put(mut s, l, PAD, top + l.height / 2.0, .Start, .Ink, "title")
-        top += l.height + 6.0
-    }
-    let key_height = legend(mut s, r, top, mut notes, m)
-    if key_height > 0.0 { top += key_height + 6.0 }
-    if !r.y_title.is_empty() {
-        let (l, short) = fit(r.y_title, LABEL, room, 2, m)
-        if short { notes.push("The y-axis title was shortened to fit.") }
-        put(mut s, l, PAD, top + l.height / 2.0, .Start, .Muted, "y-title")
-        top += l.height
-    }
-    top += LABEL.line_height() / 2.0
+    if fixed >= beat { return .None }
 
-    // About 60 for the labels and title of the category axis.
-    let y = scale.linear(r.low, r.high, intervals(std.f64.max(goal - top - 60.0, std.f64.min(r.height * 0.55, cap - top - 60.0))), r.whole)
-    let left = PAD + widest(y.labels, m) + 8.0
-    let band = scale.Band { start: left, width: width - left - PAD, count: r.categories.len() }
-    let below = match r.categories {
-        .Names(names) => name_labels(names, band, width, std.f64.clamp(goal * 0.4, 70.0, 140.0), m),
-        .Dates { moments, undated } => date_labels(moments, undated, band, width, m),
-    }
-    let (x_label, x_short) = if r.x_title.is_empty() { (scene.Label {}, false) } else { fit(r.x_title, LABEL, room, 2, m) }
-    if x_short { notes.push("The x-axis title was shortened to fit.") }
-    let under = 6.0 + below.height + x_label.height + PAD
+    let top = k.pad + k.line() / 2.0 + y_title.height
+    if title.height > 0.0 { top += title.height + k.gap }
+    if key.height > 0.0 { top += key.height + k.gap }
 
-    // Labels must not squeeze the plot away. It keeps a fair share of the height by growing the
-    // drawing, and at least enough to set the tick labels apart.
-    let fair = std.f64.min(r.height * 0.55, cap - top - under)
-    let least = std.f64.max((y.ticks.len() - 1).to_f64() * (LABEL.line_height() + 1.0), 60.0)
-    let area = scene.Rect { x: left, y: top, w: band.width, h: std.f64.max(std.f64.max(goal - top - under, fair), least) }
-    s.height = std.f64.ceil(area.bottom() + under)
-    if r.max_height is .Some(limit) && s.height > limit {
-        notes.push("The drawing is ${s.height.to_u64()} px high, more than the ${limit.to_u64()} px allowed, as its text needs the room.")
-    }
-    s.items[0] = backdrop(width, s.height)
+    // The ticks need the plot's height, which depends on the labels below, which depend on the
+    // width that the tick labels leave. So the ticks are chosen twice, first with a guess.
+    let guess = k.gap + 2.0 * k.line() + x_title.height + k.pad
+    let fair = std.f64.min(r.height * 0.55, cap(r) - top - guess)
+    let (guessed, _) = best_ticks(r, k, std.f64.max(std.f64.max(goal(r) - top - guess, fair), LEAST))
+    let left = k.pad + widest(guessed.labels, k.label, m) + 8.0
+    let band = scale.Band { start: left, width: width - left - k.pad, count: r.categories.len() }
 
-    let p = Plot { scene: s, area, band, y, notes }
-    p.scene.open(scene.Group { class: "grid" })
-    for t in p.y.ticks { let at = p.y_at(t); rule(mut p.scene, left, at, area.right(), at, .SurfaceAlt) }
-    p.scene.close()
-    for i in 0..p.y.ticks.len() {
-        let l = scene.layout(p.y.labels[i], LABEL, .None, false, m)
-        put(mut p.scene, l, left - 8.0, p.y_at(p.y.ticks[i]), .End, .Ink, "y-label")
+    let choices = label_choices(r.categories, band, width, k, m)
+    let pick: u64 = 0
+    let least = std.f64.INFINITY
+    let (y, plot, height) = (copy_linear(guessed), 0.0f64, 0.0f64)
+    for c in 0..choices.len() {
+        let under = k.gap + choices[c].height + x_title.height + k.pad
+        // Labels must not squeeze the plot away. It keeps a fair share of the height by growing
+        // the drawing, if that is allowed, and at least enough to set the tick labels apart.
+        let share = std.f64.min(r.height * 0.55, cap(r) - top - under)
+        let h = std.f64.max(std.f64.max(goal(r) - top - under, share), LEAST)
+        let (ticks, lost) = best_ticks(r, k, h)
+        // Wider tick labels than the first guess would run off the left.
+        if k.pad + widest(ticks.labels, k.label, m) + 8.0 > left + 0.001 {
+            ticks = copy_linear(guessed)
+            lost = squashed(h * used(ticks, r.low, r.high), goal(r) * DATA_SHARE)
+        }
+        h = std.f64.max(h, (ticks.ticks.len() - 1).to_f64() * (k.line() + 1.0))
+        let all = std.f64.ceil(top + h + under)
+        let cost = fixed + choices[c].cost + lost + 40.0 * std.f64.max(all / goal(r) - 1.0, 0.0)
+        if is_cramped(r, ticks, h, all) { cost += CRAMPED }
+        if r.max_height is .Some(limit) && all > limit { cost += TOO_HIGH + all - limit }
+        if cost < least { least = cost; pick = c; y = move ticks; plot = h; height = all }
     }
-    for l in below.labels {
-        if l.upright { put_upright(mut p.scene, l.label, l.x, area.bottom() + 6.0, "x-label") }
-        else { put(mut p.scene, l.label, l.x, area.bottom() + 6.0 + l.label.height / 2.0, .Middle, .Ink, "x-label") }
+    if least >= beat { return .None }
+    if is_cramped(r, y, plot, height) { notes.push("The text leaves little room for the bars. A larger baseSize or canvasSize would help.") }
+    let below = choices.swap_remove(pick) ?? Below {}
+    .Some(Plan { look: k, title, key, y_title, x_title, y, band, below, top, plot, height, notes, cost: least })
+}
+
+priv fn is_cramped(r: Request, y: scale.Linear, plot: f64, height: f64) -> bool { plot * used(y, r.low, r.high) < height * LEAST_SHARE }
+
+priv fn copy_linear(y: scale.Linear) -> scale.Linear { scale.Linear { low: y.low, high: y.high, ticks: y.ticks.clone(), labels: y.labels.clone() } }
+
+/// Draws everything but the data, in the way that costs the reader least of all those tried.
+pub fn frame<M: scene.Measure>(r: Request, m: M) -> Plot {
+    let guess = scale.linear(r.low, r.high, 6, r.whole)
+    let width = choose_width(r, widest(guess.labels, LABEL, m) + LOOKS[0].pad + 8.0, m)
+    // Each plan costs less than the one before. The first look always gives one.
+    let plans: Vec<Plan> = []
+    let least = std.f64.INFINITY
+    for k in LOOKS {
+        // A plan costs at least as much as its look, and looks are in order of cost.
+        if k.cost >= least { break }
+        let .Some(p) = plan(r, k, width, least, m) else { continue }
+        least = p.cost
+        plans.push(move p)
     }
-    for n in below.notes { p.notes.push(n.clone()) }
-    put(mut p.scene, x_label, left + area.w / 2.0 - std.f64.max(left + area.w / 2.0 + x_label.width / 2.0 - width + PAD, 0.0), area.bottom() + 6.0 + below.height + x_label.height / 2.0, .Middle, .Muted, "x-title")
-    p
+    draw_frame(r, plans[plans.len() - 1], width, m)
+}
+
+priv fn draw_frame<M: scene.Measure>(r: Request, p: Plan, width: f64, m: M) -> Plot {
+    let k = p.look
+    let s = scene.Scene { kind: r.kind.clone(), width, height: p.height, title: if r.title.is_empty() { .None } else { .Some(r.title.clone()) } }
+    s.items.push(backdrop(width, p.height))
+    let y = k.pad
+    put(mut s, p.title, k.pad, y + p.title.height / 2.0, .Start, .Ink, "title")
+    if p.title.height > 0.0 { y += p.title.height + k.gap }
+    draw_key(mut s, p.key, k, y)
+    if p.key.height > 0.0 { y += p.key.height + k.gap }
+    put(mut s, p.y_title, k.pad, y + p.y_title.height / 2.0, .Start, .Muted, "y-title")
+
+    let left = p.band.start
+    let area = scene.Rect { x: left, y: p.top, w: p.band.width, h: p.plot }
+    let notes = p.notes.clone()
+    if r.max_height is .Some(limit) && p.height > limit {
+        notes.push("The drawing is ${p.height.to_u64()} px high, more than the ${limit.to_u64()} px allowed, as its text needs the room.")
+    }
+    for n in p.below.notes { notes.push(n.clone()) }
+    let out = Plot { scene: s, area, band: p.band, y: copy_linear(p.y), notes }
+    out.scene.open(scene.Group { class: "grid" })
+    for t in out.y.ticks { let at = out.y_at(t); rule(mut out.scene, left, at, area.right(), at, .SurfaceAlt) }
+    out.scene.close()
+    for i in 0..out.y.ticks.len() {
+        let (l, _) = k.fit(out.y.labels[i], k.label, width, 1, m)
+        put(mut out.scene, l, left - 8.0, out.y_at(out.y.ticks[i]), .End, .Ink, "y-label")
+    }
+    let under = area.bottom() + k.gap
+    for l in p.below.labels {
+        if l.upright { put_upright(mut out.scene, l.label, l.x, under, "x-label") }
+        else { put(mut out.scene, l.label, l.x, under + l.label.height / 2.0, .Middle, .Ink, "x-label") }
+    }
+    // Under the middle of the plot, unless it would leave the drawing on the right.
+    let half = p.x_title.width / 2.0
+    put(mut out.scene, p.x_title, std.f64.min(left + area.w / 2.0, width - k.pad - half), under + p.below.height + p.x_title.height / 2.0, .Middle, .Muted, "x-title")
+    out
 }
 
 /// The line bars start from. Drawn after them, so that it is not broken up.

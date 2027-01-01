@@ -37,3 +37,19 @@ test "fitting keeps to its room and says when text is lost" {
     let (c, cut) = fit(long, LABEL, 60.0, 2, m)
     assert cut && c.width <= 60.0
 }
+
+test "names cut to the same text show where they differ" {
+    let long = "Telecommunications and media in the whole of"
+    let all = fit_all(["$long North America", "$long South America", "Retail"], LABEL, 110.0, 1, scene.TableMeasure {})
+    assert all.cut == 2 && all.numbered == 0
+    assert all.labels[0].lines[0].text.ends_with("…North America") && all.labels[1].lines[0].text.ends_with("…South America")
+    assert all.labels[2].lines[0].text == "Retail"
+}
+
+test "names that differ only in spaces are numbered" {
+    let all = fit_all(["a b", "a  b", " a b "], LABEL, 110.0, 1, scene.TableMeasure {})
+    assert all.numbered == 3 && all.labels[1].lines[0].text == "a  b (2)"
+    // A name that already ends in a number still gets a label of its own.
+    let more = fit_all(["a", "a ", "a (1)"], LABEL, 110.0, 1, scene.TableMeasure {})
+    assert clashes(more.labels).is_empty() && more.numbered == 3
+}
