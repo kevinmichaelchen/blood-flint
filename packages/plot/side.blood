@@ -210,7 +210,8 @@ priv fn side_plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, 
         let beside = beside_of(r.categories, room, h / count, k, m)
         before = beside.width
         let foot = best_foot(r, k, k.pad + beside.width + BESIDE, width, m)
-        if foot.height > foot_guess {
+        // Lower labels than the guess can leave the room that the bars need.
+        if foot.height > foot_guess || h < needed(r) {
             h = side_height(r, k, rest + foot.height, count * each)
             beside = beside_of(r.categories, std.f64.min(room, std.f64.max(beside.width, 1.0) + 0.001), h / count, k, m)
         }

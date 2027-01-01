@@ -469,7 +469,7 @@ test "any sideways chart passes the checks" (seed: u64, mut random: std.Tape) {
         for _ in 0..random.pick(25) + 1 { names.push(random_label(mut random)) }
         let keys: Vec<str> = []
         for _ in 0..random.pick(if kind == "Pyramid Chart" { 2 } else { 12 }) + 1 { keys.push(random_label(mut random)) }
-        let size = std.f64.pow(10.0, random.pick(24).to_f64() - 12.0)
+        let size = std.f64.pow(10.0, if random.pick(4) == 0 { random.pick(500).to_f64() - 305.0 } else { random.pick(24).to_f64() - 12.0 })
         let low = if kind == "Pyramid Chart" { 0.0 } else { [0.0f64, 1000.0, 2000.0][random.pick(3)] }
         let rows: Vec<str> = []
         for _ in 0..random.pick(120) {
@@ -489,6 +489,7 @@ test "any sideways chart passes the checks" (seed: u64, mut random: std.Tape) {
         let more = match kind { "Gantt Chart" => if dated { ",\"x\":\"a\",\"x2\":\"b\"" } else { ",\"x\":\"v\",\"x2\":\"g\"" }, "Bullet Chart" => ",\"x\":\"v\",\"goal\":\"g\"", "Waterfall Chart" => ",\"x\":\"v\"", "Grouped Bar Chart" => ",\"x\":\"v\",\"group\":\"s\"", _ => ",\"x\":\"v\",\"color\":\"s\"" }
         let text = side_spec(kind, "\"y\":\"n\"$more", std.text.join(rows, ","), ",\"title\":${std.json.encode(random_label(mut random))}")
         text = text.replace("{\"n\":\"Category\",", "{\"n\":\"${if dated && kind != "Gantt Chart" { "Date" } else { "Category" }}\",\"g\":\"Number\",\"a\":\"Date\",\"b\":\"Date\",")
+        if random.pick(3) == 0 { text = text.replace(",\"title\":", ",\"canvasSize\":{\"height\":${160 + random.pick(300)}},\"title\":") }
         let w = 160.0 + random.pick(700).to_f64()
         let d = drawn(text, .Some(w))?
         let faults = check(d)?
@@ -616,9 +617,16 @@ test "sideways types: tasks that touch stay apart" {
 
 test "sideways types: what fills a Gantt chart is its bars, unless none has a length" {
     let d = drawn(side_spec("Gantt Chart", TASKS, "{\"n\":\"A\",\"a\":0,\"b\":5},{\"n\":\"B\",\"a\":3,\"b\":9}"))?
-    let squeezed = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width * 5.0, height: d.scene.height }
-    for item in d.scene.items { squeezed.items.push(item.clone()) }
-    assert check(d)?.is_empty() && caught(d, squeezed, d.notes, .Readable)?
+    // Plenty of room, but bars that take little of it.
+    let short = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height }
+    let inside = false
+    for item in d.scene.items {
+        if item is .Open(g) { inside = g.class == "bar" }
+        if inside && item is .Shape(shape) && shape.geom is .Box { rect, .. } {
+            short.shape(scene.Shape { geom: .Box { rect: scene.Rect { x: 200.0, y: rect.y, w: 20.0, h: rect.h }, radius: 0.0 }, fill: shape.fill })
+        } else { short.items.push(item.clone()) }
+    }
+    assert check(d)?.is_empty() && caught(d, short, d.notes, .Readable)?
     let points = drawn(side_spec("Gantt Chart", TASKS, "{\"n\":\"A\",\"a\":4,\"b\":4}"))?
     assert check(points)?.is_empty()
 }
@@ -657,4 +665,25 @@ test "sideways types: equal goals of one category count once, and others are add
     let (x, y) = (audit.read(same.scene).goals[0].at, audit.read(other.scene).goals[0].at)
     assert x.x > bars(same)[0].right() && y.x > bars(other)[0].right()
     assert caught(other, other.scene, [], .Goals)? && caught(same, same.scene, ["1 goal is the sum of different goals in the same category."], .Goals)?
+}
+
+test "sideways types: a mark is never written with less than a pixel where there is room for one" {
+    let rows: Vec<str> = []
+    for i in 0..100 { rows.push("{\"n\":\"A\",\"a\":1,\"b\":6}"); rows.push("{\"n\":\"t$i\",\"a\":2,\"b\":${3 + i % 5}}") }
+    let crowd = drawn(side_spec("Gantt Chart", TASKS, std.text.join(rows, ","), ",\"canvasSize\":{\"height\":160}"))?
+    assert check(crowd)?.is_empty() && crowd.notes.contains("200 of the bars cannot be seen, as there is less than a pixel for each. A larger baseSize or canvasSize would help.")
+    for n in [crowd.notes.len() - 1] { let notes = crowd.notes.clone(); notes.truncate(n); assert caught(crowd, crowd.scene, notes, .Bars)? }
+    // The hundred other tasks have room for a pixel, if the one task does not.
+    let free = drawn(side_spec("Gantt Chart", TASKS, std.text.join(rows, ",")))?
+    assert check(free)?.is_empty() && free.notes[free.notes.len() - 1].starts_with("100 of the bars cannot be seen")
+    let sparse: Vec<str> = []
+    for i in 0..120 { sparse.push("{\"n\":\"t$i\",\"s\":\"s$i\",\"v\":${i + 1}}") }
+    for (kind, channel) in [("Grouped Bar Chart", "group"), ("Lollipop Chart", "color"), ("Stacked Bar Chart", "color")] {
+        let d = drawn(side_spec(kind, "\"x\":\"v\",\"y\":\"n\",\"$channel\":\"s\"", std.text.join(sparse, ",")))?
+        let seen = audit.read(d.scene)
+        assert check(d)?.is_empty() && seen.bars.len() + seen.sticks.len() == 120
+        for b in seen.bars { assert b.at.h >= 0.995 }
+        for w in seen.sticks { if w.dot is .Some(dot) { assert dot.at.h >= 0.995 } }
+        for n in d.notes { assert !n.contains("cannot be seen") }
+    }
 }
