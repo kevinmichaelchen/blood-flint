@@ -51,8 +51,9 @@ priv fn category_name(l: data.Labels, i: u64) -> str {
     }
 }
 
+/// Where the bar would be if the chart stood upright.
 priv fn place(p: plot.Plot, s: Span, x: f64, width: f64) -> scene.Rect {
-    let (a, b) = (p.y_at(s.from), p.y_at(s.to))
+    let (a, b) = (p.level(s.from), p.level(s.to))
     if s.stacked { return scene.Rect { x, y: std.f64.min(a, b), w: width, h: std.f64.abs(a - b) } }
     // A zero gets a mark across the line, so that it looks neither missing nor larger than the
     // smallest bar.
@@ -88,6 +89,7 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
         if !t.series.is_empty() { name = "$name, ${t.series[s.series]}" }
         let seen = rect.h >= LEAST
         if !seen { thin += 1 }
+        rect = p.lay(rect)
         p.scene.open(scene.Group { role: if seen { .Node } else { .Plain }, class: "bar", id: name, bounds: .Some(rect) })
         p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(s.series.to_u32()) })
         p.scene.close()
@@ -96,8 +98,10 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     if f.levels.len() > 1 {
         p.scene.open(scene.Group { class: "links" })
         for i in 1..f.levels.len() {
-            let y = p.y_at(f.levels[i - 1])
-            p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: p.band.middle(f.spans[i - 1].category) + width / 2.0, y }, .Line { x: p.band.middle(f.spans[i].category) - width / 2.0, y }] }, stroke: .Muted })
+            let y = p.level(f.levels[i - 1])
+            let (x0, y0) = p.spot(p.band.middle(f.spans[i - 1].category) + width / 2.0, y)
+            let (x1, y1) = p.spot(p.band.middle(f.spans[i].category) - width / 2.0, y)
+            p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: .Muted })
         }
         p.scene.close()
     }

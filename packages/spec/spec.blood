@@ -57,6 +57,9 @@ pub struct Encoding {
 @derive(Copy, Eq, Show)
 pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter }
 
+/// Whether the values can run along x instead of y.
+pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall }
+
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
     match name {
@@ -262,7 +265,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
             group = .Some(move color)
         }
     }
-    if x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }
+    if x.aggregate != .None && !form.turns() { unsupported.push("chart_spec.encodings.x.aggregate") }
     if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.group.aggregate") }
 
     let .Some(data) = object(root, "data")? else { fail invalid("data is missing.") }

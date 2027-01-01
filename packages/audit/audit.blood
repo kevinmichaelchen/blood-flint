@@ -130,7 +130,8 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
     let a = Auditor {}
     for f in plot.check(s) { a.add(.Clear, f) }
     check_size(mut a, c, s, notes)
-    let seen = read(s)
+    let seen = see(t, s)
+    if t.sideways { check_side(mut a, s, notes) }
     if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() {
         a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels")
         return a.faults
@@ -277,6 +278,7 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, c
         // Bars side by side are centred together, and a stack by itself.
         let off = if slots > 1 { (v.series.to_f64() - (slots - 1).to_f64() / 2.0) * m.at.w } else { 0.0 }
         if std.f64.abs(m.at.x + m.at.w / 2.0 - mid - off) > SLACK { a.add(.Bars, "bar $i is not where its series belongs") }
+        if std.f64.abs(m.at.w - seen.bars[0].at.w) > SLACK { a.add(.Bars, "bar $i is not as wide as the others") }
         if m.at.w < 1.0 && !noted(notes, "thinner than a pixel") { a.add(.Bars, "bar $i is too thin to see, with no note") }
         if bars[i].part && i > 0 && t.values[i - 1].category == v.category {
             if seen.bars[i - 1].at.x != m.at.x || seen.bars[i - 1].at.w != m.at.w { a.add(.Bars, "part $i is not in line with its stack") }
@@ -305,8 +307,11 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, c
     }
 }
 
-/// The share of the height between the highest and lowest end of any bar. None if all are zero.
-pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Error } { share_of(c.form, data.table(c)?, s, read(s)) }
+/// The share of the height, or of the width in a sideways chart, between the highest and lowest end of any bar. None if all are zero.
+pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Error } {
+    let t = data.table(c)?
+    share_of(c.form, t, s, see(t, s))
+}
 
 priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> Option<f64> {
     let any = false
@@ -322,12 +327,12 @@ priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> 
     for l in seen.lines { for part in l.parts { for (_, y) in part { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } } }
     // A line is read by its distance from zero, as a bar is.
     for i in 0..seen.ticks.len() { if seen.bars.is_empty() && seen.ticks[i].text == "0" { top = std.f64.min(top, seen.grid[i].0); bottom = std.f64.max(bottom, seen.grid[i].0) } }
-    .Some((bottom - top) / s.height)
+    .Some((bottom - top) / if t.sideways { s.width } else { s.height })
 }
 
 priv fn check_readable(mut a: Auditor, form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
     for item in s.items { if item is .Text(label) && label.font.size < 10.0 { a.add(.Readable, "\"${label.text}\" is ${label.font.size} px"); break } }
-    if share_of(form, t, s, seen) is .Some(share) && share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the height, with no note") }
+    if share_of(form, t, s, seen) is .Some(share) && share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the ${if t.sideways { "width" } else { "height" }}, with no note") }
 }
 
 /// Faults for two different names with the same label. `found` has each label and what it names.
@@ -369,7 +374,7 @@ priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<s
                         hit = w.text == data.MISSING
                     } else {
                         let d = scale.date_label(moments[i])
-                        hit = w.text == if d.far == far { d.near.clone() } else { "${d.near} ${d.far}" }
+                        hit = w.text == if d.far == far { d.near.clone() } else { "${d.near}${if t.sideways { "," } else { "" }} ${d.far}" }
                         if hit { far = d.far.clone() }
                     }
                 }

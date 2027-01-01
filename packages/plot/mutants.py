@@ -1,0 +1,18 @@
+TESTS = "sideways"
+MUTANTS = [
+    ("plot.blood", "{ -p.across(v) }", "{ p.across(v) }"),
+    ("plot.blood", "Rect { x: -r.bottom(), y: r.x,", "Rect { x: -r.y, y: r.x,"),
+    ("plot.blood", "{ (-y, x) }", "{ (-y, x + 1.0) }"),
+    ("plot.blood", "return side_frame(r, m)", ""),
+    ("side.blood", "std.f64.max(left, half[0] + 4.0)", "left"),
+    ("side.blood", "std.f64.max(k.pad, half[last] + 4.0)", "k.pad"),
+    ("side.blood", "if turned { 1.0 } else { TICK_APART } > w / last.to_f64()", "-40.0 > w / last.to_f64()"),
+    ("side.blood", "if scene.widest_word(literal(names[i]), k.label, false, m) > room { 1 } else { lines }", "lines"),
+    ("side.blood", "if part >= line { 1 } else {", "if part >= 0.5 * line { 1 } else {"),
+    ("side.blood", "std.f64.max(k.gap, (k.line() - part) / 2.0 + 1.0)", "k.gap"),
+    ("side.blood", "if close && n + 1 < choices.len() { continue }", ""),
+    ("side.blood", "filled < width * LEAST_SHARE || ", ""),
+    ("side.blood", " || h < all * LEAST_SHARE", ""),
+    ("side.blood", "if hidden > 0 {", "if hidden > 1 {"),
+    ("side.blood", "cost += TOO_HIGH + all - limit", "cost += 0.0"),
+]

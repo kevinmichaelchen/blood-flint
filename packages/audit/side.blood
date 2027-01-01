@@ -1,0 +1,55 @@
+/// Reads charts that lie on their side.
+namespace audit
+
+/// The drawing stood up, so that the checks for upright charts can read it: what goes right goes up, and what
+/// goes down goes right. The legend stays as it is.
+priv fn upright(s: scene.Scene) -> scene.Scene {
+    let out = scene.Scene { kind: s.kind.clone(), width: s.height, height: s.width }
+    let open: Vec<bool> = []
+    for item in s.items {
+        let still = !open.is_empty() && open[open.len() - 1]
+        match item {
+            .Open(g) => {
+                still = still || g.class.starts_with("legend")
+                open.push(still)
+                let class = if g.class == "x-label" { "y-label" } else if g.class == "y-label" { "x-label" } else { g.class.clone() }
+                out.open(scene.Group { role: g.role, class, id: g.id.clone(), bounds: if g.bounds is .Some(b) { .Some(if still { b } else { up(b) }) } else { .None } })
+            }
+            .Close => { let _ = open.pop() ?? false; out.close() }
+            .Text(t) => out.text(scene.Text { text: t.text.clone(), x: t.x, y: t.y, width: t.width, font: t.font, anchor: t.anchor, paint: t.paint, turn: t.turn }),
+            .Icon(_) => {}
+            .Shape(shape) => {
+                let geom = if still { shape.geom.clone() } else {
+                    match shape.geom {
+                        .Box { rect, radius } => scene.Geom.Box { rect: up(rect), radius },
+                        .Ellipse { cx, cy, rx, ry } => scene.Geom.Ellipse { cx: cy, cy: -cx, rx: ry, ry: rx },
+                        .Path { segs } => {
+                            let turned: Vec<scene.Seg> = []
+                            for g in segs { match g { .Move { x, y } => turned.push(.Move { x: y, y: -x }), .Line { x, y } => turned.push(.Line { x: y, y: -x }), _ => turned.push(g) } }
+                            scene.Geom.Path { segs: turned }
+                        }
+                    }
+                }
+                out.shape(scene.Shape { geom, fill: shape.fill, stroke: shape.stroke, width: shape.width })
+            }
+        }
+    }
+    out
+}
+
+priv fn up(r: scene.Rect) -> scene.Rect { scene.Rect { x: r.y, y: -r.right(), w: r.h, h: r.w } }
+
+/// What is in the drawing, as if the chart stood upright.
+fn see(t: data.Table, s: scene.Scene) -> Seen { if t.sideways { read(upright(s)) } else { read(s) } }
+
+/// What a chart on its side has to keep to besides: names on the left of the plot, numbers below it,
+/// and a plot that is not squashed from above either.
+fn check_side(mut a: Auditor, s: scene.Scene, notes: Vec<str>) {
+    let seen = read(s)
+    // Each line of the grid runs from the top of the plot to its bottom.
+    let (top, bottom, left) = (std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.INFINITY)
+    for item in upright(s).items { if item is .Shape(shape) && shape.geom is .Path { segs } && shape.stroke == .SurfaceAlt { for g in segs { match g { .Move { x, y } | .Line { x, y } => { top = std.f64.min(top, x); bottom = std.f64.max(bottom, x); left = std.f64.min(left, -y) }, _ => {} } } } }
+    for w in seen.ticks { if w.at.right() > left { a.add(.Names, "\"${w.text}\" is not on the left of the plot") } }
+    for w in seen.names { if w.at.y < bottom { a.add(.Axis, "\"${w.text}\" is not below the plot") } }
+    if bottom - top < s.height / 4.0 && !noted(notes, "leaves little room") { a.add(.Readable, "the plot is ${bottom - top} px high of ${s.height}, with no note") }
+}

@@ -1,0 +1,184 @@
+/// Every small chart that lies on its side, checked against every promise.
+namespace flint
+
+/// The chart with its values along x and its categories down y.
+priv fn on_side(move c: spec.Chart, form: spec.Form) -> spec.Chart {
+    let spec.Chart { title, x, y, group, rows, width, height, max_width, max_height, .. } = move c
+    spec.Chart { form, title, x: y, y: x, group: if form == .Waterfall { .None } else { group }, rows, width, height, max_width, max_height }
+}
+
+priv const SIDEWAYS: [spec.Form; 4] = [.GroupedBar, .Bar, .StackedBar, .Waterfall]
+
+/// Every pattern of 6 values and a missing row.
+priv fn side_values(form: spec.Form, cats: u64, keys: u64, dated: bool = false) -> Tally fails { spec.Error } {
+    let t = tally()
+    let values: [f64; 7] = [0.0, -7.0, -0.01, 0.0, 0.03, 0.05, 3.0]
+    let total: u64 = 1
+    for _ in 0..cats * keys { total *= 7 }
+    for code in 0..total {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        let rest = code
+        for i in 0..cats * keys {
+            let k = rest % 7
+            rest /= 7
+            if k > 0 { rows.push((if dated { UNEVEN[i / keys].clone() } else { "c${i / keys}" }, "s${i % keys}", .Number(values[k]))) }
+        }
+        t.try_chart(on_side(chart(rows, keys > 1, dated, 320.0), form))?
+    }
+    t
+}
+
+test "sideways: every pattern of values in 3 categories and 2 series, grouped" { assert side_values(.GroupedBar, 3, 2)?.broken(117_000) == "" }
+test "sideways: every pattern of values in 3 categories and 2 series, stacked" { assert side_values(.StackedBar, 3, 2)?.broken(117_000) == "" }
+test "sideways: every pattern of values in smaller charts of every form" {
+    for form in SIDEWAYS { for dated in [false, true] { if dated && form != .GroupedBar { continue }; for (cats, keys) in [(1u64, 1u64), (1, 2), (1, 3), (1, 4), (2, 1), (2, 2), (3, 1), (4, 1)] {
+        assert side_values(form, cats, keys, dated)?.broken(7) == ""
+    } } }
+}
+
+priv fn side_names(width: f64) -> Tally fails { spec.Error } {
+    let t = tally()
+    for c in picks(NAMES.len(), 3) { for k in [[0u64, 0], [3, 6], [8, 9]] {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..c.len() { for j in 0u64..2 { rows.push((NAMES[c[i]].clone(), NAMES[k[j]].clone(), .Number((i * 5 + j).to_f64() - 4.0))) } }
+        for height in [160.0f64, 320.0] {
+            if height == 160.0 && width != 400.0 { continue }
+            let d = on_side(chart(rows, k[1] > 0, false, width), .GroupedBar)
+            d.max_height = .Some(height)
+            t.try_chart(d)?
+        }
+    } }
+    t
+}
+
+test "sideways: every choice of up to 3 names, 160 wide" { assert side_names(160.0)?.broken(2_400) == "" }
+test "sideways: every choice of up to 3 names, 240 wide" { assert side_names(240.0)?.broken(2_400) == "" }
+test "sideways: every choice of up to 3 names, 400 wide" { assert side_names(400.0)?.broken(4_900) == "" }
+test "sideways: every choice of up to 3 names, 800 wide" { assert side_names(800.0)?.broken(2_400) == "" }
+
+test "sideways: every set of 10 dates, at 2 widths and 2 heights" {
+    let t = tally()
+    let dates = ["2024", "2024-02-29", "2024-12-31", "2025-01-01", "2025-01-06", "2025-01-07T09:30:00Z", "2025-01-07T09:31:05Z", "2025-Q2", "2031-11", "-"]
+    for width in [160.0f64, 400.0] { for height in [160.0f64, 320.0] { if width == 400.0 && height == 320.0 { continue }; for set in 1u64..1024 {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..10 { if (set >> i) & 1 == 1 { rows.push((dates[i].clone(), "", .Number(i.to_f64() - 3.0))) } }
+        let c = on_side(chart(rows, false, true, width), .Bar)
+        c.max_height = .Some(height)
+        t.try_chart(c)?
+    } } }
+    assert t.broken(3_000) == ""
+}
+
+priv fn side_sizes(form: spec.Form) -> Tally fails { spec.Error } {
+    let t = tally()
+    for kind in 0u64..6 {
+        // The two forms share the kinds between them, as the labels are the same in both.
+        if (kind % 2 == 0) == (form == .StackedBar) { continue }
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..[3u64, 8, 30][kind % 3] { for j in 0u64..4 {
+            let name = if kind >= 3 { "20${10 + i}-0${1 + i % 9}-15" } else { "${NAMES[6 - i % 7]} $i" }
+            rows.push((name, NAMES[7 - j].clone(), .Number((i * 7 + j * 5 % 11).to_f64() - 9.0)))
+        } }
+        for width in 160u64..=800 { t.try_chart(on_side(chart(rows, true, kind >= 3, width.to_f64()), form))? }
+        for height in 160u64..=700 {
+            let c = on_side(chart(rows, true, kind >= 3, 420.0), form)
+            c.title = "A title that is long enough to need two lines in a narrow drawing"
+            c.height = height.to_f64()
+            c.max_height = .Some(height.to_f64())
+            t.try_chart(c)?
+        }
+    }
+    t
+}
+
+test "sideways: every width and every height limit, pixel by pixel, grouped" { assert side_sizes(.GroupedBar)?.broken(3_500) == "" }
+test "sideways: every width and every height limit, pixel by pixel, stacked" { assert side_sizes(.StackedBar)?.broken(3_500) == "" }
+
+test "sideways: every number of categories to 60 and series to 12, at 3 widths" {
+    let t = tally()
+    for width in [160.0f64, 300.0, 800.0] { for cats in 0u64..=60 { for keys in [0u64, 1, 2, 5, 12] { for dated in [false, true] { for form in SIDEWAYS {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..cats { for j in 0..std.num.max(keys, 1) {
+            rows.push((if dated { "20${10 + i}-06-30" } else { "Category $i" }, "Series $j", .Number((i * 7 + j * 5).to_f64() - 20.0)))
+        } }
+        t.try_chart(on_side(chart(rows, keys > 0, dated, width), form))?
+    } } } } }
+    assert t.broken(7_000) == ""
+}
+
+test "sideways: every range of values from 1 to 99 times a power of ten, at 4 widths" {
+    let t = tally()
+    for width in [160.0f64, 200.0, 300.0, 600.0] { for power in 0u64..24 { for top in 1u64..100 { for below in [0.0f64, 0.3, 1.0] {
+        let size = top.to_f64() * std.f64.pow(10.0, power.to_f64() - 9.0)
+        t.try_chart(on_side(chart([(NAMES[3].clone(), "", .Number(size)), ("b", "", .Number(-size * below)), ("a", "", .Number(size / 3.0))], false, false, width), .Bar))?
+    } } } }
+    assert t.broken(28_000) == ""
+}
+
+priv fn side_spec(kind: str, encodings: str, rows: str, more: str = "") -> str {
+    "{\"data\":{\"values\":[$rows]},\"semantic_types\":{\"n\":\"Category\",\"v\":\"Amount\",\"s\":\"Category\"},\"chart_spec\":{\"chartType\":\"$kind\",\"encodings\":{$encodings}$more}}"
+}
+
+/// Every one of these has to be caught, under its own promise.
+priv fn all_caught(d: Drawing, mutants: Vec<(str, u64, Edit, audit.Promise)>) fails { spec.Error } {
+    assert std.text.join(check(d)?, "; ") == ""
+    let missed = ""
+    for (class, nth, how, by) in mutants {
+        let hit = caught(d, edit(d, class, nth, how), d.notes, by)?
+        if !hit { missed.push("$class $nth breaks $by but is not caught. ") }
+    }
+    assert missed == ""
+}
+
+priv const NORTH: str = "{\"n\":\"North\",\"s\":\"a\",\"v\":10},{\"n\":\"North\",\"s\":\"b\",\"v\":-5},{\"n\":\"South\",\"s\":\"a\",\"v\":0},{\"n\":\"South\",\"s\":\"b\",\"v\":0.01}"
+
+test "sideways: every kind of broken drawing is caught" {
+    all_caught(drawn(side_spec("Grouped Bar Chart", "\"x\":\"v\",\"y\":\"n\",\"group\":\"s\"", NORTH, ",\"title\":\"Title\""))?, [
+        ("y-label", 0, .Shift(60.0, 0.0), .Clear), ("y-label", 0, .Shift(30.0, 0.0), .Names), ("y-label", 0, .Shift(0.0, 90.0), .Names), ("y-label", 0, .Say("South"), .Names), ("y-label", 1, .Drop, .Names),
+        ("x-label", 0, .Shift(3.0, 0.0), .Axis), ("x-label", 0, .Say("−4"), .Axis), ("x-label", 1, .Drop, .Axis), ("x-label", 0, .Shift(0.0, -30.0), .Axis),
+        ("bar", 0, .Drop, .Bars), ("bar", 0, .Shift(1.0, 0.0), .Bars), ("bar", 1, .Shift(0.0, 1.0), .Bars), ("bar", 2, .Shift(0.0, -60.0), .Bars), ("bar", 0, .Taller(1.0), .Bars),
+        ("bar", 0, .Paint(1), .Colour), ("x-title", 0, .Say("n"), .Names), ("y-title", 0, .Drop, .Names), ("x-label", 0, .Small, .Readable),
+    ])?
+    all_caught(drawn(side_spec("Waterfall Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":\"a\",\"v\":10},{\"n\":\"b\",\"v\":-4},{\"n\":\"c\",\"v\":5}"))?, [
+        ("bar", 1, .Shift(1.0, 0.0), .Bars), ("links", 0, .Shift(2.0, 0.0), .Bars), ("links", 0, .Drop, .Bars), ("bar", 1, .Paint(2), .Colour),
+    ])?
+}
+
+test "sideways: values grow to the right, and the first category is on top" {
+    let d = drawn(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":\"a\",\"v\":10},{\"n\":\"b\",\"v\":20},{\"n\":\"c\",\"v\":-10}"))?
+    let b = bars(d)
+    assert near(b[1].w, 2.0 * b[0].w) && near(b[0].x, b[1].x) && near(b[2].right(), b[0].x) && b[0].y < b[1].y
+    assert texts(d, "y-label") == ["a", "b", "c"] && texts(d, "x-title") == ["v"] && texts(d, "y-title") == ["n"]
+}
+
+priv fn refusal(text: str) -> str {
+    let d = drawn(text) catch { e => return e.message() }
+    "drew it, with ${d.notes.len()} notes"
+}
+
+test "sideways: the spec or the data says which way a chart runs" {
+    let rows = "{\"n\":\"a\",\"v\":10},{\"n\":\"b\",\"v\":30},{\"n\":\"b\",\"v\":20}"
+    let plain = side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", rows).replace("\"n\":\"Category\",\"v\":\"Amount\",", "")
+    assert texts(drawn(plain)?, "y-label") == ["a", "b"]
+    // Counts and means run along x too.
+    let count = drawn(side_spec("Bar Chart", "\"x\":{\"aggregate\":\"count\"},\"y\":\"n\"", rows))?
+    assert check(count)?.is_empty() && near(bars(count)[1].w, 2.0 * bars(count)[0].w) && texts(count, "x-title") == ["Count"]
+    let mean = drawn(side_spec("Bar Chart", "\"x\":{\"field\":\"v\",\"aggregate\":\"mean\"},\"y\":\"n\"", rows))?
+    assert check(mean)?.is_empty() && near(bars(mean)[1].w, 2.5 * bars(mean)[0].w)
+    assert refusal(side_spec("Bar Chart", "\"x\":\"v\",\"y\":{\"field\":\"v\"}", rows)).contains("a number on both axes")
+    assert refusal(side_spec("Line Chart", "\"x\":{\"field\":\"v\",\"aggregate\":\"sum\"},\"y\":\"v\"", rows)) == "Not supported: chart_spec.encodings.x.aggregate"
+    assert refusal(side_spec("Bar Chart", "\"x\":\"n\",\"y\":\"s\"", NORTH)).contains("must be a measure")
+    assert refusal(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":2020,\"v\":1}").replace("\"n\":\"Category\",", "")).contains("n holds numbers")
+}
+
+test "sideways: a missing note is caught" {
+    let rows = ""
+    for i in 0..60 { rows.push("${if i > 0 { "," } else { "" }}{\"n\":\"Telecommunications and media in the whole of $i\",\"v\":1}") }
+    let d = drawn(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", rows, ",\"canvasSize\":{\"width\":200,\"height\":200}"))?
+    assert check(d)?.is_empty() && d.notes.len() >= 2
+    for part in ["category label", "have no label"] {
+        let notes: Vec<str> = []
+        for n in d.notes { if !n.contains(part) { notes.push(n.clone()) } }
+        assert notes.len() + 1 == d.notes.len() && caught(d, d.scene, notes, .Names)?
+    }
+}

@@ -1,0 +1,275 @@
+/// The frame on its side: categories down the left, and values along the bottom.
+namespace plot
+
+/// The least space between two tick labels on one line.
+priv const TICK_APART: f64 = 8.0
+/// From the category labels to the plot.
+priv const BESIDE: f64 = 8.0
+
+/// The share of the width that the data should get. Less than the height it gets in an upright chart, as
+/// names beside the plot take width, and are what most charts lie on their side for.
+priv const SIDE_SHARE: f64 = 0.3
+
+/// Labels down the left.
+priv struct Beside {
+    /// Each label with the category it names.
+    labels: Vec<(scene.Label, u64)> = []
+    /// The widest label.
+    width: f64 = 0.0
+    notes: Vec<str> = []
+    cost: f64 = 0.0
+}
+
+/// The value axis: what its labels say, and the room they take.
+priv struct Foot {
+    y: scale.Linear
+    /// For an axis of time or numbers that need not start at zero.
+    stops: Option<Below> = .None
+    turned: bool = false
+    left: f64
+    right: f64
+    height: f64
+    cost: f64
+}
+
+priv struct SidePlan {
+    look: Look
+    head: Head
+    beside: Beside
+    foot: Foot
+    plot: f64
+    height: f64
+    notes: Vec<str>
+    cost: f64
+}
+
+/// The value axis with `n` steps at most. In a mirrored one, both sides count up from the middle.
+priv fn side_ticks(r: Request, n: u64) -> scale.Linear {
+    if !r.mirrored { return scale.linear(r.low, r.high, n, r.whole) }
+    let far = std.f64.max(-r.low, r.high)
+    let y = scale.linear(-far, far, n, r.whole)
+    for l in mut y.labels { l = l.replace("−", "") }
+    y
+}
+
+priv fn side_used(r: Request, y: scale.Linear) -> f64 { used(y, r.low, r.high) }
+
+/// The ticks that suit the width best, if the labels beside them need `left`.
+priv fn best_foot<M: scene.Measure>(r: Request, k: Look, left: f64, width: f64, m: M) -> Foot {
+    if r.timeline is .Some(l) {
+        let band = scale.Band { start: left, width: width - left - k.pad, count: 1 }
+        let .Some(t) = along_of(l, band) else { return Foot { y: scale.linear(0.0, 0.0, 1), left, right: k.pad, height: k.line(), cost: 0.0 } }
+        let stops = stop_labels(along_stops(l, t, false), l.placed(), band, width, ALONG_APART, k, m)
+        return Foot { y: scale.linear(0.0, 0.0, 1), left, right: k.pad, height: stops.height, cost: stops.cost + squashed(t.width, r.width * SIDE_SHARE), stops: .Some(move stops) }
+    }
+    let want = width * SIDE_SHARE
+    let best: Option<Foot> = .None
+    let least = std.f64.INFINITY
+    for turned in [false, true] {
+        // Level labels are easier to read, if there is any way to fit them.
+        if least < std.f64.INFINITY { break }
+        for n in 1u64..=12 {
+            let y = side_ticks(r, n)
+            let last = y.ticks.len() - 1
+            let half: Vec<f64> = []
+            for l in y.labels { half.push(if turned { k.line() / 2.0 } else { m.width(l, k.label) / 2.0 }) }
+            let from = std.f64.max(left, half[0] + 4.0)
+            let right = std.f64.max(k.pad, half[last] + 4.0)
+            let w = width - from - right
+            let fits = for i in 1..=last {
+                if half[i - 1] + half[i] + if turned { 1.0 } else { TICK_APART } > w / last.to_f64() { break false }
+            } else { w > 0.0 }
+            if !fits && !(turned && n == 1) { continue }
+            let share = side_used(r, y)
+            let few = if last > 0 && last < 4 { 2.0 * (4 - last).to_f64() } else { 0.0 }
+            let cost = squashed(w * share, want) + few + 6.0 * (1.0 - share) + if turned { TURNED } else { 0.0 }
+            if cost >= least { continue }
+            least = cost
+            best = .Some(Foot { height: if turned { widest(y.labels, k.label, m) } else { k.line() }, y, turned, left: from, right, cost })
+        }
+    }
+    // One step with turned labels is always taken, whatever the room.
+    best ?? Foot { y: side_ticks(r, 1), left, right: k.pad, height: k.line(), cost: CRAMPED }
+}
+
+/// Which categories have a label when each has `part` of the height: every one if a line fits.
+priv fn every_of(part: f64, line: f64) -> u64 { if part >= line { 1 } else { std.f64.ceil(line / part).to_u64() } }
+
+/// Names in up to three lines, or fewer where each has little height.
+priv fn beside_names<M: scene.Measure>(names: Vec<str>, room: f64, part: f64, k: Look, m: M) -> Beside {
+    let every = every_of(part, k.line())
+    let lines = std.num.clamp(std.f64.floor((part + 0.001) / k.line()).to_u64(), 1, 3)
+    let shown: Vec<str> = []
+    let most: Vec<u64> = []
+    let i: u64 = 0
+    while i < names.len() {
+        // A word split over two lines is harder to read than a name cut short.
+        most.push(if scene.widest_word(literal(names[i]), k.label, false, m) > room { 1 } else { lines })
+        shown.push(names[i].clone())
+        i += every
+    }
+    let all = fit_each(shown, k.label, room, most, m)
+    let out = Beside { cost: all.cost() }
+    for i in 0..all.labels.len() {
+        let l = scene.copy_label(all.labels[i])
+        k.tighten(mut l)
+        out.width = std.f64.max(out.width, l.width)
+        out.labels.push((move l, i * every))
+    }
+    if all.numbered > 0 { out.notes.push(numbered_note(all.numbered)) }
+    if all.cut > 0 { out.notes.push("${plural(all.cut, "category label was", "category labels were")} shortened to fit.") }
+    let hidden = names.len() - out.labels.len()
+    if hidden > 0 { out.notes.push("${plural(hidden, "category has", "categories have")} no label, as there is no room. All the data is drawn.") }
+    out.cost += loss(hidden, names.len(), CUT)
+    out
+}
+
+/// Dates on one line each, and fewer of them where they are close.
+priv fn beside_dates<M: scene.Measure>(moments: Vec<data.Moment>, undated: bool, part: f64, k: Look, m: M) -> Beside {
+    let choices = scale.date_choices(moments)
+    if undated {
+        if choices.is_empty() { choices.push([]) }
+        for c in mut choices { c.push(moments.len()) }
+    }
+    let out = Beside {}
+    for n in 0..choices.len() {
+        let c = choices[n]
+        let close = for i in 1..std.num.max(c.len(), 1) { if (c[i] - c[i - 1]).to_f64() * part < k.line() { break true } } else { false }
+        if close && n + 1 < choices.len() { continue }
+        let far = ""
+        let last: Option<u64> = .None
+        for i in c {
+            // The last choice keeps what has room.
+            if last is .Some(j) && (i - j).to_f64() * part < k.line() { continue }
+            last = .Some(i)
+            let d = if i < moments.len() { scale.date_label(moments[i]) } else { scale.DateLabel { near: data.MISSING.clone(), far: "" } }
+            let l = scene.layout(if d.far == far || d.far.is_empty() { d.near.clone() } else { "${d.near}, ${d.far}" }, k.label, .None, false, m)
+            far = d.far.clone()
+            k.tighten(mut l)
+            out.width = std.f64.max(out.width, l.width)
+            out.labels.push((move l, i))
+        }
+        break
+    }
+    if out.labels.len() < std.num.min(moments.len() + if undated { 1 } else { 0 }, 2) {
+        out.notes.push("Only one place on the y axis has a label, as there is no room for more. All the data is drawn.")
+        out.cost = CUT
+    }
+    out
+}
+
+priv fn beside_of<M: scene.Measure>(l: data.Labels, room: f64, part: f64, k: Look, m: M) -> Beside {
+    match l {
+        .Names(names) => beside_names(names, room, part, k, m),
+        .Dates { moments, undated } => beside_dates(moments, undated, part, k, m),
+        // Numbers are never categories here.
+        .Numbers { .. } => Beside {},
+    }
+}
+
+/// How much space the tick labels keep from the plot. A last category label in little height can
+/// reach below its category.
+priv fn foot_gap(k: Look, part: f64) -> f64 { std.f64.max(k.gap, (k.line() - part) / 2.0 + 1.0) }
+
+/// The height of the plot if all around it takes `rest`, and the categories would like `want`.
+priv fn side_height(r: Request, rest: f64, want: f64) -> f64 {
+    let least = std.f64.max(goal(r) - rest, std.f64.min(r.height * 0.55, cap(r) - rest))
+    std.f64.max(std.f64.clamp(want, least, std.f64.max(cap(r) - rest, least)), LEAST)
+}
+
+/// The best plan with this look, or none if it cannot cost less than `beat`.
+priv fn side_plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M) -> Option<SidePlan> {
+    let head = head_of(r, k, width, m)
+    if head.cost >= beat { return .None }
+    let count = std.num.max(r.categories.len(), 1).to_f64()
+    let end = head.x_title.height + k.pad
+    let rest = head.top + k.gap + end
+    let lanes = (r.lanes + 1).to_f64() * LANE
+    let largest = width - 2.0 * k.pad - BESIDE - LEAST
+    let out: Option<SidePlan> = .None
+    let least = beat
+    let before = std.f64.INFINITY
+    for longest in [LONGEST, 140.0, 115.0, 95.0, 70.0, 45.0] {
+        let room = std.f64.min(longest, largest)
+        // Nothing changes until the limit is shorter than the labels already are.
+        if before <= room { continue }
+        let tall = k.line()
+        if r.categories is .Names(names) && names.len().to_f64() * k.line() * 2.0 <= cap(r) {
+            for n in names { tall = std.f64.max(tall, k.line() * std.num.min(scene.layout(literal(n), k.label, .Some(room), false, m).lines.len(), 3).to_f64()) }
+        }
+        let foot_guess = if r.timeline is .Some(_) { 2.0 * k.line() } else { k.line() }
+        let each = std.f64.max(tall + APART, lanes)
+        let h = side_height(r, rest + foot_guess, count * each)
+        let beside = beside_of(r.categories, room, h / count, k, m)
+        before = beside.width
+        let foot = best_foot(r, k, k.pad + beside.width + BESIDE, width, m)
+        if foot.height > foot_guess {
+            h = side_height(r, rest + foot.height, count * each)
+            beside = beside_of(r.categories, std.f64.min(room, std.f64.max(beside.width, 1.0) + 0.001), h / count, k, m)
+        }
+        let all = std.f64.ceil(head.top + h + foot_gap(k, h / count) + foot.height + end)
+        let w = width - foot.left - foot.right
+        let cost = head.cost + beside.cost + foot.cost + 40.0 * std.f64.max(all / goal(r) - 1.0, 0.0)
+        let filled = if r.timeline is .Some(_) { w - 2.0 * INSET } else { w * side_used(r, foot.y) }
+        let cramped = filled < width * LEAST_SHARE || h < all * LEAST_SHARE
+        if cramped { cost += CRAMPED }
+        if r.max_height is .Some(limit) && all > limit { cost += TOO_HIGH + all - limit }
+        if cost >= least { continue }
+        least = cost
+        let notes = head.notes.clone()
+        if cramped { notes.push("The text leaves little room for the data. A larger baseSize or canvasSize would help.") }
+        out = .Some(SidePlan { look: k, head: head.duplicate(), beside, foot, plot: h, height: all, notes, cost })
+    }
+    out
+}
+
+priv fn side_frame<M: scene.Measure>(r: Request, m: M) -> Plot {
+    let width = std.f64.min(r.width, r.max_width ?? r.width)
+    // Each plan costs less than the one before. The first look always gives one.
+    let plans: Vec<SidePlan> = []
+    let least = std.f64.INFINITY
+    for k in LOOKS {
+        if k.cost >= least { break }
+        let .Some(p) = side_plan(r, k, width, least, m) else { continue }
+        least = p.cost
+        plans.push(move p)
+    }
+    draw_side(r, plans[plans.len() - 1], width, m)
+}
+
+priv fn draw_side<M: scene.Measure>(r: Request, p: SidePlan, width: f64, m: M) -> Plot {
+    let k = p.look
+    let area = scene.Rect { x: p.foot.left, y: p.head.top, w: width - p.foot.left - p.foot.right, h: p.plot }
+    let band = scale.Band { start: area.y, width: area.h, count: r.categories.len() }
+    let notes = p.notes.clone()
+    if r.max_height is .Some(limit) && p.height > limit { notes.push(too_high(p.height, limit)) }
+    for n in p.beside.notes { notes.push(n.clone()) }
+    let along: Option<scale.Along> = if r.timeline is .Some(l) { along_of(l, scale.Band { start: area.x, width: area.w, count: 1 }) } else { .None }
+    let out = Plot { scene: draw_head(r, p.head, k, width, p.height), area, band, along, y: copy_linear(p.foot.y), notes, sideways: true }
+
+    let under = area.bottom() + foot_gap(k, band.part())
+    out.scene.open(scene.Group { class: "grid" })
+    if p.foot.stops is .Some(s) {
+        for x in s.ticks { rule(mut out.scene, x, area.y, x, area.bottom(), .SurfaceAlt) }
+    } else if r.timeline is .None {
+        for t in out.y.ticks { let at = out.across(t); rule(mut out.scene, at, area.y, at, area.bottom(), .SurfaceAlt) }
+    }
+    out.scene.close()
+    if p.foot.stops is .Some(s) {
+        out.scene.open(scene.Group { class: "x-tick" })
+        for x in s.ticks { rule(mut out.scene, x, area.bottom(), x, area.bottom() + 4.0, .Muted) }
+        out.scene.close()
+        for l in s.labels { put(mut out.scene, l.label, l.x, under + l.label.height / 2.0, .Middle, .Ink, "x-label") }
+        for n in s.notes { out.notes.push(n.clone()) }
+    } else if r.timeline is .None {
+        for i in 0..out.y.ticks.len() {
+            let (l, _) = k.fit(out.y.labels[i], k.label, width, 1, m)
+            let x = out.across(out.y.ticks[i])
+            if p.foot.turned { put_upright(mut out.scene, l, x, under, "x-label") } else { put(mut out.scene, l, x, under + l.height / 2.0, .Middle, .Ink, "x-label") }
+        }
+    }
+    for (l, i) in p.beside.labels { put(mut out.scene, l, area.x - BESIDE, band.middle(i), .End, .Ink, "y-label") }
+    let half = p.head.x_title.width / 2.0
+    put(mut out.scene, p.head.x_title, std.f64.min(area.x + area.w / 2.0, width - k.pad - half), under + p.foot.height + p.head.x_title.height / 2.0, .Middle, .Muted, "x-title")
+    out
+}

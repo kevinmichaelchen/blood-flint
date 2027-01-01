@@ -1,0 +1,18 @@
+{
+  "data": {
+    "values": [
+      { "team": "Customer support and training", "hours": 412 },
+      { "team": "Billing and payments", "hours": 268 },
+      { "team": "Search", "hours": 175 },
+      { "team": "Mobile apps for field engineers", "hours": 143 },
+      { "team": "Accessibility", "hours": 96 },
+      { "team": "Localisation", "hours": -22 }
+    ]
+  },
+  "semantic_types": { "team": "Category", "hours": "Quantity", "kind": "Category" },
+  "chart_spec": {
+    "chartType": "Bar Chart",
+    "title": "Change in hours worked since last year",
+    "encodings": { "x": "hours", "y": "team" }
+  }
+}
