@@ -1,0 +1,55 @@
+/// The renderer for JavaScript, in a browser or in Node. `flint.js` is the other side.
+///
+/// A reply is JSON and waits behind a handle until it is freed, so no pointer leaves the module.
+namespace web
+
+/// In bytes. Lower than the command-line tool's limit, as a page waits while its chart is drawn.
+pub const MAX_INPUT: u64 = 2_000_000
+
+@derive(Eq, Show, std.Json)
+pub enum Reply {
+    Chart { svg: str, notes: Vec<str> }
+    Error { message: str }
+}
+
+priv struct Held { priv json: str }
+
+pub fn answer(input: [u8]) -> Reply {
+    if input.len() > MAX_INPUT { return .Error { message: "The spec is too long. The limit here is $MAX_INPUT bytes." } }
+    let text = std.bytes.to_str(input) catch { std.Malformed { .. } => return .Error { message: "The spec is not UTF-8 text." } }
+    let drawn = flint.layout(text, .None, scene.TableMeasure {}) catch { e => return .Error { message: e.message() } }
+    let svg = flint.to_svg(drawn)
+    .Chart { svg, notes: drawn.notes.clone() }
+}
+
+/// Draws a spec and gives a handle to the reply, or 0 if there is no room for one.
+@export("flint_draw")
+pub fn draw(input: [u8]) -> u64 {
+    match std.hot.try_box_new(Held { json: std.json.encode(answer(input)) }) {
+        .Ok(handle) => handle,
+        .Err(_) => 0,
+    }
+}
+
+/// The bytes in a reply, or 0 if the handle is wrong.
+@export("flint_length")
+pub fn length(handle: u64) -> u32 {
+    let n: Option<u64> = std.hot.try_with_box(handle) { h: Held => h.json.len() }
+    (n ?? 0).to_u32()
+}
+
+/// Copies a reply out. `out` must be exactly as long as it is.
+@export("flint_read")
+pub fn read(handle: u64, mut out: [u8]) -> bool {
+    let ok: Option<bool> = std.hot.try_with_box(handle) { h: Held =>
+        let json = std.bytes.of_str(h.json)
+        if json.len() != out.len() { return false }
+        for i in 0..out.len() { out[i] = json[i] }
+        true
+    }
+    ok ?? false
+}
+
+/// False if the handle is wrong, such as one freed before.
+@export("flint_free")
+pub fn free(handle: u64) -> bool { std.hot.try_box_drop<Held>(handle) }

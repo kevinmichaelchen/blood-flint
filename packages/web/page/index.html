@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<!-- The second lock: page.js shows a chart only as an image, which cannot run anything. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'">
+<title>blood-flint</title>
+<link rel="stylesheet" href="page.css">
+<script type="module" src="page.js"></script>
+<header>
+  <h1>blood-flint</h1>
+  <label>Example <select id="examples"></select></label>
+</header>
+<main>
+  <section aria-labelledby="spec-name">
+    <h2 id="spec-name">Spec</h2>
+    <textarea id="spec" aria-labelledby="spec-name" aria-describedby="error" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+    <p id="error" role="status"></p>
+  </section>
+  <section aria-labelledby="chart-name">
+    <h2 id="chart-name">Chart</h2>
+    <div id="chart"></div>
+    <ul id="notes" aria-label="Notes"></ul>
+  </section>
+</main>
+<noscript>This page needs JavaScript.</noscript>
+</html>

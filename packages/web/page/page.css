@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#1f1f1f, #e6e6e6);
+  --muted: light-dark(#5c5c5c, #a8a8a8);
+  --page: light-dark(#f6f6f6, #161616);
+  --field: light-dark(#fff, #1e1e1e);
+  --border: light-dark(#8a8a8a, #7c7c7c);
+  --focus: light-dark(#2f55b8, #9db5f5);
+  --bad: light-dark(#b3261e, #ff9d96);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; color: var(--ink); background: var(--page); }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 12px 20px; }
+h1 { margin: 0; font-size: 18px; }
+h2 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+select { font: inherit; color: inherit; background: var(--field); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; }
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; padding: 4px 20px 20px; }
+section { display: flex; flex-direction: column; min-width: 0; }
+textarea { flex: 1; min-height: 300px; resize: none; padding: 10px; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; tab-size: 2; color: inherit; background: var(--field); border: 1px solid var(--border); border-radius: 4px; }
+textarea[aria-invalid="true"] { border-color: var(--bad); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* Always two lines high, so that nothing jumps while a half-typed spec is broken. */
+#error { margin: 8px 0 0; min-height: 3em; max-height: 9em; overflow: auto; color: var(--bad); overflow-wrap: anywhere; }
+/* Charts come on white, in dark mode too. */
+#chart img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
+#notes { margin: 12px 0 0; padding-left: 18px; color: var(--muted); overflow-wrap: anywhere; }
+noscript { padding: 20px; }
+@media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }

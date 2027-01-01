@@ -1,0 +1,46 @@
+namespace web
+
+priv const SPEC: str = "{\"data\":{\"values\":[{\"a\":\"x\",\"b\":1},{\"a\":\"x\",\"b\":2}]},\"chart_spec\":{\"chartType\":\"Bar Chart\",\"title\":\"T\",\"encodings\":{\"x\":\"a\",\"y\":\"b\"}}}"
+
+priv fn said(text: str) -> Reply { answer(std.bytes.of_str(text).view_of()) }
+
+test "web gives the same chart and notes as the library" {
+    let d = flint.layout(SPEC, .None, scene.TableMeasure {})?
+    assert d.notes.len() == 1
+    assert said(SPEC) == .Chart { svg: flint.to_svg(d), notes: d.notes.clone() }
+}
+
+test "web says what is wrong with a spec" {
+    assert said("{") is .Error { message } && message.starts_with("Line 1, column 2: ")
+    assert said("{}") == .Error { message: "chart_spec is missing." }
+    let broken: [u8; 2] = [0xc3, 0x28]
+    assert answer(broken) == .Error { message: "The spec is not UTF-8 text." }
+}
+
+test "web takes a spec of just the longest size" {
+    let text = SPEC.clone()
+    text.push(" ".repeat(2_000_000 - text.len()))
+    assert said(text) is .Chart { .. }
+    text.push(" ")
+    assert said(text) == .Error { message: "The spec is too long. The limit here is 2000000 bytes." }
+}
+
+test "web keeps replies apart until each is freed, once" {
+    let one = draw(std.bytes.of_str("{}").view_of())
+    let two = draw(std.bytes.of_str(SPEC).view_of())
+    assert one != 0 && two != 0 && one != two
+    let first: Vec<u8> = []
+    for _ in 0..length(one) { first.push(0) }
+    assert read(one, mut first) && std.bytes.to_str(first)? == "{\"Error\":{\"message\":\"chart_spec is missing.\"}}"
+    let short: [u8; 3] = [7; 3]
+    assert !read(one, mut short) && short == [7; 3]
+    let long: [u8; 100] = [7; 100]
+    assert !read(one, mut long) && long == [7; 100]
+    assert free(one) && !free(one)
+    let none: [u8; 0] = []
+    assert length(one) == 0 && !read(one, mut none)
+    let second: Vec<u8> = []
+    for _ in 0..length(two) { second.push(0) }
+    assert read(two, mut second) && std.bytes.to_str(second)? == std.json.encode(said(SPEC))
+    assert free(two) && !free(0) && length(0) == 0
+}
