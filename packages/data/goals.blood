@@ -1,0 +1,26 @@
+/// The table of a bullet chart.
+namespace data
+
+pub const MET: u64 = 0
+pub const BELOW: u64 = 1
+pub const NO_GOAL: u64 = 2
+
+/// One value and one goal for each category. The series say whether the goal is met.
+priv fn goals(c: spec.Chart) -> Table fails { spec.Error } {
+    let .Some(goal) = c.other else { fail .Invalid { message: "A Bullet Chart needs the channel goal." } }
+    if !is_on_x(c) { fail .Unsupported { names: ["an upright bullet chart (chart_spec.encodings.x must be a measure, and y a category)"] } }
+    if goal.kind is .Some(.Name) | .Some(.Date) { fail .Unsupported { names: ["a category or date on goal (chart_spec.encodings.goal must be a measure)"] } }
+    let t = group(c)?
+    // The goals are grouped in the same way as the values, so that rows with the same name are added up in both.
+    let g = group(spec.Chart { form: .Bullet, x: spec.Encoding { field: goal.field.clone(), kind: .Some(.Measure), cells: goal.cells.clone() }, y: spec.Encoding { field: c.y.field.clone(), kind: c.y.kind, cells: c.y.cells.clone() }, rows: c.rows })?
+    for n in g.notes { if !t.notes.contains(n) { t.notes.push(n.clone()) } }
+    t.goals = Vec.filled<Option<f64>>(t.categories.len(), .None)
+    for v in g.values { t.goals[v.category] = .Some(v.value) }
+    let name = if goal.title.trim().is_empty() { "goal" } else { goal.title }
+    t.series = ["Meets $name", "Below $name"]
+    for v in mut t.values {
+        v.series = if t.goals[v.category] is .Some(at) { if v.value >= at { MET } else { BELOW } } else { NO_GOAL }
+        if v.series == NO_GOAL && t.series.len() == 2 { t.series.push("No $name") }
+    }
+    t
+}

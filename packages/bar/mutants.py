@@ -26,4 +26,13 @@ MUTANTS = [
     ("../data/tasks.blood", "if b < a { back += 1 }", ""),
     ("../data/tasks.blood", "else { lost += 1; continue }", "else { continue }"),
     ("../data/tasks.blood", "if u > w { u } else { w }", "if u > w { w } else { u }"),
+    ("bullet.blood", "g * 0.25 * (k + 1).to_f64()", "g * 0.3 * (k + 1).to_f64()"),
+    ("bullet.blood", "y: p.level(g) - HALF,", "y: p.level(g),"),
+    ("bullet.blood", "const TALL: f64 = 0.65", "const TALL: f64 = 0.4"),
+    ("bullet.blood", "if g <= 0.0 { continue }", ""),
+    ("bullet.blood", ".Fixed(SHADES[k])", ".Fixed(SHADES[0])"),
+    ("bullet.blood", "rect.y > at - HALF - LEAST", "rect.y > at"),
+    ("span.blood", "for g in f.goals { if g is .Some(v) { low", "for g in f.goals { if g is .Some(v) && v < 0.0 { low"),
+    ("../data/goals.blood", "if v.value >= at { MET }", "if v.value > at { MET }"),
+    ("../data/goals.blood", "else { NO_GOAL }", "else { MET }"),
 ]

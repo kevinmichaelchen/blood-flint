@@ -388,3 +388,68 @@ test "sideways: a broken Gantt chart is caught, and what is not one is refused" 
     assert refusal(side_spec("Gantt Chart", "\"x\":\"v\",\"x2\":{\"field\":\"v\",\"aggregate\":\"sum\"},\"y\":\"n\"", NORTH)).contains("x2.aggregate")
     assert refusal(spec_of.replace("\"b\":\"Date\"", "\"b\":\"Number\"")).contains("both hold dates")
 }
+
+/// A bullet chart with a row for each of `rows`: name, value and goal.
+priv fn bullet(rows: Vec<(str, spec.Cell, spec.Cell)>, width: f64) -> spec.Chart {
+    let x = spec.Encoding { field: "v", title: "Sales", kind: .Some(.Measure) }
+    let goal = spec.Encoding { field: "g", title: "Target", kind: .Some(.Measure) }
+    let y = spec.Encoding { field: "n", title: "Region", kind: .Some(.Name) }
+    for (n, v, g) in rows { y.cells.push(words(n)); x.cells.push(v.clone()); goal.cells.push(g.clone()) }
+    spec.Chart { form: .Bullet, x, y, other: .Some(goal), rows: rows.len(), width, max_width: .Some(width) }
+}
+
+priv fn or_none(v: f64) -> spec.Cell { if v == 99.0 { .Missing } else { .Number(v) } }
+
+test "sideways: every pattern of values and goals in bullet charts of up to 3 rows" {
+    let t = tally()
+    let values: [f64; 6] = [99.0, 0.0, -4.0, 0.02, 3.0, 11.0]
+    for code in 0u64..50_653 {
+        let rows: Vec<(str, spec.Cell, spec.Cell)> = []
+        let rest = code
+        for i in 0u64..3 {
+            let k = rest % 37
+            rest /= 37
+            // The last row can repeat the name of the first.
+            if k < 36 { rows.push(("r${if code % 5 == 0 { i % 2 } else { i }}", or_none(values[k % 6]), or_none(values[k / 6]))) }
+        }
+        t.try_chart(bullet(rows, 320.0))?
+    }
+    assert t.broken(50_000) == ""
+}
+
+test "sideways: bullet charts of every width, height limit, size and number of rows" {
+    let t = tally()
+    for size in 160u64..=800 { for tall in [false, true] {
+        let rows: Vec<(str, spec.Cell, spec.Cell)> = []
+        for i in 0u64..11 { rows.push(("${NAMES[6 - i % 4]} $i", .Number((i * 7 % 11).to_f64()), if i == 4 { .Missing } else { .Number((i * 5 % 11).to_f64()) })) }
+        let c = bullet(rows, if tall { 400.0 } else { size.to_f64() })
+        if tall { c.height = size.to_f64(); c.max_height = .Some(size.to_f64()) }
+        t.try_chart(c)?
+    } }
+    for width in [160.0f64, 400.0] { for n in 0u64..=90 {
+        let rows: Vec<(str, spec.Cell, spec.Cell)> = []
+        for i in 0..n * n / 9 { rows.push(("Region $i", .Number((i * 7 % 50).to_f64()), .Number((i * 11 % 50).to_f64()))) }
+        t.try_chart(bullet(rows, width))?
+    } }
+    for power in 0u64..24 { for top in 1u64..100 { for goal in [0.3f64, 1.0, 7.0] {
+        let size = top.to_f64() * std.f64.pow(10.0, power.to_f64() - 9.0)
+        t.try_chart(bullet([("a", .Number(size), .Number(size * goal)), ("b", .Number(-size / 9.0), .Number(size))], 200.0))?
+    } } }
+    assert t.broken(8_500) == ""
+}
+
+test "sideways: a broken bullet chart is caught, and what is not one is refused" {
+    let way = "\"x\":\"v\",\"y\":\"n\",\"goal\":{\"field\":\"g\",\"title\":\"plan\"}"
+    let rows = "{\"n\":\"a\",\"v\":80,\"g\":100},{\"n\":\"b\",\"v\":30,\"g\":25},{\"n\":\"c\",\"v\":50,\"g\":null},{\"n\":\"d\",\"v\":0,\"g\":0}"
+    let d = drawn(side_spec("Bullet Chart", way, rows))?
+    assert texts(d, "legend-label") == ["Meets plan", "Below plan", "No plan"]
+    assert d.notes == ["1 row without a value for g left a gap.", "1 bar is too short to be seen beside its goal."]
+    all_caught(d, [
+        ("goal", 0, .Shift(1.0, 0.0), .Goals), ("goal", 1, .Shift(0.0, 9.0), .Goals), ("goal", 2, .Drop, .Goals), ("zone", 4, .Shift(1.0, 0.0), .Goals), ("zone", 5, .Drop, .Goals), ("zone", 1, .Shift(0.0, 3.0), .Goals),
+        ("bar", 0, .Shift(1.0, 0.0), .Bars), ("bar", 0, .Paint(0), .Colour), ("legend-label", 0, .Say("Below plan"), .Names), ("x-label", 0, .Say("3"), .Axis),
+    ])?
+    assert caught(d, d.scene, [d.notes[0].clone()], .Goals)?
+    assert refusal(side_spec("Bullet Chart", "\"x\":\"v\",\"y\":\"n\"", rows)).contains("needs the channel goal")
+    assert refusal(side_spec("Bullet Chart", "\"x\":\"n\",\"y\":\"v\",\"goal\":\"g\"", rows)).contains("an upright bullet chart")
+    assert refusal(side_spec("Bullet Chart", "\"x\":\"v\",\"y\":\"n\",\"goal\":\"g\",\"color\":\"n\"", rows)) == "Not supported: chart_spec.encodings.color"
+}

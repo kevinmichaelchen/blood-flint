@@ -49,6 +49,8 @@ pub struct Form {
     pub mark: Mark = .Bar
     /// The first series is on the other side of zero than the second, though its values are not negative.
     pub mirrored: bool = false
+    /// For a bullet chart: the goal of each category.
+    pub goals: Vec<Option<f64>> = []
     pub marks: str = "bars"
 }
 
@@ -104,6 +106,7 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     let f = form(t)
     let (low, high) = (0.0f64, 0.0f64)
     for s in f.spans { low = std.f64.min(low, std.f64.min(s.from, s.to)); high = std.f64.max(high, std.f64.max(s.from, s.to)) }
+    for g in f.goals { if g is .Some(v) { low = std.f64.min(low, v); high = std.f64.max(high, v) } }
     let r = plot.request(c, t, f.kind, low, high)
     r.lanes = f.slots
     r.mirrored = f.mirrored
@@ -115,6 +118,11 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     // Bins touch but for a thin gap. Other bars stand apart.
     let bin = if f.bins && t.categories.len() > 1 { p.x_at(t.categories, 1) - p.x_at(t.categories, 0) } else { 0.0 }
     let width = if f.bins { std.f64.max(bin - 1.0, bin * 0.9) } else { std.f64.min(p.band.part() * 0.8 / f.slots.to_f64(), if f.mark == .Stick { LANE } else { WIDEST }) }
+    let row = std.f64.min(p.band.part(), WIDEST)
+    if !f.goals.is_empty() {
+        width = row * THICK
+        draw_zones(mut p, f.goals, row)
+    }
     let thin: u64 = 0
     // Under the dots, as it would cut those at zero in half.
     if f.mark == .Stick { plot.baseline(mut p) }
@@ -133,6 +141,7 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
         p.scene.close()
     }
     p.scene.close()
+    draw_goals(mut p, f.goals, row)
     if f.levels.len() > 1 {
         p.scene.open(scene.Group { class: "links" })
         for i in 1..f.levels.len() {
@@ -144,10 +153,13 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
         p.scene.close()
     }
     if f.mark == .Bar { plot.baseline(mut p) }
-    if f.spans.is_empty() { plot.no_data(mut p, m) }
+    let bare = for g in f.goals { if g is .Some(_) { break false } } else { f.spans.is_empty() }
+    if bare { plot.no_data(mut p, m) }
 
     let notes = plot.all_notes(t, p)
     if width < 1.0 && !f.spans.is_empty() { notes.push(too_thin(f.marks)) }
     if thin > 0 { notes.push("$thin ${f.part}${if thin == 1 { "" } else { "s" }} of the ${f.whole} ${if thin == 1 { "is" } else { "are" }} zero or too thin to see.") }
+    let hidden = if f.goals.is_empty() { 0u64 } else { covered(p, f) }
+    if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "bar is" } else { "bars are" }} too short to be seen beside ${if hidden == 1 { "its goal" } else { "their goals" }}.") }
     (p.scene, notes)
 }

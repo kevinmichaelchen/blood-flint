@@ -47,6 +47,8 @@ pub struct Table {
     /// For a Gantt chart: where each value starts, as the value itself is where it ends, and every start and end.
     pub starts: Vec<f64> = []
     pub times: Option<Labels> = .None
+    /// For a bullet chart: the goal of each category, where it has one.
+    pub goals: Vec<Option<f64>> = []
 }
 
 priv fn is_measure(e: spec.Encoding) -> bool { e.aggregate != .None || e.kind == .Some(.Measure) }

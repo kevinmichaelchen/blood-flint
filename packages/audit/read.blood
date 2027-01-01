@@ -24,6 +24,9 @@ pub struct Stick { pub from: Option<(f64, f64)> = .None, pub to: Option<(f64, f6
 
 pub struct Seen {
     pub sticks: Vec<Stick> = []
+    /// The marks and the shaded parts of a bullet chart.
+    pub goals: Vec<Mark> = []
+    pub zones: Vec<Mark> = []
     pub ticks: Vec<Words> = []
     pub names: Vec<Words> = []
     pub keys: Vec<Words> = []
@@ -80,6 +83,8 @@ pub fn read(s: scene.Scene) -> Seen {
                     .Box { rect, .. } => {
                         if open[open.len() - 1] == "area" { let n = seen.areas.len() - 1; seen.areas[n].paint = shape.fill; seen.areas[n].boxes.push(rect) }
                         if open[open.len() - 1] == "bar" { seen.bars.push(Mark { at: rect, paint: shape.fill }) }
+                        if open[open.len() - 1] == "goal" { seen.goals.push(Mark { at: rect, paint: shape.fill }) }
+                        if open[open.len() - 1] == "zone" { seen.zones.push(Mark { at: rect, paint: shape.fill }) }
                         if open[open.len() - 1] == "legend" { seen.swatches.push(Mark { at: rect, paint: shape.fill }) }
                     }
                     .Path { segs } => {

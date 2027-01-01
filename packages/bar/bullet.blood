@@ -1,0 +1,54 @@
+/// Bullet charts: a bar for each value, with a mark at its goal and the lower quarters of the goal shaded.
+namespace bar
+
+/// The quarters of the goal, from the poorest up. The last one stays white.
+priv const SHADES: [u32; 3] = [0xd8d8d8ff, 0xe4e4e4ff, 0xf0f0f0ff]
+/// How much of its row a shaded quarter and the mark of a goal take. The bar takes `THICK`.
+priv const SHADED: f64 = 0.8
+priv const TALL: f64 = 0.65
+priv const THICK: f64 = 0.4
+/// Half the width of the mark.
+priv const HALF: f64 = 1.5
+
+priv fn bullet(t: data.Table) -> Form {
+    let spans: Vec<Span> = []
+    for v in t.values { spans.push(Span { category: v.category, series: v.series, slot: 0, from: 0.0, to: v.value }) }
+    Form { kind: "bullet", name: "Bullet chart", slots: 1, spans, goals: t.goals.clone() }
+}
+
+priv fn draw_box(mut p: plot.Plot, class: str, rect: scene.Rect, fill: scene.Paint) {
+    p.scene.open(scene.Group { class: class.clone() })
+    p.scene.shape(scene.Shape { geom: .Box { rect: p.lay(rect), radius: 0.0 }, fill })
+    p.scene.close()
+}
+
+/// The shaded part of each row, which lies under the bars.
+priv fn draw_zones(mut p: plot.Plot, goals: Vec<Option<f64>>, row: f64) {
+    for i in 0..goals.len() {
+        let .Some(g) = goals[i] else { continue }
+        // Quarters only say something about a goal above zero.
+        if g <= 0.0 { continue }
+        let w = row * SHADED
+        for k in 0..3 {
+            let (a, b) = (p.level(g * 0.25 * k.to_f64()), p.level(g * 0.25 * (k + 1).to_f64()))
+            draw_box(mut p, "zone", scene.Rect { x: p.band.middle(i) - w / 2.0, y: b, w, h: a - b }, .Fixed(SHADES[k]))
+        }
+    }
+}
+
+priv fn draw_goals(mut p: plot.Plot, goals: Vec<Option<f64>>, row: f64) {
+    for i in 0..goals.len() {
+        if goals[i] is .Some(g) { draw_box(mut p, "goal", scene.Rect { x: p.band.middle(i) - row * TALL / 2.0, y: p.level(g) - HALF, w: row * TALL, h: 2.0 * HALF }, .Ink) }
+    }
+}
+
+/// How many bars are too short to reach out from under the mark of their goal.
+priv fn covered(p: plot.Plot, f: Form) -> u64 {
+    let n: u64 = 0
+    for s in f.spans {
+        let .Some(g) = f.goals[s.category] else { continue }
+        let (rect, at) = (place(p, s, 0.0, 1.0, false), p.level(g))
+        if rect.y > at - HALF - LEAST && rect.bottom() < at + HALF + LEAST { n += 1 }
+    }
+    n
+}

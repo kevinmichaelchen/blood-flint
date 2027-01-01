@@ -26,6 +26,9 @@ pub enum Promise {
     Points
     /// Every value of a lollipop chart is a dot at its own height, on a line from zero, in its own category.
     Sticks
+    /// Every goal of a bullet chart has a mark at its value, higher than the bar, with its quarters in even shades.
+    /// The colour of a bar says whether it reaches the goal. A note counts the bars that the marks hide.
+    Goals
     /// A larger value never has a shorter bar, unless it is a part that a note calls too thin.
     Order
     /// Every name is shown in full beside what it names, or a note says it was not.
@@ -38,7 +41,7 @@ pub enum Promise {
     Readable
 }
 
-pub const PROMISES: [Promise; 13] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Order, .Names, .Distinct, .Colour, .Readable]
+pub const PROMISES: [Promise; 14] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Colour, .Readable]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -150,6 +153,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
         else if c.form == .Pyramid { check_halves(mut a, t, seen, axis, notes) }
         else {
             check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, cells_of(mut a, t, seen, notes), seen, axis, notes)
+            if c.form == .Bullet { check_goals(mut a, c, t, seen, axis, notes) }
             if c.form == .Histogram { check_bins(mut a, c, t) }
             if c.form == .Waterfall { check_steps(mut a, t, ends(c.form, t), seen, axis) }
         }
@@ -323,11 +327,13 @@ pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Err
 priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> Option<f64> {
     let any = false
     for v in t.values { if v.value != 0.0 && !is_lost(form, t, v) { any = true } }
+    for g in t.goals { if g is .Some(v) && v != 0.0 { any = true } }
     if !any { return .None }
     let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
     for b in seen.bars { top = std.f64.min(top, b.at.y); bottom = std.f64.max(bottom, b.at.bottom()) }
     for d in seen.dots { let y = d.at.y + d.at.h / 2.0; top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) }
     for w in seen.sticks { if w.dot is .Some(d) { let y = d.at.y + d.at.h / 2.0; top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } }
+    for g in seen.goals { let y = g.at.y + g.at.h / 2.0; top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) }
     for l in seen.areas {
         for part in l.parts { for (_, y) in part { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } }
         for b in l.boxes { top = std.f64.min(top, b.y); bottom = std.f64.max(bottom, b.bottom()) }

@@ -8,6 +8,7 @@ pub fn table(c: spec.Chart) -> Table fails { spec.Error } {
         .Waterfall => steps(group(c)?),
         .Pyramid => halves(c)?,
         .Gantt => tasks(c)?,
+        .Bullet => goals(c)?,
         _ => group(c)?,
     }
 }
