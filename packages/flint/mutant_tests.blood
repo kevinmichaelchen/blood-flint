@@ -113,3 +113,12 @@ test "a cramped plot that is not mentioned is caught" {
     assert check(d)?.is_empty() && d.notes.len() > 0
     assert caught(d, d.scene, [], .Readable)?
 }
+
+test "a broken stack is caught" {
+    let d = drawn(stacked("{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":10},{\"d\":\"2026-01-31\",\"g\":\"b\",\"v\":5},{\"d\":\"2026-01-31\",\"g\":\"c\",\"v\":0}"))?
+    assert check(d)?.is_empty()
+    for (nth, how) in [(0u64, Edit.Shift(0.0, 1.0)), (1, .Taller(1.0)), (1, .Shift(5.0, 0.0)), (1, .Shift(0.0, 40.0)), (2, .Drop)] {
+        assert caught(d, edit(d, "bar", nth, how), d.notes, .Bars)?
+    }
+    assert caught(d, edit(d, "bar", 1, .Paint(0)), d.notes, .Colour)? && caught(d, d.scene, [], .Bars)?
+}

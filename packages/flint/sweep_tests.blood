@@ -60,31 +60,41 @@ priv fn picks(n: u64, most: u64) -> Vec<Vec<u64>> {
     out
 }
 
+priv const FORMS: [spec.Form; 3] = [.GroupedBar, .Bar, .StackedBar]
+
 priv const NAMES: [str; 10] = [
     "a", "a ", "(missing)", "Manufacturing transportation", "-", "", "Supercalifragilisticexpialidocious-and-more", "日本語の長い名前です、とても長い",
     "Telecommunications and media in the whole of North America", "Telecommunications and media in the whole of South America",
 ]
 
-test "every pattern of values in up to 3 categories and 2 series" {
+/// Every pattern of 6 values and a gap in this many categories and series.
+priv fn try_values(form: spec.Form, cats: u64, keys: u64) -> Tally fails { spec.Error } {
     let t = tally()
     let values: [f64; 7] = [0.0, -7.0, -0.01, 0.0, 0.03, 0.05, 3.0]
-    for cats in 1u64..=3 { for keys in 1u64..=2 {
-        let cells = cats * keys
-        let total: u64 = 1
-        for _ in 0..cells { total *= 7 }
-        for code in 0..total {
-            let rows: Vec<(str, str, spec.Cell)> = []
-            let rest = code
-            for i in 0..cells {
-                let k = rest % 7
-                rest /= 7
-                // The first stands for a row that is not there.
-                if k > 0 { rows.push(("c${i / keys}", "s${i % keys}", .Number(values[k]))) }
-            }
-            t.try_chart(chart(rows, keys > 1, false, 320.0))?
+    let total: u64 = 1
+    for _ in 0..cats * keys { total *= 7 }
+    for code in 0..total {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        let rest = code
+        for i in 0..cats * keys {
+            let k = rest % 7
+            rest /= 7
+            // The first stands for a row that is not there.
+            if k > 0 { rows.push(("c${i / keys}", "s${i % keys}", .Number(values[k]))) }
         }
+        let c = chart(rows, keys > 1, false, 320.0)
+        c.form = form
+        t.try_chart(c)?
+    }
+    t
+}
+
+test "every pattern of values in 3 categories and 2 series, grouped" { assert try_values(.GroupedBar, 3, 2)?.broken(117_000) == "" }
+test "every pattern of values in 3 categories and 2 series, stacked" { assert try_values(.StackedBar, 3, 2)?.broken(117_000) == "" }
+test "every pattern of values in smaller charts of every form" {
+    for form in FORMS { for (cats, keys) in [(1u64, 1u64), (1, 2), (1, 3), (1, 4), (1, 5), (2, 1), (2, 2), (3, 1), (4, 1), (5, 1)] {
+        assert try_values(form, cats, keys)?.broken(7) == ""
     } }
-    assert t.broken(120_000) == ""
 }
 
 /// A quarter of the charts, so that the quarters run side by side.
@@ -144,7 +154,7 @@ test "every set of 10 dates, at 4 widths" {
     assert t.broken(4_000) == ""
 }
 
-test "every width and every height limit, pixel by pixel" {
+priv fn try_sizes(form: spec.Form) -> Tally fails { spec.Error } {
     let t = tally()
     for kind in 0u64..6 {
         let rows: Vec<(str, str, spec.Cell)> = []
@@ -152,28 +162,38 @@ test "every width and every height limit, pixel by pixel" {
             let name = if kind >= 3 { "20${10 + i}-0${1 + i % 9}-15" } else { "${NAMES[6 - i % 7]} $i" }
             rows.push((name, NAMES[7 - j].clone(), .Number((i * 7 + j * 5 % 11).to_f64() - 9.0)))
         } }
-        for width in 160u64..=1000 { t.try_chart(chart(rows, true, kind >= 3, width.to_f64()))? }
+        for width in 160u64..=1000 {
+            let c = chart(rows, true, kind >= 3, width.to_f64())
+            c.form = form
+            t.try_chart(c)?
+        }
         for height in 160u64..=700 {
             let c = chart(rows, true, kind >= 3, 420.0)
+            c.form = form
             c.title = "A title that is long enough to need two lines in a narrow drawing"
             c.height = height.to_f64()
             c.max_height = .Some(height.to_f64())
             t.try_chart(c)?
         }
     }
-    assert t.broken(8_000) == ""
+    t
 }
+
+test "every width and every height limit, pixel by pixel, grouped" { assert try_sizes(.GroupedBar)?.broken(8_000) == "" }
+test "every width and every height limit, pixel by pixel, stacked" { assert try_sizes(.StackedBar)?.broken(8_000) == "" }
 
 test "every number of categories to 60 and series to 12, at 4 widths" {
     let t = tally()
-    for width in [160.0f64, 240.0, 400.0, 800.0] { for cats in 0u64..=60 { for keys in 0u64..=12 { for dated in [false, true] {
+    for width in [160.0f64, 240.0, 400.0, 800.0] { for cats in 0u64..=60 { for keys in 0u64..=12 { for dated in [false, true] { for form in FORMS {
         let rows: Vec<(str, str, spec.Cell)> = []
         for i in 0..cats { for j in 0..std.num.max(keys, 1) {
             rows.push((if dated { "20${10 + i}-06-30" } else { "Category $i" }, "Series $j", .Number((i * 7 + j * 5).to_f64() - 20.0)))
         } }
-        t.try_chart(chart(rows, keys > 0, dated, width))?
-    } } } }
-    assert t.broken(6_000) == ""
+        let c = chart(rows, keys > 0, dated, width)
+        c.form = form
+        t.try_chart(c)?
+    } } } } }
+    assert t.broken(19_000) == ""
 }
 
 test "every range of values from 1 to 99 times a power of ten, at 4 heights" {

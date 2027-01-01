@@ -1,79 +1,43 @@
-/// Bar charts. Only grouped bars so far.
+/// The bar chart types. Each only says which spans it draws.
 namespace bar
 
-/// More bars than this cannot be told apart at any size this tool draws.
-pub const MAX_BARS: u64 = 5_000
-/// The colours in `scene` start again after this many.
-priv const COLOURS: u64 = 8
-/// Wider than this, a few bars look like blocks.
-priv const WIDEST: f64 = 56.0
-
-priv fn category_name(l: data.Labels, i: u64) -> str {
-    match l {
-        .Names(names) => names[i].clone(),
-        .Dates { moments, .. } => {
-            if i >= moments.len() { return data.MISSING.clone() }
-            let d = scale.date_label(moments[i])
-            if d.far.is_empty() { d.near.clone() } else { "${d.near}, ${d.far}" }
-        }
-    }
-}
-
-priv fn describe(t: data.Table, low: f64, high: f64) -> str {
-    if t.values.is_empty() { return "Grouped bar chart with no values." }
-    let (a, b) = ("", "")
-    std.text.push_f64_trimmed(mut a, low, 6)
-    std.text.push_f64_trimmed(mut b, high, 6)
-    "Grouped bar chart. Categories: ${t.categories.len()}. Series: ${std.num.max(t.series.len(), 1)}. Values from $a to $b."
-}
-
 pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
-    let t = data.group(c)?
-    if t.values.len() > MAX_BARS { fail .Limit { what: "bars", max: MAX_BARS } }
-    if t.categories.len() > MAX_BARS { fail .Limit { what: "categories", max: MAX_BARS } }
-    if t.series.len() > MAX_BARS { fail .Limit { what: "series", max: MAX_BARS } }
-    let low = std.f64.INFINITY
-    let high = std.f64.NEG_INFINITY
-    for v in t.values { low = std.f64.min(low, v.value); high = std.f64.max(high, v.value) }
-    if t.values.is_empty() { low = 0.0; high = 0.0 }
-    let lanes = std.num.max(t.series.len(), 1)
-    let p = plot.frame(plot.Request {
-        kind: "grouped-bar", title: c.title.clone(), x_title: c.x.title.clone(), y_title: c.y.title.clone(),
-        key_title: if c.group is .Some(g) { g.title.clone() } else { "" },
-        keys: t.series.clone(), categories: t.categories.clone(),
-        low, high, whole: c.y.aggregate == .Some(.Count), lanes,
-        width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
-    }, m)
-    p.scene.descr = .Some(describe(t, low, high))
-
-    let part = p.band.part()
-    let lane = std.f64.min(part * 0.8 / lanes.to_f64(), WIDEST)
-    let zero = p.y_at(0.0)
-    p.scene.open(scene.Group { class: "bars" })
-    for v in t.values {
-        let x = p.band.middle(v.category) + (v.series.to_f64() - lanes.to_f64() / 2.0) * lane
-        let end = p.y_at(v.value)
-        // Bars keep their true height, except that none is too thin to see. A zero gets a mark
-        // across the line, so that it looks neither missing nor larger than the smallest bar.
-        let h = std.f64.max(std.f64.abs(end - zero), 1.0)
-        let rect = if v.value == 0.0 { scene.Rect { x, y: zero - 1.0, w: lane, h: 2.0 } }
-            else { scene.Rect { x, y: if v.value < 0.0 { zero } else { zero - h }, w: lane, h } }
-        let name = category_name(t.categories, v.category)
-        if !t.series.is_empty() { name = "$name, ${t.series[v.series]}" }
-        p.scene.open(scene.Group { role: .Node, class: "bar", id: name, bounds: .Some(rect) })
-        p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(v.series.to_u32()) })
-        p.scene.close()
+    match c.form {
+        .GroupedBar => draw_spans(c, grouped, m)?,
+        .Bar => draw_spans(c, plain, m)?,
+        .StackedBar => draw_spans(c, stacked, m)?,
     }
-    p.scene.close()
-    plot.baseline(mut p)
-    if t.values.is_empty() {
-        let l = scene.layout("No data", plot.LABEL, .None, false, m)
-        plot.put(mut p.scene, l, p.area.x + p.area.w / 2.0, p.area.y + p.area.h / 2.0, .Middle, .Muted, "empty")
-    }
+}
 
-    let notes = t.notes.clone()
-    for n in p.notes { notes.push(n.clone()) }
-    if t.series.len() > COLOURS { notes.push("There are ${t.series.len()} series but $COLOURS colours, so some series share one.") }
-    if lane < 1.0 && !t.values.is_empty() { notes.push("The bars are thinner than a pixel. A larger baseSize or canvasSize would help.") }
-    (p.scene, notes)
+/// One slot for each series, from zero.
+priv fn grouped(t: data.Table) -> Form {
+    let spans: Vec<Span> = []
+    for v in t.values { spans.push(Span { category: v.category, series: v.series, slot: v.series, from: 0.0, to: v.value }) }
+    Form { kind: "grouped-bar", name: "Grouped bar chart", slots: std.num.max(t.series.len(), 1), spans }
+}
+
+priv fn plain(t: data.Table) -> Form { Form { kind: "plain-bar", name: "Bar chart", slots: 1, spans: stack(t.values) } }
+
+priv fn stacked(t: data.Table) -> Form { Form { kind: "stacked-bar", name: "Stacked bar chart", slots: 1, spans: stack(t.values) } }
+
+/// Puts the values of each category on top of each other, and negative ones below zero. A
+/// category with one value is an ordinary bar, as is the first zero where there is nothing else.
+priv fn stack(values: Vec<data.Value>) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let i: u64 = 0
+    while i < values.len() {
+        let end = i
+        let flat = true
+        while end < values.len() && values[end].category == values[i].category { flat = flat && values[end].value == 0.0; end += 1 }
+        let (up, down) = (0.0f64, 0.0f64)
+        for k in i..end {
+            let v = values[k]
+            let from = if v.value < 0.0 { down } else { up }
+            if v.value < 0.0 { down += v.value } else { up += v.value }
+            let alone = end - i == 1 || (flat && k == i)
+            out.push(Span { category: v.category, series: v.series, slot: 0, from, to: from + v.value, stacked: !alone })
+        }
+        i = end
+    }
+    out
 }

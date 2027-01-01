@@ -1,0 +1,110 @@
+/// The core of every chart made of bars: spans of value, each in a slot of a category.
+namespace bar
+
+/// More bars than this cannot be told apart at any size this tool draws.
+pub const MAX_BARS: u64 = 5_000
+/// The colours in `scene` start again after this many.
+priv const COLOURS: u64 = 8
+/// Wider than this, a few bars look like blocks.
+priv const WIDEST: f64 = 56.0
+/// The least a bar reaches from zero, so that it can be seen.
+priv const LEAST: f64 = 1.0
+
+/// A bar from one value to another.
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub category: u64
+    pub series: u64
+    /// Which of the slots side by side in the category.
+    pub slot: u64
+    pub from: f64
+    pub to: f64
+    /// Rests on other bars or carries them, so it cannot be made larger than it is.
+    pub stacked: bool = false
+}
+
+/// What sets one chart type apart.
+pub struct Form {
+    /// For the class of the SVG and its description.
+    pub kind: str
+    pub name: str
+    pub slots: u64
+    /// In the order of the table's values, one for each.
+    pub spans: Vec<Span>
+}
+
+priv fn category_name(l: data.Labels, i: u64) -> str {
+    match l {
+        .Names(names) => names[i].clone(),
+        .Dates { moments, .. } => {
+            if i >= moments.len() { return data.MISSING.clone() }
+            let d = scale.date_label(moments[i])
+            if d.far.is_empty() { d.near.clone() } else { "${d.near}, ${d.far}" }
+        }
+    }
+}
+
+priv fn describe(name: str, t: data.Table, low: f64, high: f64) -> str {
+    if t.values.is_empty() { return "$name with no values." }
+    let (a, b) = ("", "")
+    std.text.push_f64_trimmed(mut a, low, 6)
+    std.text.push_f64_trimmed(mut b, high, 6)
+    "$name. Categories: ${t.categories.len()}. Series: ${std.num.max(t.series.len(), 1)}. Values from $a to $b."
+}
+
+priv fn place(p: plot.Plot, s: Span, slots: u64, width: f64) -> scene.Rect {
+    let x = p.band.middle(s.category) + (s.slot.to_f64() - slots.to_f64() / 2.0) * width
+    let (a, b) = (p.y_at(s.from), p.y_at(s.to))
+    if s.stacked { return scene.Rect { x, y: std.f64.min(a, b), w: width, h: std.f64.abs(a - b) } }
+    // A zero gets a mark across the line, so that it looks neither missing nor larger than the
+    // smallest bar.
+    if s.from == s.to { return scene.Rect { x, y: a - LEAST, w: width, h: 2.0 * LEAST } }
+    let h = std.f64.max(std.f64.abs(a - b), LEAST)
+    scene.Rect { x, y: if s.to < s.from { a } else { a - h }, w: width, h }
+}
+
+/// Draws the spans that `form` makes of the chart's data, with everything around them.
+pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.group(c)?
+    for (what, n) in [("bars", t.values.len()), ("categories", t.categories.len()), ("series", t.series.len())] {
+        if n > MAX_BARS { fail .Limit { what: what.clone(), max: MAX_BARS } }
+    }
+    let f = form(t)
+    let (low, high) = (0.0f64, 0.0f64)
+    for s in f.spans { low = std.f64.min(low, std.f64.min(s.from, s.to)); high = std.f64.max(high, std.f64.max(s.from, s.to)) }
+    let p = plot.frame(plot.Request {
+        kind: f.kind.clone(), title: c.title.clone(), x_title: c.x.title.clone(), y_title: c.y.title.clone(),
+        key_title: if c.group is .Some(g) { g.title.clone() } else { "" },
+        keys: t.series.clone(), categories: t.categories.clone(),
+        low, high, whole: c.y.aggregate == .Some(.Count), lanes: f.slots,
+        width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
+    }, m)
+    p.scene.descr = .Some(describe(f.name, t, low, high))
+
+    let width = std.f64.min(p.band.part() * 0.8 / f.slots.to_f64(), WIDEST)
+    let thin: u64 = 0
+    p.scene.open(scene.Group { class: "bars" })
+    for s in f.spans {
+        let rect = place(p, s, f.slots, width)
+        let name = category_name(t.categories, s.category)
+        if !t.series.is_empty() { name = "$name, ${t.series[s.series]}" }
+        let seen = rect.h >= LEAST
+        if !seen { thin += 1 }
+        p.scene.open(scene.Group { role: if seen { .Node } else { .Plain }, class: "bar", id: name, bounds: .Some(rect) })
+        p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(s.series.to_u32()) })
+        p.scene.close()
+    }
+    p.scene.close()
+    plot.baseline(mut p)
+    if f.spans.is_empty() {
+        let l = scene.layout("No data", plot.LABEL, .None, false, m)
+        plot.put(mut p.scene, l, p.area.x + p.area.w / 2.0, p.area.y + p.area.h / 2.0, .Middle, .Muted, "empty")
+    }
+
+    let notes = t.notes.clone()
+    for n in p.notes { notes.push(n.clone()) }
+    if t.series.len() > COLOURS { notes.push("There are ${t.series.len()} series but $COLOURS colours, so some series share one.") }
+    if width < 1.0 && !f.spans.is_empty() { notes.push("The bars are thinner than a pixel. A larger baseSize or canvasSize would help.") }
+    if thin > 0 { notes.push("$thin ${if thin == 1 { "part of the stacks is" } else { "parts of the stacks are" }} zero or too thin to see.") }
+    (p.scene, notes)
+}
