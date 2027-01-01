@@ -13,6 +13,8 @@ const text = (name) => examples.find((e) => e.name === `${name}.json`).text;
 
 let server, origin, chrome, profile, socket;
 const asked = [];
+/** Paths whose request the page gave up on. */
+const dropped = [];
 /** What the server gives for a path instead of the file: `{ status, body, held }`, where `held` is a promise to wait for. */
 const instead = new Map();
 const dialogs = [];
@@ -32,6 +34,7 @@ before(async () => {
   server = createServer(async (request, reply) => {
     const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
     asked.push(path);
+    reply.on("close", () => { if (!reply.writableFinished) dropped.push(path); });
     if (path === "/control") return reply.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>control</title>");
     try {
       // Under a folder, as on a project page.
@@ -121,7 +124,7 @@ const FILL = (t) => `const spec = document.getElementById("spec"); spec.value = 
 test("every example is listed and draws", async () => {
   const p = await open();
   await p.until(begins("Net revenue change"));
-  assert.deepEqual(await p.run("return [...document.querySelectorAll('#examples option')].map((o) => o.value)"), examples.map((e) => e.name));
+  assert.deepEqual(await p.run("return [...document.querySelectorAll('#examples option:enabled')].map((o) => o.value)"), examples.map((e) => e.name));
   for (const { name, text } of examples) {
     await p.run(`window.last = document.querySelector("#chart img"); const s = document.getElementById("examples"); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event("change"));`);
     await p.until("document.querySelector('#chart img') !== window.last", name);
@@ -185,9 +188,12 @@ function hold(name, other = {}) {
   return () => { release(); instead.delete(name); };
 }
 const CHOOSE = (name) => `const s = document.getElementById("examples"); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event("change"));`;
-const STATE = "return { text: document.getElementById('spec').value, name: document.getElementById('examples').value, error: document.getElementById('error').textContent }";
+const STATE = "return { text: document.getElementById('spec').value, name: document.getElementById('examples').value, error: document.getElementById('error').textContent, trouble: document.getElementById('trouble').textContent, invalid: document.getElementById('spec').getAttribute('aria-invalid') }";
 const arrived = (path) => new Promise((done) => { const look = () => asked.includes(path) ? done() : setTimeout(look, 10); look(); });
 const pause = () => new Promise((done) => setTimeout(done, 300));
+const SPEC_IS = (t) => `document.getElementById('spec').value === ${JSON.stringify(t)}`;
+/** What `STATE` gives when all is well. */
+const fine = (text, name) => ({ text, name, error: "", trouble: "", invalid: "false" });
 const MINE = text("plain").replace(/"title": "[^"]*"/, '"title": "Mine"');
 
 test("an example that comes late, or fails late, leaves an edit alone", async () => {
@@ -202,7 +208,7 @@ test("an example that comes late, or fails late, leaves an edit alone", async ()
     await p.run(FILL(MINE));
     release();
     await pause();
-    assert.deepEqual(await p.run(STATE), { text: MINE, name: "revenue.json", error: "" }, JSON.stringify(other));
+    assert.deepEqual(await p.run(STATE), fine(MINE, ""), JSON.stringify(other));
     await p.until(begins("Mine"));
     await p.close();
   }
@@ -220,7 +226,7 @@ test("an edit made during the first load is kept and drawn", async () => {
     release();
     await p.until(begins("Mine"));
     await pause();
-    assert.deepEqual(await p.run(STATE), { text: MINE, name: "", error: "" }, path);
+    assert.deepEqual(await p.run(STATE), fine(MINE, ""), path);
     await p.close();
   }
 });
@@ -236,7 +242,7 @@ test("of two choices the last one counts, whichever comes first", async () => {
   await p.until(`document.getElementById('spec').value === ${JSON.stringify(text("plain"))}`);
   release();
   await pause();
-  assert.deepEqual(await p.run(STATE), { text: text("plain"), name: "plain.json", error: "" });
+  assert.deepEqual(await p.run(STATE), fine(text("plain"), "plain.json"));
   await p.close();
 });
 
@@ -252,11 +258,130 @@ test("an example replaces edited text only after a yes", async () => {
   await p.run(CHOOSE("plain.json"));
   await pause();
   assert.equal(dialogs.length, 1);
-  assert.deepEqual(await p.run(STATE), { text: MINE, name: "line.json", error: "" });
+  assert.deepEqual(await p.run(STATE), fine(MINE, ""));
   agree = true;
   await p.run(CHOOSE("plain.json"));
   await p.until(`document.getElementById('spec').value === ${JSON.stringify(text("plain"))}`);
   assert.equal(dialogs.length, 2);
+  await p.close();
+});
+
+test("a choice that is then cancelled drops the example on its way", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  await p.run(FILL(MINE));
+  asked.length = 0;
+  const release = hold("examples/plain.json");
+  agree = true;
+  await p.run(CHOOSE("plain.json"));
+  await arrived("/some/folder/examples/plain.json");
+  agree = false;
+  await p.run(CHOOSE("waterfall.json"));
+  agree = true;
+  release();
+  await pause();
+  assert.deepEqual(await p.run(STATE), fine(MINE, ""));
+  assert.ok(await p.run(`return ${begins("Mine")}`));
+  await p.close();
+});
+
+test("an edited example is listed as one's own, and can be chosen again", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  await p.run(FILL(MINE));
+  assert.deepEqual(await p.run("const o = document.getElementById('examples').selectedOptions[0]; return [o.textContent, o.disabled]"), ["Your own", true]);
+  await p.run(CHOOSE("revenue.json"));
+  await p.until(SPEC_IS(text("revenue")));
+  assert.deepEqual(await p.run(STATE), fine(text("revenue"), "revenue.json"));
+  await p.close();
+});
+
+test("a request that is overtaken is stopped", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  for (const then of [FILL(MINE), CHOOSE("plain.json")]) {
+    asked.length = dropped.length = 0;
+    const release = hold("examples/line.json");
+    await p.run(CHOOSE("line.json"));
+    await arrived("/some/folder/examples/line.json");
+    await p.run(then);
+    await pause();
+    assert.deepEqual(dropped, ["/some/folder/examples/line.json"]);
+    release();
+  }
+  await p.close();
+});
+
+test("an example overtaken after its last byte came is still dropped", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  await p.run(`const { arrayBuffer } = Response.prototype;
+    Response.prototype.arrayBuffer = async function () { const all = await arrayBuffer.call(this); await new Promise((done) => { window.go = done; }); return all; };`);
+  await p.run(CHOOSE("line.json"));
+  await p.until("window.go");
+  await p.run(FILL(MINE));
+  await p.run("go()");
+  await pause();
+  assert.deepEqual(await p.run(STATE), fine(MINE, ""));
+  await p.close();
+});
+
+test("an example that fails to load says nothing about the spec", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  instead.set("examples/line.json", { status: 500 });
+  const failed = async () => {
+    await p.run(CHOOSE("line.json"));
+    await p.until("document.getElementById('trouble').textContent.startsWith('Could not open line.json: ')");
+    const { trouble, ...rest } = await p.run(STATE);
+    return rest;
+  };
+  assert.deepEqual(await failed(), { text: text("revenue"), name: "revenue.json", error: "", invalid: "false" });
+  // The next edit clears it, here with a broken spec, whose error then stays through another failure.
+  await p.run(FILL("{"));
+  const broken = await p.run(STATE);
+  assert.match(broken.error, /^Line 1/);
+  assert.equal(broken.trouble, "");
+  const { trouble, ...rest } = broken;
+  assert.deepEqual(await failed(), rest);
+  await p.shot("trouble");
+  // A choice clears it too, before its example is here.
+  asked.length = 0;
+  const release = hold("examples/plain.json");
+  await p.run(CHOOSE("plain.json"));
+  assert.equal((await p.run(STATE)).trouble, "");
+  release();
+  await p.until(SPEC_IS(text("plain")));
+  assert.deepEqual(await p.run(STATE), fine(text("plain"), "plain.json"));
+  instead.clear();
+  await p.close();
+});
+
+test("a decode that never ends is given up on", async () => {
+  const p = await open();
+  await p.until(begins("Net revenue change"));
+  await p.run(`
+    (await import("./page.js")).patience.decode = 200;
+    window.made = 0; window.revoked = 0; window.stuck = []; window.stick = true;
+    const { createObjectURL, revokeObjectURL } = URL, { decode } = HTMLImageElement.prototype;
+    URL.createObjectURL = (b) => { made++; return createObjectURL.call(URL, b); };
+    URL.revokeObjectURL = (u) => { revoked++; revokeObjectURL.call(URL, u); };
+    HTMLImageElement.prototype.decode = function () { return stick ? new Promise((done) => stuck.push(done)) : decode.call(this); };
+    window.put = (title) => { const s = document.getElementById("spec"); s.value = ${JSON.stringify(MINE)}.replace("Mine", title); s.dispatchEvent(new Event("input")); };
+    put("one."); put("two."); stick = false; put("three.");`);
+  await p.until(begins("three."));
+  await p.until("made === revoked");
+  assert.deepEqual(await p.run(`return [made, stuck.length, ${ERROR}]`), [2, 1, ""]);
+  await p.run("stuck[0]()");
+  await pause();
+  assert.ok(await p.run(`return ${begins("three.")}`));
+  // With nothing newer to show, it says so, and the chart before stays.
+  await p.run("stick = true; put('four.')");
+  await p.until(`${ERROR}.includes("took too long")`);
+  assert.ok(await p.run(`return made === revoked && ${begins("three.")}`));
+  await p.run("stick = false; put('five.')");
+  await p.until(begins("five."));
+  assert.equal(await p.run(`return ${ERROR}`), "");
   await p.close();
 });
 
@@ -267,8 +392,8 @@ test("an example is read as strictly as the command-line tool reads it", async (
   instead.set("examples/plain.json", { body: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text("plain"))]) });
   instead.set("examples/line.json", { body: Buffer.from([0x7b, 0xff]) });
   await p.run(CHOOSE("line.json"));
-  await p.until(`${ERROR} !== ""`);
-  assert.deepEqual(await p.run(STATE), { ...before, error: "Could not open line.json: the input is not UTF-8 text" });
+  await p.until("document.getElementById('trouble').textContent !== ''");
+  assert.deepEqual(await p.run(STATE), { ...before, trouble: "Could not open line.json: the input is not UTF-8 text" });
   await p.run(CHOOSE("plain.json"));
   await p.until("document.getElementById('spec').value.startsWith('\\ufeff{')");
   const { Renderer } = await import("../flint.js");
@@ -327,6 +452,17 @@ test("charts are decoded one at a time, and every blob URL is given back", async
   await p.run("held[5].good()");
   await p.until(begins("fine."));
   assert.equal(await p.run(`return ${ERROR}`), "");
+
+  // A failure does not replace the error of a spec that was broken since.
+  await p.run("put('x.'); put('\"'); held[6].bad()");
+  await pause();
+  assert.match(await p.run(`return ${ERROR}`), /^Line /);
+  // Nor is it news when the same text is back and waits for its own turn.
+  await p.run("put('y.'); put('z.'); put('y.'); held[7].bad()");
+  await p.until("held.length === 9");
+  assert.equal(await p.run(`return ${ERROR}`), "");
+  await p.run("held[8].good()");
+  await p.until(begins("y."));
   await p.close();
 });
 

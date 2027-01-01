@@ -1,9 +1,9 @@
 import { Renderer } from "./flint.js";
 
-const [examples, spec, error, chart, notes] = ["examples", "spec", "error", "chart", "notes"].map((id) => document.getElementById(id));
+const [examples, trouble, spec, error, chart, notes] = ["examples", "trouble", "spec", "error", "chart", "notes"].map((id) => document.getElementById(id));
 
-const get = async (path) => {
-  const reply = await fetch(path);
+const get = async (path, signal) => {
+  const reply = await fetch(path, { signal });
   if (!reply.ok) throw new Error(`${path}: ${reply.status} ${reply.statusText}`);
   return reply;
 };
@@ -21,15 +21,29 @@ async function textOf(reply) {
 }
 
 let renderer;
-/** Every edit and every choice of an example raises this. What began under an older one must not touch the editor or the error. */
-let generation = 0;
-/** The example in the editor, and its text there before any edit. */
+/** The example opened last, and its text in the editor before any edit. */
 let opened = { name: "", text: "" };
+/** Stops the example on its way, if there is one. */
+let latest = new AbortController();
+
+/** Every edit and every choice, even one then cancelled, comes here first. */
+function overtake() {
+  latest.abort();
+  latest = new AbortController();
+  trouble.textContent = "";
+  return latest.signal;
+}
+
+/** Once edited, the text is no longer the example, so that the example can be chosen again. */
+const list = () => { examples.value = spec.value === opened.text ? opened.name : ""; };
 
 function complain(message) {
   error.textContent = message;
   spec.setAttribute("aria-invalid", String(message !== ""));
 }
+
+/** Milliseconds to wait for the browser to decode a chart. Tests shorten it. */
+export const patience = { decode: 5000 };
 
 let decoding = false, waiting;
 
@@ -38,7 +52,7 @@ let decoding = false, waiting;
  * this is safe whatever the SVG holds. While one is decoded, only the newest of the others waits.
  */
 export async function show(svg, said) {
-  waiting = { svg, said, from: generation };
+  waiting = { svg, said, text: spec.value };
   if (decoding) return;
   decoding = true;
   while (waiting) {
@@ -47,7 +61,8 @@ export async function show(svg, said) {
     try {
       await replace(next);
     } catch (e) {
-      if (next.from === generation) complain(`The browser could not show the chart, which is a bug: ${e.message}`);
+      // Otherwise it is not the chart of what the editor holds now.
+      if (!waiting && next.text === spec.value) complain(`The browser could not show the chart: ${e.message}`);
     }
   }
   decoding = false;
@@ -55,6 +70,7 @@ export async function show(svg, said) {
 
 async function replace({ svg, said }) {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  let timer;
   try {
     const img = new Image();
     // A document that is only parsed runs nothing either.
@@ -62,10 +78,11 @@ async function replace({ svg, said }) {
     img.alt = ["title", "desc"].map((tag) => root.querySelector(`:scope > ${tag}`)?.textContent).filter(Boolean).join(". ");
     img.src = url;
     // Waiting here means the last chart stays until the next one can be painted.
-    await img.decode();
+    await Promise.race([img.decode(), new Promise((_, failed) => { timer = setTimeout(failed, patience.decode, new Error("it took too long")); })]);
     chart.replaceChildren(img);
     notes.replaceChildren(...said.map((note) => Object.assign(document.createElement("li"), { textContent: note })));
   } finally {
+    clearTimeout(timer);
     URL.revokeObjectURL(url);
   }
 }
@@ -83,35 +100,38 @@ function redraw() {
 }
 
 async function open(name) {
-  const mine = ++generation;
+  const signal = overtake();
   try {
-    const text = await textOf(await get(`examples/${encodeURIComponent(name)}`));
-    if (mine !== generation) return;
+    const text = await textOf(await get(`examples/${encodeURIComponent(name)}`, signal));
+    signal.throwIfAborted();
     spec.value = text;
     spec.scrollTop = 0;
-    // Read back, as a text area changes line ends.
+    // Read back, as a text area turns CR and CRLF into LF. So for a file with lone CRs, the line in an error can differ
+    // from the command-line tool's, which is accepted.
     opened = { name, text: spec.value };
     redraw();
   } catch (e) {
-    if (mine !== generation) return;
-    examples.value = opened.name;
-    complain(`Could not open ${name}: ${e.message}`);
+    if (signal.aborted) return;
+    list();
+    trouble.textContent = `Could not open ${name}: ${e.message}`;
   }
 }
 
 spec.addEventListener("input", () => {
-  generation++;
-  // An example still on its way will not be opened now.
-  examples.value = opened.name;
+  overtake();
+  list();
   redraw();
 });
 
 examples.addEventListener("change", () => {
+  const name = examples.value;
+  overtake();
   const edited = spec.value !== "" && spec.value !== opened.text;
-  if (edited && !confirm(`Replace your edited spec with ${examples.value}?`)) examples.value = opened.name;
-  else open(examples.value);
+  if (edited && !confirm(`Replace your edited spec with ${name}?`)) list();
+  else open(name);
 });
 
+const start = latest.signal;
 try {
   const [module, names] = await Promise.all([
     // Not compileStreaming, which needs a server that knows the type of a .wasm file.
@@ -121,13 +141,13 @@ try {
   renderer = new Renderer(module);
   examples.append(...names.map((name) => new Option(name)));
   // Anything typed while this loaded comes first.
-  if (generation > 0 || spec.value !== "") {
-    examples.value = "";
+  if (start.aborted || spec.value !== "") {
+    list();
     redraw();
   } else {
     examples.value = "revenue.json";
     await open(examples.value);
   }
 } catch (e) {
-  complain(`The page could not start. ${e.message}`);
+  error.textContent = `The page could not start. ${e.message}`;
 }
