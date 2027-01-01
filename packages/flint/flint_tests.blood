@@ -27,7 +27,7 @@ priv const MIXED: str = "{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":10},{\"d\":\"20
 
 test "bar lengths match their values, on the right side of zero" {
     let d = drawn(example(MIXED))?
-    assert check(d).is_empty()
+    assert check(d)?.is_empty()
     let b = bars(d)
     assert b.len() == 3
     assert std.f64.abs(b[2].h - 2.0 * b[0].h) < 0.001 && std.f64.abs(b[0].h - 2.0 * b[1].h) < 0.001
@@ -39,7 +39,7 @@ test "bar lengths match their values, on the right side of zero" {
 
 test "all negative bars hang from a zero line at the top" {
     let d = drawn(example("{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":-10},{\"d\":\"2026-02-28\",\"g\":\"a\",\"v\":-20}"))?
-    assert check(d).is_empty()
+    assert check(d)?.is_empty()
     let b = bars(d)
     assert b[0].y == b[1].y && b[1].h > b[0].h
     assert texts(d, "y-label")[texts(d, "y-label").len() - 1] == "0"
@@ -47,7 +47,7 @@ test "all negative bars hang from a zero line at the top" {
 
 test "a zero is drawn and a missing value is not" {
     let d = drawn(example("{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":0},{\"d\":\"2026-01-31\",\"g\":\"b\",\"v\":null},{\"d\":\"2026-02-28\",\"g\":\"a\"}"))?
-    assert check(d).is_empty()
+    assert check(d)?.is_empty()
     assert bars(d).len() == 1
     assert d.notes == ["2 rows without a value for v left a gap."]
     assert texts(d, "y-label") == ["0"]
@@ -57,9 +57,9 @@ test "a zero is drawn and a missing value is not" {
 
 test "one row and no rows draw" {
     let one = drawn(example("{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":7}"))?
-    assert check(one).is_empty() && bars(one).len() == 1 && bars(one)[0].w <= 56.0
+    assert check(one)?.is_empty() && bars(one).len() == 1 && bars(one)[0].w <= 56.0
     let none = drawn(example(""))?
-    assert check(none).is_empty() && texts(none, "empty") == ["No data"]
+    assert check(none)?.is_empty() && texts(none, "empty") == ["No data"]
 }
 
 test "crowded dates keep every bar and thin their labels" {
@@ -69,7 +69,7 @@ test "crowded dates keep every bar and thin their labels" {
         rows.push("{\"d\":\"20${24 + i / 336}-${10 + i / 28 % 3}-${10 + i % 20}T0${i % 7}:00\",\"g\":\"a\",\"v\":${i}}")
     }
     let d = drawn(example(rows), .Some(300.0))?
-    assert check(d).is_empty()
+    assert check(d)?.is_empty()
     assert d.scene.width == 300.0
     assert bars(d).len() >= 300
     assert !texts(d, "x-label").is_empty()
@@ -80,7 +80,7 @@ test "crowded names keep every bar and say how many labels are hidden" {
         let rows = ""
         for i in 0..n { rows.push("${if i > 0 { "," } else { "" }}{\"d\":\"n$i\",\"g\":\"a\",\"v\":$i}") }
         let d = drawn(example(rows).replace("\"Date\"", "\"Name\""), .Some(300.0))?
-        assert check(d).is_empty()
+        assert check(d)?.is_empty()
         assert bars(d).len() == n
         let hidden = n - texts(d, "x-label").len()
         assert d.notes[0].starts_with("$hidden categories have no label")
@@ -91,7 +91,7 @@ test "the width is a limit, and the height too where the text allows" {
     for w in [160.0f64, 200.0, 320.0, 500.0] {
         let d = drawn(example(MIXED, ",\"title\":\"A title of some length\""), .Some(w))?
         assert d.scene.width <= w
-        assert check(d).is_empty()
+        assert check(d)?.is_empty()
     }
     let d = drawn(example(MIXED, ",\"canvasSize\":{\"width\":300,\"height\":200}"))?
     assert d.scene.width <= 300.0 && d.scene.height <= 200.0 && d.notes.is_empty()
@@ -143,9 +143,9 @@ test "any chart passes the checks" (seed: u64, mut random: std.Tape) {
         if !dated { text = text.replace("\"d\":\"Date\"", "\"d\":\"Category\"") }
         let w = 160.0 + random.pick(700).to_f64()
         let d = drawn(text, .Some(w))?
-        let faults = check(d)
-        if !faults.is_empty() { let _ = dbg(faults[0].clone()); let _ = dbg(text); let _ = dbg(w) }
-        assert faults.is_empty()
+        let faults = check(d)?
+        // Says enough to draw the same chart again.
+        assert if faults.is_empty() { "" } else { "${faults[0]} | --width $w | $text" } == ""
         assert d.scene.width <= w
         assert to_svg(d).starts_with("<svg")
     }
@@ -158,7 +158,7 @@ test "a damaged spec never traps" {
     for i in 0..good.len() {
         for bad in [good[0..i].clone(), "${good[0..i]}${good[i + 1..good.len()]}", "${good[0..i]}9${good[i + 1..good.len()]}", "${good[0..i]}é${good[i..good.len()]}"] {
             let d = drawn(bad) catch { spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } | spec.Error.Limit { .. } => continue }
-            assert check(d).is_empty()
+            assert std.text.join(check(d)?, "; ") == ""
             drew += 1
         }
     }

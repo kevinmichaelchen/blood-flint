@@ -1,0 +1,163 @@
+/// Draws every small chart there is, up to a stated size, and checks each against every promise.
+namespace flint
+
+priv struct Tally { drawn: u64 = 0, counts: Vec<u64> = [], examples: Vec<str> = [] }
+
+priv fn tally() -> Tally { Tally { counts: Vec.filled<u64>(audit.PROMISES.len(), 0), examples: Vec.filled<str>(audit.PROMISES.len(), "") } }
+
+priv fn words(raw: str) -> spec.Cell { if raw == "-" { .Missing } else { .Text(raw.clone()) } }
+
+/// A chart with one row for each of `rows`: category, series and value.
+priv fn chart(rows: Vec<(str, str, spec.Cell)>, grouped: bool, dated: bool, width: f64) -> spec.Chart {
+    let x = spec.Encoding { field: "c", title: "Category", kind: .Some(if dated { .Date } else { .Name }) }
+    let y = spec.Encoding { field: "v", title: "Value", kind: .Some(.Measure) }
+    let g = spec.Encoding { field: "s", title: "Series", kind: .Some(.Name) }
+    for (c, s, v) in rows {
+        x.cells.push(words(c))
+        g.cells.push(words(s))
+        y.cells.push(v.clone())
+    }
+    spec.Chart { title: "", x, y, group: if grouped { .Some(g) } else { .None }, rows: rows.len(), width, height: 320.0, max_width: .Some(width) }
+}
+
+priv fn Tally.try_chart(mut t: Tally, c: spec.Chart) fails { spec.Error } {
+    let (s, notes) = bar.draw(c, scene.TableMeasure {})?
+    t.drawn += 1
+    for f in audit.check(c, s, notes)? {
+        for k in 0..audit.PROMISES.len() {
+            if audit.PROMISES[k] != f.promise { continue }
+            t.counts[k] += 1
+            if t.examples[k].is_empty() { t.examples[k] = "${f.what} | ${c.width}x${c.height} max ${c.max_height ?? 0.0} ${c.x.cells} ${if c.group is .Some(g) { "${g.cells}" } else { "" }} ${c.y.cells}" }
+        }
+    }
+}
+
+/// What went wrong, with one example of each kind. Empty if at least `least` charts were drawn and all passed.
+priv fn Tally.broken(t: Tally, least: u64) -> str {
+    let out = if t.drawn < least { "only ${t.drawn} charts drawn" } else { "" }
+    for k in 0..t.counts.len() {
+        if t.counts[k] > 0 { out.push("${audit.PROMISES[k]} broken ${t.counts[k]} times in ${t.drawn}: ${t.examples[k]}\n") }
+    }
+    out
+}
+
+/// Every way to pick up to `most` different numbers below `n`, in every order.
+priv fn picks(n: u64, most: u64) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = [[]]
+    let from: u64 = 0
+    for _ in 0..most {
+        let to = out.len()
+        for i in from..to {
+            for k in 0..n {
+                if out[i].contains(k) { continue }
+                let p = out[i].clone()
+                p.push(k)
+                out.push(move p)
+            }
+        }
+        from = to
+    }
+    out
+}
+
+priv const NAMES: [str; 10] = [
+    "a", "a ", "(missing)", "Manufacturing transportation", "-", "", "Supercalifragilisticexpialidocious-and-more", "日本語の長い名前です、とても長い",
+    "Telecommunications and media in the whole of North America", "Telecommunications and media in the whole of South America",
+]
+
+test "every pattern of values in up to 3 categories and 2 series" {
+    let t = tally()
+    let values: [f64; 7] = [0.0, -7.0, -0.01, 0.0, 0.03, 0.05, 3.0]
+    for cats in 1u64..=3 { for keys in 1u64..=2 {
+        let cells = cats * keys
+        let total: u64 = 1
+        for _ in 0..cells { total *= 7 }
+        for code in 0..total {
+            let rows: Vec<(str, str, spec.Cell)> = []
+            let rest = code
+            for i in 0..cells {
+                let k = rest % 7
+                rest /= 7
+                // The first stands for a row that is not there.
+                if k > 0 { rows.push(("c${i / keys}", "s${i % keys}", .Number(values[k]))) }
+            }
+            t.try_chart(chart(rows, keys > 1, false, 320.0))?
+        }
+    } }
+    assert t.broken(120_000) == ""
+}
+
+priv fn try_names(width: f64) -> Tally fails { spec.Error } {
+    let t = tally()
+    let cats = picks(NAMES.len(), 3)
+    let keys = picks(NAMES.len(), 2)
+    for c in cats { for k in keys {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..c.len() { for j in 0..std.num.max(k.len(), 1) {
+            rows.push((NAMES[c[i]].clone(), if k.is_empty() { "" } else { NAMES[k[j]].clone() }, .Number((i * 5 + j).to_f64() - 4.0)))
+        } }
+        t.try_chart(chart(rows, !k.is_empty(), false, width))?
+    } }
+    t
+}
+
+// One test for each width, so that they run side by side.
+test "every choice of up to 3 names and 2 series names, 160 wide" { assert try_names(160.0)?.broken(80_000) == "" }
+test "every choice of up to 3 names and 2 series names, 240 wide" { assert try_names(240.0)?.broken(80_000) == "" }
+test "every choice of up to 3 names and 2 series names, 400 wide" { assert try_names(400.0)?.broken(80_000) == "" }
+test "every choice of up to 3 names and 2 series names, 800 wide" { assert try_names(800.0)?.broken(80_000) == "" }
+
+test "every choice of 3 or 4 series names, at 6 widths" {
+    let t = tally()
+    let sets = picks(NAMES.len(), 4)
+    for width in [160.0f64, 200.0, 240.0, 300.0, 400.0, 800.0] { for k in sets {
+        if k.len() < 3 { continue }
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for j in 0..k.len() { rows.push(("a", NAMES[k[j]].clone(), .Number(j.to_f64()))) }
+        t.try_chart(chart(rows, true, false, width))?
+    } }
+    assert t.broken(30_000) == ""
+}
+
+test "every set of 10 dates, at 4 widths" {
+    let t = tally()
+    let dates = ["2024", "2024-02-29", "2024-12-31", "2025-01-01", "2025-01-06", "2025-01-07T09:30:00Z", "2025-01-07T09:31:05Z", "2025-Q2", "2031-11", "-"]
+    for width in [160.0f64, 240.0, 400.0, 800.0] { for set in 1u64..1024 {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..10 { if (set >> i) & 1 == 1 { rows.push((dates[i].clone(), "", .Number(i.to_f64() - 3.0))) } }
+        t.try_chart(chart(rows, false, true, width))?
+    } }
+    assert t.broken(4_000) == ""
+}
+
+test "every width and every height limit, pixel by pixel" {
+    let t = tally()
+    for kind in 0u64..6 {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..[3u64, 8, 30][kind % 3] { for j in 0u64..4 {
+            let name = if kind >= 3 { "20${10 + i}-0${1 + i % 9}-15" } else { "${NAMES[6 - i % 7]} $i" }
+            rows.push((name, NAMES[7 - j].clone(), .Number((i * 7 + j * 5 % 11).to_f64() - 9.0)))
+        } }
+        for width in 160u64..=1000 { t.try_chart(chart(rows, true, kind >= 3, width.to_f64()))? }
+        for height in 160u64..=700 {
+            let c = chart(rows, true, kind >= 3, 420.0)
+            c.title = "A title that is long enough to need two lines in a narrow drawing"
+            c.height = height.to_f64()
+            c.max_height = .Some(height.to_f64())
+            t.try_chart(c)?
+        }
+    }
+    assert t.broken(8_000) == ""
+}
+
+test "every number of categories to 60 and series to 12, at 4 widths" {
+    let t = tally()
+    for width in [160.0f64, 240.0, 400.0, 800.0] { for cats in 0u64..=60 { for keys in 0u64..=12 { for dated in [false, true] {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..cats { for j in 0..std.num.max(keys, 1) {
+            rows.push((if dated { "20${10 + i}-06-30" } else { "Category $i" }, "Series $j", .Number((i * 7 + j * 5).to_f64() - 20.0)))
+        } }
+        t.try_chart(chart(rows, keys > 0, dated, width))?
+    } } } }
+    assert t.broken(6_000) == ""
+}

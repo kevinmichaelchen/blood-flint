@@ -1,0 +1,85 @@
+/// Reads a drawing back as a person would: only from what is visible in it.
+namespace audit
+
+pub struct Words {
+    /// Lines joined by spaces.
+    pub text: str
+    pub at: scene.Rect
+    /// Reads upwards.
+    pub turned: bool = false
+}
+
+@derive(Copy)
+pub struct Mark { pub at: scene.Rect, pub paint: scene.Paint }
+
+pub struct Seen {
+    pub ticks: Vec<Words> = []
+    pub names: Vec<Words> = []
+    pub keys: Vec<Words> = []
+    /// The square beside each legend entry.
+    pub swatches: Vec<Mark> = []
+    pub bars: Vec<Mark> = []
+    /// Height and ends of each grid line.
+    pub grid: Vec<(f64, f64, f64)> = []
+    /// Titles and other single labels, with their class.
+    pub others: Vec<(str, Words)> = []
+}
+
+pub fn read(s: scene.Scene) -> Seen {
+    let seen = Seen {}
+    let open: Vec<str> = []
+    for i in 0..s.items.len() {
+        match s.items[i] {
+            .Open(g) => {
+                open.push(g.class.clone())
+                if g.role != .Label { continue }
+                let .Some(at) = g.bounds else { continue }
+                let text = ""
+                let j = i + 1
+                let turned = false
+                while j < s.items.len() && s.items[j] is .Text(t) {
+                    if !text.is_empty() { text.push(" ") }
+                    text.push(t.text)
+                    turned = t.turn != 0.0
+                    j += 1
+                }
+                let w = Words { text, at, turned }
+                match g.class {
+                    "y-label" => seen.ticks.push(move w),
+                    "x-label" => seen.names.push(move w),
+                    "legend-label" => seen.keys.push(move w),
+                    _ => seen.others.push((g.class.clone(), move w)),
+                }
+            }
+            .Close => { let _ = open.pop() ?? "" }
+            .Shape(shape) => {
+                if open.is_empty() { continue }
+                match shape.geom {
+                    .Box { rect, .. } => {
+                        if open[open.len() - 1] == "bar" { seen.bars.push(Mark { at: rect, paint: shape.fill }) }
+                        if open[open.len() - 1] == "legend" { seen.swatches.push(Mark { at: rect, paint: shape.fill }) }
+                    }
+                    .Path { segs } => {
+                        if open[open.len() - 1] == "grid" && segs.len() == 2 && segs[0] is .Move { x: x0, y } && segs[1] is .Line { x: x1, .. } {
+                            seen.grid.push((y, x0, x1))
+                        }
+                    }
+                    .Ellipse { .. } => {}
+                }
+            }
+            .Text(_) | .Icon(_) => {}
+        }
+    }
+    seen
+}
+
+/// The number a tick label stands for.
+pub fn read_number(label: str) -> Option<f64> {
+    let s = label.replace(",", "").replace("−", "-")
+    let unit = 1.0
+    for (mark, size) in [("M", 1.0e6f64), ("B", 1.0e9), ("T", 1.0e12)] {
+        if s.ends_with(mark) { unit = size; s = s[0..s.len() - 1].clone(); break }
+    }
+    let v = std.num.parse_f64(s) catch { std.Malformed { .. } => return .None }
+    .Some(v * unit)
+}

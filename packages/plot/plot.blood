@@ -82,9 +82,11 @@ priv fn legend<M: scene.Measure>(mut s: scene.Scene, r: Request, top: f64, mut n
         row = l.height
     }
     s.open(scene.Group { class: "legend" })
+    let all = fit_all(r.keys, LABEL, room - SWATCH - 6.0, 3, m)
+    cut += all.cut
+    if all.numbered > 0 { notes.push(numbered_note(all.numbered)) }
     for i in 0..r.keys.len() {
-        let (l, short) = fit(r.keys[i], LABEL, room - SWATCH - 6.0, 3, m)
-        if short { cut += 1 }
+        let l = scene.copy_label(all.labels[i])
         if x > PAD && x + SWATCH + 6.0 + l.width > s.width - PAD {
             x = PAD
             y += row

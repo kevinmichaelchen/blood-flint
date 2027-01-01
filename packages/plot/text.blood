@@ -29,21 +29,101 @@ pub fn literal(raw: str) -> str {
 /// A label with at most `lines` lines no wider than `room`. The second result says whether
 /// some of the text had to go.
 pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
-    let all = scene.layout(literal(raw), font, .Some(room), false, m)
+    fit_ends(raw, "", false, font, room, lines, m)
+}
+
+/// The same, with `suffix` always kept. With `tail`, a cut is made in the middle of the last line.
+priv fn fit_ends<M: scene.Measure>(raw: str, suffix: str, tail: bool, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
+    let all = scene.layout(literal("$raw$suffix"), font, .Some(room), false, m)
     let cut = raw.len() > MAX_LABEL
     if all.lines.len() <= lines && all.width <= room { return (all, cut) }
     let out = scene.Label { line_height: all.line_height, font }
     let rest = ""
+    if !suffix.is_empty() { all = scene.layout(literal(raw), font, .Some(room), false, m) }
     for i in 0..all.lines.len() {
         if i + 1 >= lines { rest.push(all.lines[i].text); rest.push(" "); continue }
         out.width = std.f64.max(out.width, all.lines[i].width)
         out.lines.push(all.lines[i].clone())
     }
-    let last = scene.shorten(scene.layout(literal(rest.trim()), font, .None, false, m), room, m)
+    let last = scene.layout(literal(squeeze(rest.trim(), suffix, tail, font, room, m)), font, .None, false, m)
     out.width = std.f64.max(out.width, last.width)
     for line in last.lines { out.lines.push(line.clone()) }
     out.height = out.line_height * out.lines.len().to_f64()
     (out, true)
+}
+
+/// As much of `text` as `room` allows, with "…" for the rest.
+priv fn squeeze<M: scene.Measure>(text: str, suffix: str, tail: bool, font: scene.Font, room: f64, m: M) -> str {
+    let ends: Vec<u64> = [0]
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.text.cluster_at(text, at).end
+        if end <= at { break }
+        at = end
+        ends.push(at)
+    }
+    let free = room - m.width("…$suffix", font)
+    let right = ends.len() - 1
+    while tail && right > 1 && m.width(text[ends[right - 1]..at], font) <= free / 2.0 { right -= 1 }
+    let kept = text[ends[right]..at].trim_start()
+    let left: u64 = 0
+    while left < right && m.width(text[0..ends[left + 1]], font) + m.width(kept, font) <= free { left += 1 }
+    "${text[0..ends[left]].trim_end()}…$kept$suffix"
+}
+
+priv fn joined(l: scene.Label) -> str {
+    let out = ""
+    for line in l.lines { out.push(line.text.trim()); out.push(" ") }
+    out
+}
+
+/// For each label, its place among those that look the same, counting from 1, or 0 if it is alone.
+priv fn clashes(labels: Vec<scene.Label>) -> Vec<u64> {
+    let found: Vec<(str, u64)> = []
+    for i in 0..labels.len() { found.push((joined(labels[i]), i)) }
+    found.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
+    let out = Vec.filled<u64>(labels.len(), 0)
+    for k in 1..std.num.max(found.len(), 1) {
+        if found[k].0 != found[k - 1].0 { continue }
+        if out[found[k - 1].1] == 0 { out[found[k - 1].1] = 1 }
+        out[found[k].1] = out[found[k - 1].1] + 1
+    }
+    out
+}
+
+pub struct Fitted {
+    pub labels: Vec<scene.Label> = []
+    pub cut: u64 = 0
+    pub numbered: u64 = 0
+}
+
+/// Fits names that must stay apart. Those that would look the same keep their ends, which is
+/// where long names tend to differ, and get a number if that is not enough.
+pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, lines: u64, m: M) -> Fitted {
+    let out = Fitted {}
+    let short: Vec<bool> = []
+    for n in names {
+        let (l, cut) = fit(n, font, room, lines, m)
+        out.labels.push(move l)
+        short.push(cut)
+    }
+    let same = clashes(out.labels)
+    for i in 0..names.len() {
+        if same[i] == 0 || !short[i] { continue }
+        let (l, _) = fit_ends(names[i], "", true, font, room, lines, m)
+        out.labels[i] = move l
+    }
+    same = clashes(out.labels)
+    for i in 0..names.len() {
+        if same[i] > 0 {
+            let (l, cut) = fit_ends(names[i], " (${same[i]})", true, font, room, lines, m)
+            out.labels[i] = move l
+            short[i] = cut
+            out.numbered += 1
+        }
+        if short[i] { out.cut += 1 }
+    }
+    out
 }
 
 /// Draws a label in a group of its own, so that the checks can see where it is.

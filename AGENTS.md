@@ -13,13 +13,14 @@ Read [docs/architecture.md](docs/architecture.md) first.
 - The same input must give the same output. No clocks, randomness, local time zone or unordered iteration.
 - `data` and `scale` know nothing about drawing. Test their numbers directly.
 - Use `scene` from blood-pele for drawing, text measuring, SVG and checking. Do not copy it. If it lacks something, say so rather than editing blood-pele.
+- Every chart must keep the promises in docs/architecture.md. A new chart type or option needs its own sweep in `sweep_tests.blood`. Never loosen `audit` to make a chart pass: fix the chart, or write down why the promise was wrong.
 - Comments explain why, briefly. No comments that restate code.
 
 ## Checks
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood check && blood lint && blood test --engine native
+blood check && blood lint && blood test --engine native --release
 blood build cli.main --release -o ./flint
 ```
 

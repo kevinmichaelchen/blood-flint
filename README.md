@@ -4,7 +4,9 @@ Draws charts as SVG from a small subset of [Flint](https://github.com/microsoft/
 
 ![A grouped bar chart of net revenue change](docs/images/revenue.blood.svg)
 
-**Status:** an experiment. Flint's "Grouped Bar Chart" works, and nothing else does yet. See how it [compares with Flint](docs/comparison.md) and the [plan](docs/architecture.md).
+**Goal:** a chart renderer that is never wrong, and fast enough to redraw on every keystroke. See [all six goals](docs/architecture.md#the-goals).
+
+**Status:** an experiment. Flint's "Grouped Bar Chart" works, and nothing else does yet. Tests draw about 505,000 small charts and check each against its data. See how it [compares with Flint](docs/comparison.md).
 
 ```sh
 blood build cli.main --release -o ./flint
@@ -15,7 +17,7 @@ blood build cli.main --release -o ./flint
 |---|---|
 | `-o FILE` | Write to a file instead of standard output |
 | `--width PX` | Draw no wider than this, from 160 to 4000 |
-| `--check` | Also report drawing faults, such as overlapping text, and exit with 1 if there are any |
+| `--check` | Also compare the drawing with its data and report faults, such as overlapping text or a bar of the wrong length. Exits with 1 if there are any |
 
 Without a file, or with `-`, it reads standard input. Notes about data or labels that had to change go to standard error.
 
@@ -37,4 +39,5 @@ It differs from Flint in a few ways:
 - `baseSize` is the size of the whole drawing, not of the plot.
 - Rows with the same category and series are added up, not stacked.
 - No category is ever left out.
+- Blank names are shown as `(empty)`, and names that would look the same are numbered.
 - Dates must be in ISO form, in UTC or without a time zone.

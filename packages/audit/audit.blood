@@ -1,0 +1,275 @@
+/// The promises every drawing keeps, each checked against the data and not against the layout.
+namespace audit
+
+@derive(Copy, Eq, Show)
+pub enum Promise {
+    /// Text overlaps no text and no bar, and nothing leaves the drawing.
+    Clear
+    /// The drawing keeps to the size limits, or a note says it could not.
+    Size
+    /// Ticks are evenly placed, all different, include zero and span every value.
+    Axis
+    /// Every value has one bar, in its own place, as long as the axis says. Nothing else has one.
+    Bars
+    /// A larger value never has a shorter bar.
+    Order
+    /// Every name is shown in full beside what it names, or a note says it was not.
+    Names
+    /// Different names never look the same.
+    Distinct
+    /// A bar has the colour of its legend entry. Two entries share one only if a note says so.
+    Colour
+}
+
+pub const PROMISES: [Promise; 8] = [.Clear, .Size, .Axis, .Bars, .Order, .Names, .Distinct, .Colour]
+
+@derive(Eq, Show)
+pub struct Fault { pub promise: Promise, pub what: str }
+
+priv const SLACK: f64 = 0.01
+/// The least a bar reaches from zero, so that it can be seen.
+priv const LEAST: f64 = 1.0
+
+priv fn noted(notes: Vec<str>, part: str) -> bool {
+    for n in notes { if n.contains(part) { return true } }
+    false
+}
+
+/// Without the spaces, as lines can break anywhere in a long word.
+priv fn solid(s: str) -> str {
+    let out = ""
+    for part in s.split_whitespace() { out.push(part) }
+    out
+}
+
+/// With single spaces between the words.
+priv fn spaced(s: str) -> str {
+    let out = ""
+    for part in s.split_whitespace() { if !out.is_empty() { out.push(" ") }; out.push(part) }
+    out
+}
+
+priv fn plain(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) >= 128 { return false } }
+    true
+}
+
+/// How a label differs from the name it stands for.
+@derive(Copy)
+priv struct Shown { wrong: bool = false, cut: bool = false, numbered: bool = false }
+
+priv fn compare(shown: str, name: str) -> Shown {
+    let (a, b) = (solid(shown), solid(name))
+    if a == b { return Shown {} }
+    let numbered = false
+    let open = a.rfind("(") ?? 0
+    if open > 0 && a.ends_with(")") {
+        let digits = a[open + 1..a.len() - 1].clone()
+        if (std.num.parse_f64(digits) ?? 0.0f64) >= 1.0 { numbered = true; a = a[0..open].clone() }
+    }
+    if a == b { return Shown { numbered } }
+    let at = a.find("…") ?? a.len()
+    // What is left of the name, on both sides of the cut.
+    let kept = at < a.len() && b.starts_with(a[0..at]) && b.ends_with(a[at + "…".len()..a.len()])
+    Shown { wrong: !kept, cut: kept, numbered }
+}
+
+priv struct Auditor { faults: Vec<Fault> = [] }
+
+priv fn Auditor.add(mut a: Auditor, promise: Promise, what: str) { a.faults.push(Fault { promise, what: what.clone() }) }
+
+/// Every broken promise. An empty list means the drawing can be trusted.
+pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails { spec.Error } {
+    let t = data.group(c)?
+    let a = Auditor {}
+    for f in plot.check(s) { a.add(.Clear, f) }
+    check_size(mut a, c, s, notes)
+    let seen = read(s)
+    if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() {
+        a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels")
+        return a.faults
+    }
+    if check_axis(mut a, t, seen) is .Some(axis) { check_bars(mut a, t, seen, axis, notes) }
+    check_categories(mut a, t, seen, notes)
+    check_keys(mut a, t, seen, notes)
+    for (class, name) in [("title", c.title.clone()), ("x-title", c.x.title.clone()), ("y-title", c.y.title.clone())] {
+        check_title(mut a, seen, class, name, notes)
+    }
+    a.faults
+}
+
+priv fn check_size(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
+    if c.max_width is .Some(w) && s.width > w { a.add(.Size, "${s.width} px wide, past the limit of $w") }
+    if c.max_height is .Some(h) && s.height > h && !noted(notes, "px allowed") { a.add(.Size, "${s.height} px high, past the limit of $h, with no note") }
+}
+
+/// What the printed axis says: the value at `y` is `zero - y` times `each`.
+@derive(Copy)
+priv struct Axis { zero: f64, each: f64, top: f64, bottom: f64 }
+
+priv fn check_axis(mut a: Auditor, t: data.Table, seen: Seen) -> Option<Axis> {
+    let values: Vec<f64> = []
+    let zero: Option<f64> = .None
+    for i in 0..seen.ticks.len() {
+        let w = seen.ticks[i]
+        let y = seen.grid[i].0
+        if std.f64.abs(w.at.y + w.at.h / 2.0 - y) > SLACK { a.add(.Axis, "tick ${w.text} is not beside its line") }
+        let .Some(v) = read_number(w.text) else { a.add(.Axis, "tick ${w.text} is not a number"); return .None }
+        if v == 0.0 { zero = .Some(y) }
+        if i > 0 && v <= values[i - 1] { a.add(.Axis, "tick ${w.text} is out of order or repeated") }
+        values.push(v)
+    }
+    let .Some(z) = zero else { a.add(.Axis, "no tick for zero"); return .None }
+    let last = values.len() - 1
+    if last == 0 {
+        for v in t.values { if v.value != 0.0 { a.add(.Axis, "only zero is on the axis, but there are other values"); return .None } }
+        return .Some(Axis { zero: z, each: 0.0, top: z - 1.0e9, bottom: z + 1.0e9 })
+    }
+    let (bottom, top) = (seen.grid[0].0, seen.grid[last].0)
+    let span = values[last] - values[0]
+    let axis = Axis { zero: z, each: span / (bottom - top), top, bottom }
+    for i in 0..=last {
+        if std.f64.abs((z - seen.grid[i].0) * axis.each - values[i]) > span * 1.0e-6 { a.add(.Axis, "tick ${seen.ticks[i].text} is in the wrong place") }
+    }
+    for v in t.values {
+        if v.value < values[0] - span * 1.0e-6 || v.value > values[last] + span * 1.0e-6 { a.add(.Axis, "${v.value} is past the end of the axis") }
+    }
+    .Some(axis)
+}
+
+/// The middle of category `i`, from the ends of a grid line.
+priv fn middle(seen: Seen, count: u64, i: u64) -> f64 {
+    let (_, x0, x1) = seen.grid[0]
+    x0 + (x1 - x0) * (i.to_f64() + 0.5) / std.num.max(count, 1).to_f64()
+}
+
+/// How far a bar reaches from zero, towards larger values when positive.
+priv fn reach(m: Mark, zero: f64) -> (f64, f64) { (zero - m.at.y, m.at.bottom() - zero) }
+
+priv fn check_bars(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+    if seen.bars.len() != t.values.len() { a.add(.Bars, "${t.values.len()} values but ${seen.bars.len()} bars"); return }
+    let count = t.categories.len()
+    let (_, x0, x1) = seen.grid[0]
+    let half = (x1 - x0) / std.num.max(count, 1).to_f64() / 2.0
+    // Size of each value, and how far its bar reaches.
+    let sizes: Vec<(f64, f64)> = []
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        let m = seen.bars[i]
+        let mid = middle(seen, count, v.category)
+        if m.at.x < mid - half - SLACK || m.at.right() > mid + half + SLACK { a.add(.Bars, "bar $i is not in its own category") }
+        if m.at.w < 1.0 && !noted(notes, "thinner than a pixel") { a.add(.Bars, "bar $i is too thin to see, with no note") }
+        if i > 0 && seen.bars[i - 1].at.right() > m.at.x + SLACK { a.add(.Bars, "bar $i covers the one before it") }
+        let (up, down) = reach(m, axis.zero)
+        if axis.zero - up < axis.top - LEAST - SLACK || axis.zero + down > axis.bottom + LEAST + SLACK { a.add(.Bars, "bar $i leaves the plot") }
+        sizes.push((std.f64.abs(v.value), std.f64.max(up, down)))
+        if v.value == 0.0 {
+            if up + down < LEAST - SLACK { a.add(.Bars, "bar $i is a zero that cannot be seen") }
+            continue
+        }
+        let (far, back) = if v.value > 0.0 { (up, down) } else { (down, up) }
+        let want = std.f64.max(std.f64.abs(v.value) / axis.each, LEAST)
+        if std.f64.abs(far - want) > SLACK || std.f64.abs(back) > SLACK { a.add(.Bars, "bar $i reaches $far px from zero, not $want") }
+    }
+    sizes.sort_by { (p: (f64, f64), q: (f64, f64)) -> Ordering => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } }
+    for i in 1..std.num.max(sizes.len(), 1) {
+        if sizes[i].0 > sizes[i - 1].0 && sizes[i].1 < sizes[i - 1].1 - SLACK { a.add(.Order, "${sizes[i].0} has a shorter bar than ${sizes[i - 1].0}") }
+    }
+}
+
+/// Faults for two different names with the same label. `found` has each label and what it names.
+priv fn check_distinct(mut a: Auditor, mut found: Vec<(str, u64)>) {
+    found.sort_by { (p: (str, u64), q: (str, u64)) -> Ordering => p.0.cmp(q.0) }
+    for i in 1..std.num.max(found.len(), 1) {
+        if found[i].0 == found[i - 1].0 { a.add(.Distinct, "\"${found[i].0}\" stands for two names, ${found[i - 1].1} and ${found[i].1}") }
+    }
+}
+
+priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
+    let count = t.categories.len()
+    let found: Vec<(str, u64)> = []
+    let next: u64 = 0
+    let cut: u64 = 0
+    let numbered: u64 = 0
+    let far = ""
+    for w in seen.names {
+        // A label can lie below several narrow categories. Its text says which one it means.
+        let hit = false
+        while next < count && !hit {
+            let i = next
+            next += 1
+            let mid = middle(seen, count, i)
+            if mid < w.at.x - SLACK || mid > w.at.right() + SLACK { continue }
+            match t.categories {
+                .Names(names) => {
+                    let c = compare(w.text, names[i])
+                    hit = !c.wrong
+                    if c.cut { cut += 1 }
+                    if c.numbered { numbered += 1 }
+                    // Turned labels only break words that are too long for any line. Japanese and
+                    // others without spaces may break anywhere.
+                    if hit && !w.turned && !c.cut && !c.numbered && plain(names[i]) && spaced(w.text) != spaced(names[i]) { a.add(.Names, "\"${w.text}\" breaks a word") }
+                }
+                .Dates { moments, .. } => {
+                    if i >= moments.len() {
+                        hit = w.text == data.MISSING
+                    } else {
+                        let d = scale.date_label(moments[i])
+                        hit = w.text == if d.far == far { d.near.clone() } else { "${d.near} ${d.far}" }
+                        if hit { far = d.far.clone() }
+                    }
+                }
+            }
+            if hit { found.push((w.text.clone(), i)) }
+        }
+        if !hit { a.add(.Names, "\"${w.text}\" is not below what it names"); return }
+    }
+    let hidden = count - found.len()
+    match t.categories {
+        .Names(_) => {
+            if cut > 0 && !noted(notes, "$cut category label") { a.add(.Names, "$cut category labels are cut, with no note") }
+            if numbered > 0 && !noted(notes, "numbered") { a.add(.Names, "$numbered category labels are numbered, with no note") }
+            if hidden > 0 && !noted(notes, if hidden == 1 { "1 category has no label" } else { "$hidden categories have no label" }) { a.add(.Names, "$hidden categories have no label, with no note") }
+            check_distinct(mut a, mut found)
+        }
+        // Dates run evenly enough to follow from a few, but not from one.
+        .Dates { .. } => if count > 1 && found.len() < 2 { a.add(.Names, "$count dates but ${found.len()} labels") }
+    }
+}
+
+priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
+    if seen.keys.len() != t.series.len() || seen.swatches.len() != t.series.len() { a.add(.Names, "${t.series.len()} series but ${seen.keys.len()} legend entries"); return }
+    let found: Vec<(str, u64)> = []
+    for i in 0..t.series.len() {
+        let w = seen.keys[i]
+        let c = compare(w.text, t.series[i])
+        if c.wrong { a.add(.Names, "legend entry $i says \"${w.text}\"") }
+        if c.cut && !noted(notes, "legend label") { a.add(.Names, "\"${w.text}\" is cut, with no note") }
+        if c.numbered && !noted(notes, "numbered") { a.add(.Names, "\"${w.text}\" is numbered, with no note") }
+        found.push((w.text.clone(), i))
+        let sw = seen.swatches[i].at
+        if sw.right() > w.at.x || w.at.x - sw.right() > 12.0 || sw.y < w.at.y || sw.bottom() > w.at.bottom() { a.add(.Colour, "legend entry $i is not beside its colour") }
+    }
+    check_distinct(mut a, mut found)
+    if t.series.len() > 8 {
+        if !noted(notes, "share one") { a.add(.Colour, "series share colours, with no note") }
+    } else {
+        for i in 0..t.series.len() { for j in 0..i { if seen.swatches[i].paint == seen.swatches[j].paint { a.add(.Colour, "series $j and $i have the same colour") } } }
+    }
+    if t.series.is_empty() || seen.bars.len() != t.values.len() { return }
+    for i in 0..t.values.len() {
+        if seen.bars[i].paint != seen.swatches[t.values[i].series].paint { a.add(.Colour, "bar $i has the wrong colour") }
+    }
+}
+
+priv fn check_title(mut a: Auditor, seen: Seen, class: str, name: str, notes: Vec<str>) {
+    let shown: Option<str> = .None
+    for (k, w) in seen.others { if k == class { shown = .Some(w.text.clone()) } }
+    if shown is .Some(s) {
+        let c = compare(s, name)
+        if c.wrong { a.add(.Names, "the $class says \"$s\"") }
+        if c.cut && !noted(notes, "title was shortened") { a.add(.Names, "the $class is cut, with no note") }
+    } else if !name.trim().is_empty() {
+        a.add(.Names, "the $class is missing")
+    }
+}

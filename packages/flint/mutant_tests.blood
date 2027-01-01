@@ -1,0 +1,108 @@
+/// Breaks good drawings on purpose. A check that misses one of these proves nothing.
+namespace flint
+
+priv enum Edit { Shift(f64, f64), Taller(f64), Paint(u32), Say(str), Drop }
+
+/// Changes the `nth` group of a class, with everything in it.
+priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
+    let s = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height }
+    let seen: u64 = 0
+    let inside = false
+    for i in 0..d.scene.items.len() {
+        match d.scene.items[i] {
+            .Open(g) => {
+                if g.class == class { inside = seen == nth; seen += 1 }
+                if inside && how is .Drop { continue }
+                let b = g.bounds
+                if inside && b is .Some(r) { b = .Some(moved(r, how)) }
+                s.open(scene.Group { role: g.role, class: g.class.clone(), id: g.id.clone(), bounds: b })
+            }
+            .Close => {
+                let skip = inside && how is .Drop
+                // Only labels and bars are edited, and those hold no other group.
+                inside = false
+                if !skip { s.close() }
+            }
+            .Shape(shape) => {
+                if inside && how is .Drop { continue }
+                let fill = if inside && how is .Paint(n) { scene.Paint.Series(n) } else { shape.fill }
+                match shape.geom {
+                    .Box { rect, radius } => s.shape(scene.Shape { geom: .Box { rect: if inside { moved(rect, how) } else { rect }, radius }, fill, stroke: shape.stroke }),
+                    .Path { segs } => s.shape(scene.Shape { geom: .Path { segs: segs.clone() }, fill, stroke: shape.stroke }),
+                    .Ellipse { .. } => {}
+                }
+            }
+            .Text(t) => {
+                if inside && how is .Drop { continue }
+                let (dx, dy) = if inside && how is .Shift(dx, dy) { (dx, dy) } else { (0.0f64, 0.0f64) }
+                let text = if inside && how is .Say(w) { w.clone() } else { t.text.clone() }
+                s.text(scene.Text { text, x: t.x + dx, y: t.y + dy, width: t.width, font: t.font, anchor: t.anchor, paint: t.paint, turn: t.turn })
+            }
+            .Icon(_) => {}
+        }
+    }
+    s
+}
+
+priv fn moved(r: scene.Rect, how: Edit) -> scene.Rect {
+    match how {
+        .Shift(dx, dy) => scene.Rect { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h },
+        .Taller(by) => scene.Rect { x: r.x, y: r.y - by, w: r.w, h: r.h + by },
+        _ => r,
+    }
+}
+
+priv fn caught(d: Drawing, s: scene.Scene, notes: Vec<str>, by: audit.Promise) -> bool fails { spec.Error } {
+    for f in audit.check(d.chart, s, notes)? { if f.promise == by { return true } }
+    false
+}
+
+/// Bars in order: 10, -5, 0 and 0.01, in two categories of two series.
+priv fn sample() -> Drawing fails { spec.Error } {
+    drawn(example("{\"d\":\"North\",\"g\":\"a\",\"v\":10},{\"d\":\"North\",\"g\":\"b\",\"v\":-5},{\"d\":\"South\",\"g\":\"a\",\"v\":0},{\"d\":\"South\",\"g\":\"b\",\"v\":0.01}", ",\"title\":\"Title\"").replace("\"Date\"", "\"Name\""))?
+}
+
+test "every kind of broken drawing is caught, under the right promise" {
+    let d = sample()?
+    assert audit.check(d.chart, edit(d, "none", 0, .Drop), d.notes)?.is_empty()
+    let mutants: Vec<(str, u64, Edit, audit.Promise)> = [
+        ("x-label", 0, .Shift(0.0, -60.0), .Clear), ("title", 0, .Shift(-30.0, 0.0), .Clear), ("x-label", 0, .Shift(-500.0, 0.0), .Clear),
+        ("y-label", 0, .Shift(0.0, 3.0), .Axis), ("y-label", 0, .Say("−4"), .Axis), ("y-label", 1, .Say("7"), .Axis), ("y-label", 0, .Drop, .Axis),
+        ("bar", 0, .Drop, .Bars), ("bar", 0, .Taller(1.0), .Bars), ("bar", 1, .Shift(0.0, 1.0), .Bars), ("bar", 0, .Shift(200.0, 0.0), .Bars),
+        ("bar", 1, .Shift(-20.0, 0.0), .Bars), ("bar", 0, .Taller(500.0), .Bars),
+        ("bar", 2, .Taller(1.0), .Order),
+        ("x-label", 0, .Say("South"), .Names), ("x-label", 1, .Drop, .Names), ("x-label", 0, .Say("Nor…"), .Names), ("title", 0, .Drop, .Names),
+        ("title", 0, .Say("Ti…"), .Names), ("legend-label", 0, .Say("b"), .Names), ("legend-label", 1, .Drop, .Names), ("x-title", 0, .Say("v"), .Names),
+        ("legend-label", 0, .Say("b"), .Distinct),
+        ("bar", 0, .Paint(1), .Colour), ("legend-label", 0, .Shift(40.0, 0.0), .Colour),
+    ]
+    for (class, nth, how, by) in mutants {
+        let hit = caught(d, edit(d, class, nth, how), d.notes, by)?
+        assert if hit { "" } else { "$class $nth breaks $by but is not caught" } == ""
+    }
+}
+
+test "a drawing past its limits is caught" {
+    let d = sample()?
+    let s = edit(d, "none", 0, .Drop)
+    d.chart.max_width = .Some(s.width - 1.0)
+    assert caught(d, s, d.notes, .Size)?
+    d.chart.max_width = .None
+    d.chart.max_height = .Some(s.height - 1.0)
+    assert caught(d, s, d.notes, .Size)?
+}
+
+// The notes are half of the promise: what is not shown must be said.
+test "a missing note is caught" {
+    let long = "Telecommunications and media in the whole of"
+    let rows = ""
+    for i in 0..60 { rows.push("${if i > 0 { "," } else { "" }}{\"d\":\"$long $i\",\"g\":\"$long ${i % 9}, and in several other places besides\",\"v\":1}") }
+    let d = drawn(example(rows).replace("\"Date\"", "\"Name\""), .Some(200.0))?
+    assert check(d)?.is_empty()
+    for (part, by) in [("category label", audit.Promise.Names), ("have no label", .Names), ("share one", .Colour)] {
+        let notes: Vec<str> = []
+        for n in d.notes { if !n.contains(part) { notes.push(n.clone()) } }
+        assert notes.len() + 1 == d.notes.len()
+        assert caught(d, d.scene, notes, by)?
+    }
+}

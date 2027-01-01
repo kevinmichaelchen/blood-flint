@@ -50,6 +50,7 @@ pub fn date_choices(moments: Vec<data.Moment>) -> Vec<Vec<u64>> {
         out.push(move some)
         every *= 2
     }
+    if n > 2 { out.push([0, n - 1]) }
     out.push([0])
     out
 }
