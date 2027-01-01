@@ -29,8 +29,10 @@ priv fn draw_zones(mut p: plot.Plot, goals: Vec<Option<f64>>, row: f64) {
         // Quarters only say something about a goal above zero.
         if g <= 0.0 { continue }
         let w = row * SHADED
+        // Shared out as pixels, as the smallest numbers have no quarters.
+        let (zero, part) = (p.level(0.0), (p.level(g) - p.level(0.0)) * 0.25)
         for k in 0..3 {
-            let (a, b) = (p.level(g * 0.25 * k.to_f64()), p.level(g * 0.25 * (k + 1).to_f64()))
+            let (a, b) = (zero + part * k.to_f64(), zero + part * (k + 1).to_f64())
             draw_box(mut p, "zone", scene.Rect { x: p.band.middle(i) - w / 2.0, y: b, w, h: a - b }, .Fixed(SHADES[k]))
         }
     }

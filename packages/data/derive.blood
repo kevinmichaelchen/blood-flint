@@ -61,12 +61,11 @@ priv fn bins(c: spec.Chart) -> Table fails { spec.Error } {
 priv fn bin_edges(low: f64, high: f64) -> Vec<f64> {
     let top = std.f64.max(std.f64.abs(low), std.f64.abs(high))
     // Values that are all the same get one bin, a tenth or so of their own size.
-    let span = if high - low > 1.0e-9 * top { high - low } else if top > 0.0 { top } else { 1.0 }
-    let step = step_for(span, MOST_BINS)
-    let size = step.times(1)
-    let from = std.f64.floor(low / size + 1.0e-9).to_i64()
+    let (a, b): (f64, f64) = if high - low > 1.0e-9 * top { (low, high) } else if top > 0.0 { (0.0, top) } else { (0.0, 1.0) }
+    let step = step_between(a, b, MOST_BINS)
+    let from = std.f64.floor(step.count(low) + 1.0e-9).to_i64()
     if step.times(from) > low { from -= 1 }
-    let to = std.num.max(std.f64.ceil(high / size - 1.0e-9).to_i64(), from + 1)
+    let to = std.num.max(std.f64.ceil(step.count(high) - 1.0e-9).to_i64(), from + 1)
     if step.times(to) < high { to += 1 }
     let edges: Vec<f64> = []
     for i in from..=to { edges.push(step.times(i)) }

@@ -13,7 +13,7 @@ priv struct Span { series: u64, x0: f64, v0: f64, x1: f64, v1: f64 }
 fn Span.at(s: Span, x: f64) -> f64 { s.v0 + (s.v1 - s.v0) * ((x - s.x0) / (s.x1 - s.x0)) }
 
 /// How many pixels high `v` is.
-fn Axis.px(x: Axis, v: f64) -> f64 { if x.each > 0.0 { std.f64.abs(v) / x.each } else { 0.0 } }
+fn Axis.px(x: Axis, v: f64) -> f64 { x.long(std.f64.abs(v)) }
 
 /// The upper and lower side of a shape, or the other way round, each from left to right.
 priv struct Sides { there: Vec<(f64, f64)>, back: Vec<(f64, f64)> }

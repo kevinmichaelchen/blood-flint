@@ -516,3 +516,40 @@ test "a damaged sideways spec never traps" {
     }
     assert drew > 100
 }
+
+/// A chart of every form with the numbers `a` and `b` on its axes.
+priv fn of_size(form: spec.Form, a: f64, b: f64, width: f64) -> spec.Chart {
+    let rows: Vec<(str, str, spec.Cell)> = [("A", "p", .Number(a)), ("B", "q", .Number(b))]
+    match form {
+        .Gantt => gantt([("A", .Number(a), .Number(b), "p")], false, width),
+        .Bullet => bullet([("A", .Number(a), .Number(b)), ("B", .Number(b), .Number(a))], width),
+        .Scatter | .Line | .Area | .Histogram => {
+            let c = chart(rows, false, false, width)
+            c.form = form
+            c.x = spec.Encoding { field: "x", title: "X", kind: .Some(.Measure), cells: [.Number(a), .Number(b)] }
+            if form == .Histogram { c.y = spec.Encoding { title: "Count", aggregate: .Some(.Count) } }
+            c
+        }
+        .Pyramid => on_side(chart([("A", "p", .Number(std.f64.abs(a))), ("A", "q", .Number(std.f64.abs(b)))], true, false, width), form),
+        _ => on_side(chart(rows, true, false, width), form),
+    }
+}
+
+test "sideways types: numbers of any size have an axis, whichever way it runs" {
+    let t = tally()
+    for power in -324i64..=199 { for form in [spec.Form.Bar, .GroupedBar, .StackedBar, .Waterfall, .Histogram, .Line, .Area, .Scatter, .Lollipop, .Pyramid, .Gantt, .Bullet] { for (a, b) in [(0.0f64, 1.0f64), (1.0, 7.0), (-3.0, 2.0), (1000.0, 1001.0)] {
+        // So near to the smallest number, a part of one cannot be written down: bins get uneven edges, and the
+        // checks cannot tell how thick an area is between two values.
+        if power < -318 && form is .Histogram | .Area { continue }
+        let size = if power == -324 { 5.0e-324f64 } else { std.num.parse_f64("1e$power") ?? 0.0 }
+        t.try_chart(of_size(form, a * size, b * size, if power % 2 == 0 { 400.0 } else { 200.0 }))?
+    } } }
+    assert t.broken(25_000) == ""
+    for text in ["5e-324", "1e-310"] {
+        let d = drawn(side_spec("Gantt Chart", "\"x\":\"v\",\"x2\":\"b\",\"y\":\"n\"", "{\"n\":\"A\",\"v\":0,\"b\":$text}"))?
+        let labels = texts(d, "x-label")
+        assert check(d)?.is_empty() && labels[0] == "0" && labels[labels.len() - 1].replace(".0", "") == text.replace("-", "−")
+    }
+    let d = drawn(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":\"A\",\"v\":1e-201}"))?
+    assert check(d)?.is_empty() && texts(d, "x-label")[0] == "0" && texts(d, "x-label").len() > 2 && (d.scene.descr ?? "").contains("from 0 to 1e−201")
+}

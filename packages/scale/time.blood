@@ -7,7 +7,7 @@ pub struct Along { pub first: f64, pub last: f64, pub start: f64, pub width: f64
 /// A single value goes in the middle.
 pub fn Along.place(t: Along, v: f64) -> f64 {
     if t.first == t.last { return t.start + t.width / 2.0 }
-    t.start + t.width * ((v - t.first) / (t.last - t.first))
+    t.start + t.width * share(t.first, t.last, v)
 }
 
 priv const DAY: i64 = 86_400
@@ -66,10 +66,9 @@ pub fn number_ticks(first: f64, last: f64, most: u64) -> Vec<Vec<(f64, str)>> {
     if is_flat(first, last) { return out }
     let n = most
     while n > 0 {
-        let step = data.step_for(last - first, n)
-        let size = step.times(1)
+        let step = data.step_between(first, last, n)
         let ticks: Vec<(f64, str)> = []
-        for i in std.f64.ceil(first / size - 1.0e-9).to_i64()..=std.f64.floor(last / size + 1.0e-9).to_i64() { ticks.push((step.times(i), number(step.times(i), step, top))) }
+        for i in std.f64.ceil(step.count(first) - 1.0e-9).to_i64()..=std.f64.floor(step.count(last) + 1.0e-9).to_i64() { ticks.push((step.times(i), number(step.times(i), step, top))) }
         n = std.num.min(n, std.num.max(ticks.len(), 1)) - 1
         if ticks.len() < 2 { break }
         if ticks.len() <= most && (out.is_empty() || out[out.len() - 1].len() > ticks.len()) { out.push(move ticks) }
@@ -84,7 +83,7 @@ pub fn short_number(v: f64) -> str {
     let exponent = std.f64.floor(std.f64.log10(size)).to_i64()
     for digits in 0i64..9 {
         let step = data.Step { digit: 1, exponent: exponent - digits }
-        let near = step.times(std.f64.round(size / step.times(1)).to_i64())
+        let near = step.times(std.f64.round(step.count(size)).to_i64())
         if std.f64.abs(near - size) <= size * 1.0e-10 { return number(v, step, size) }
     }
     number(v, data.Step { digit: 1, exponent: exponent - 9 }, size)

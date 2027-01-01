@@ -24,7 +24,7 @@ fn check_goals(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis: A
             if zones >= seen.zones.len() { a.add(.Goals, "the goal of $i has no quarters"); return }
             let z = seen.zones[zones]
             zones += 1
-            let (low, high) = (axis.y_of(g * k.to_f64() / 4.0), axis.y_of(g * (k + 1).to_f64() / 4.0))
+            let (low, high) = (axis.zero - axis.long(g) * k.to_f64() / 4.0, axis.zero - axis.long(g) * (k + 1).to_f64() / 4.0)
             if std.f64.abs(z.at.bottom() - low) > SLACK || std.f64.abs(z.at.y - high) > SLACK || std.f64.abs(z.at.x + z.at.w / 2.0 - m.x - m.w / 2.0) > SLACK { a.add(.Goals, "quarter $k of $i is in the wrong place") }
             if k > 0 && z.paint == seen.zones[zones - 2].paint { a.add(.Goals, "the quarters of $i look the same") }
         }

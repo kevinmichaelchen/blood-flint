@@ -172,12 +172,16 @@ priv fn check_size(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str
     if c.max_height is .Some(h) && s.height > h && !noted(notes, "px allowed") { a.add(.Size, "${s.height} px high, past the limit of $h, with no note") }
 }
 
-/// What the printed axis says: the value at `y` is `zero - y` times `each`.
+/// What the printed axis says: `span` is the distance between its ends in values, from `low` up. The value of one
+/// pixel can be too small for a number, so it is never worked out.
 @derive(Copy)
-struct Axis { zero: f64, each: f64, top: f64, bottom: f64, low: f64 }
+struct Axis { zero: f64, span: f64, top: f64, bottom: f64, low: f64 }
+
+/// How many pixels `v` takes, below zero if it is.
+fn Axis.long(x: Axis, v: f64) -> f64 { if x.span > 0.0 { v / x.span * (x.bottom - x.top) } else { 0.0 } }
 
 /// The height of `v`. Counted from the lowest tick, as zero can be far off.
-fn Axis.y_of(x: Axis, v: f64) -> f64 { if x.each > 0.0 { x.bottom - (v - x.low) / x.each } else { x.zero } }
+fn Axis.y_of(x: Axis, v: f64) -> f64 { if x.span > 0.0 { x.bottom - x.long(v - x.low) } else { x.zero } }
 
 /// Where a bar should start and end, and whether it is one of several parts in a stack.
 @derive(Copy)
@@ -237,12 +241,11 @@ priv fn check_axis(mut a: Auditor, form: spec.Form, bars: Vec<Ends>, seen: Seen)
     if last == 0 {
         for b in bars { if b.to != 0.0 || !has_zero { a.add(.Axis, "only one tick, but there are other values"); return .None } }
         let y = seen.grid[0].0
-        return .Some(Axis { zero: y, each: 0.0, top: y - 1.0e9, bottom: y + 1.0e9, low: 0.0 })
+        return .Some(Axis { zero: y, span: 0.0, top: y - 1.0e9, bottom: y + 1.0e9, low: 0.0 })
     }
     let (bottom, top) = (seen.grid[0].0, seen.grid[last].0)
     let span = values[last] - values[0]
-    let each = span / (bottom - top)
-    let axis = Axis { zero: bottom + values[0] / each, each, top, bottom, low: values[0] }
+    let axis = Axis { zero: bottom + values[0] / span * (bottom - top), span, top, bottom, low: values[0] }
     for i in 0..=last {
         if std.f64.abs(axis.y_of(values[i]) - seen.grid[i].0) > SLACK { a.add(.Axis, "tick ${seen.ticks[i].text} is in the wrong place") }
     }
@@ -298,8 +301,8 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, c
         if axis.zero - up < axis.top - LEAST - SLACK || axis.zero + down > axis.bottom + LEAST + SLACK { a.add(.Bars, "bar $i leaves the plot") }
         if bars[i].part {
             if m.at.h < LEAST { thin += 1 } else { sizes.push((std.f64.abs(v.value), m.at.h)) }
-            let (a0, b0) = (axis.zero - bars[i].from / axis.each, axis.zero - bars[i].to / axis.each)
-            if axis.each > 0.0 && (std.f64.abs(m.at.y - std.f64.min(a0, b0)) > SLACK || std.f64.abs(m.at.bottom() - std.f64.max(a0, b0)) > SLACK) { a.add(.Bars, "part $i goes from ${m.at.y} to ${m.at.bottom()}, not $a0 to $b0") }
+            let (a0, b0) = (axis.zero - axis.long(bars[i].from), axis.zero - axis.long(bars[i].to))
+            if axis.span > 0.0 && (std.f64.abs(m.at.y - std.f64.min(a0, b0)) > SLACK || std.f64.abs(m.at.bottom() - std.f64.max(a0, b0)) > SLACK) { a.add(.Bars, "part $i goes from ${m.at.y} to ${m.at.bottom()}, not $a0 to $b0") }
             continue
         }
         sizes.push((std.f64.abs(v.value), std.f64.max(up, down)))
@@ -308,7 +311,7 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, c
             continue
         }
         let (far, back) = if v.value > 0.0 { (up, down) } else { (down, up) }
-        let want = std.f64.max(std.f64.abs(v.value) / axis.each, LEAST)
+        let want = std.f64.max(axis.long(std.f64.abs(v.value)), LEAST)
         if std.f64.abs(far - want) > SLACK || std.f64.abs(back) > SLACK { a.add(.Bars, "bar $i reaches $far px from zero, not $want") }
     }
     if thin > 0 && !noted(notes, "$thin part") && !noted(notes, "$thin step") { a.add(.Bars, "$thin parts are too thin to see, with no note") }

@@ -75,7 +75,7 @@ fn check_halves(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Ve
         if b.w < 1.0 && !noted(notes, "thinner than a pixel") { a.add(.Bars, "bar $i is too thin to see, with no note") }
         let (up, down) = reach(seen.bars[i], axis.zero)
         let (far, back) = if v.series == 0 { (down, up) } else { (up, down) }
-        let want = if axis.each > 0.0 { std.f64.max(v.value / axis.each, LEAST) } else { LEAST }
+        let want = std.f64.max(axis.long(v.value), LEAST)
         if std.f64.abs(far - want) > SLACK || std.f64.abs(back) > SLACK { a.add(.Bars, "bar $i reaches $far px from zero, not $want") }
     }
 }
