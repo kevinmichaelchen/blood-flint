@@ -1,0 +1,87 @@
+namespace scale
+
+priv fn at(text: str) -> data.Moment { data.parse_date(text) ?? data.Moment { seconds: 0, unit: .Day } }
+
+priv fn days(from: str, n: u64) -> Vec<data.Moment> {
+    let first = at(from)
+    let out: Vec<data.Moment> = []
+    for i in 0..n { out.push(data.Moment { seconds: first.seconds + i.to_i64() * 86_400, unit: .Day }) }
+    out
+}
+
+test "ticks land on round values on both sides of zero" {
+    let s = linear(-88.7, 214.7, 8)
+    assert s.ticks == [-100.0, -50.0, 0.0, 50.0, 100.0, 150.0, 200.0, 250.0]
+    assert s.labels == ["−100", "−50", "0", "50", "100", "150", "200", "250"]
+    assert s.low == -100.0 && s.high == 250.0
+    assert s.place(-100.0) == 0.0 && s.place(250.0) == 1.0
+}
+
+test "the domain includes zero" {
+    assert linear(40.0, 50.0, 5).low == 0.0
+    assert linear(-50.0, -40.0, 5).high == 0.0
+    assert linear(-50.0, -40.0, 5).ticks == [-50.0, -40.0, -30.0, -20.0, -10.0, 0.0]
+}
+
+test "zero alone has one tick" {
+    let s = linear(0.0, 0.0, 5)
+    assert s.ticks == [0.0] && s.labels == ["0"]
+    assert s.place(0.0) == 0.0
+}
+
+test "decimal ticks are exact" {
+    assert linear(0.0, 0.3, 3).ticks == [0.0, 0.1, 0.2, 0.3]
+    assert linear(0.0, 0.3, 3).labels == ["0", "0.1", "0.2", "0.3"]
+    assert linear(0.0, 0.7, 7).ticks.len() == 8
+}
+
+test "labels share one unit and lose no digits" {
+    assert linear(-120_000.0, 1_875_000.0, 5).labels == ["−0.5M", "0", "0.5M", "1.0M", "1.5M", "2.0M"]
+    assert linear(0.0, 100_000.0, 2).labels == ["0", "50,000", "100,000"]
+    assert linear(0.0, 2.0e12, 2).labels == ["0", "1T", "2T"]
+    assert linear(0.0, 2.0e-9, 2).labels == ["0", "1e−9", "2e−9"]
+    assert linear(0.0, 2.0e20, 4).labels == ["0", "5e19", "1.0e20", "1.5e20", "2.0e20"]
+}
+
+test "counts never get a fraction" {
+    assert linear(0.0, 2.0, 8, true).ticks == [0.0, 1.0, 2.0]
+}
+
+test "any domain holds its data, and labels differ" (seed: u64, mut random: std.Tape) {
+    let size = std.f64.pow(10.0, random.pick(60).to_f64() - 30.0)
+    let a = (random.pick(2001).to_f64() - 1000.0) * size
+    let b = (random.pick(2001).to_f64() - 1000.0) * size
+    let lo = std.f64.min(a, b)
+    let hi = std.f64.max(a, b)
+    let n = random.pick(12) + 1
+    let s = linear(lo, hi, n)
+    let slack = (s.high - s.low) * 1.0e-6
+    assert s.low <= lo + slack && s.high >= hi - slack && s.low <= 0.0 && s.high >= 0.0
+    assert s.ticks.len() <= n + 2
+    assert s.ticks.contains(0.0)
+    for i in 1..s.ticks.len() { assert s.ticks[i] > s.ticks[i - 1]; assert s.labels[i] != s.labels[i - 1] }
+}
+
+test "bands share the axis equally" {
+    let b = Band { start: 10.0, width: 90.0, count: 3 }
+    assert b.part() == 30.0
+    assert b.middle(0) == 25.0 && b.middle(2) == 85.0
+}
+
+test "date labels name only the part that matters" {
+    assert date_label(at("2026-01-31")) == DateLabel { near: "Jan 31", far: "2026" }
+    assert date_label(at("2026-05")) == DateLabel { near: "May", far: "2026" }
+    assert date_label(at("2026-Q3")) == DateLabel { near: "Q3", far: "2026" }
+    assert date_label(at("2026")) == DateLabel { near: "2026", far: "" }
+    assert date_label(at("2026-01-31T09:05")) == DateLabel { near: "09:05", far: "Jan 31, 2026" }
+}
+
+test "fewer dates are rounder dates" {
+    let choices = date_choices(days("2026-01-01", 90))
+    assert choices[0].len() == 90
+    // Mondays, the first being 5 January.
+    assert choices[1][0] == 4 && choices[1][1] == 11
+    assert choices[2] == [0, 31, 59]
+    assert date_choices([]).is_empty()
+    assert date_choices(days("2026-01-01", 1)) == [[0], [0]]
+}

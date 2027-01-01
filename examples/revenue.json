@@ -1,0 +1,59 @@
+{
+  "data": {
+    "values": [
+      {"month_end": "2026-01-31", "revenue_line": "Subscription renewals (existing customers)", "net_change": 182.4},
+      {"month_end": "2026-01-31", "revenue_line": "New business, enterprise and public sector", "net_change": 96.1},
+      {"month_end": "2026-01-31", "revenue_line": "Professional services and training", "net_change": -12.5},
+      {"month_end": "2026-01-31", "revenue_line": "Refunds, credits and chargebacks", "net_change": -38.2},
+      {"month_end": "2026-02-28", "revenue_line": "Subscription renewals (existing customers)", "net_change": 175.9},
+      {"month_end": "2026-02-28", "revenue_line": "New business, enterprise and public sector", "net_change": -22.7},
+      {"month_end": "2026-02-28", "revenue_line": "Professional services and training", "net_change": 18.3},
+      {"month_end": "2026-02-28", "revenue_line": "Refunds, credits and chargebacks", "net_change": -41.6},
+      {"month_end": "2026-03-31", "revenue_line": "Subscription renewals (existing customers)", "net_change": 201.3},
+      {"month_end": "2026-03-31", "revenue_line": "New business, enterprise and public sector", "net_change": 148.8},
+      {"month_end": "2026-03-31", "revenue_line": "Professional services and training", "net_change": -7.4},
+      {"month_end": "2026-03-31", "revenue_line": "Refunds, credits and chargebacks", "net_change": -64.9},
+      {"month_end": "2026-04-30", "revenue_line": "Subscription renewals (existing customers)", "net_change": 190.6},
+      {"month_end": "2026-04-30", "revenue_line": "New business, enterprise and public sector", "net_change": 71.5},
+      {"month_end": "2026-04-30", "revenue_line": "Professional services and training", "net_change": 24.8},
+      {"month_end": "2026-04-30", "revenue_line": "Refunds, credits and chargebacks", "net_change": -35.0},
+      {"month_end": "2026-05-31", "revenue_line": "Subscription renewals (existing customers)", "net_change": 168.2},
+      {"month_end": "2026-05-31", "revenue_line": "New business, enterprise and public sector", "net_change": -54.3},
+      {"month_end": "2026-05-31", "revenue_line": "Professional services and training", "net_change": 31.1},
+      {"month_end": "2026-05-31", "revenue_line": "Refunds, credits and chargebacks", "net_change": -88.7},
+      {"month_end": "2026-06-30", "revenue_line": "Subscription renewals (existing customers)", "net_change": 214.7},
+      {"month_end": "2026-06-30", "revenue_line": "New business, enterprise and public sector", "net_change": 133.9},
+      {"month_end": "2026-06-30", "revenue_line": "Professional services and training", "net_change": -19.6},
+      {"month_end": "2026-06-30", "revenue_line": "Refunds, credits and chargebacks", "net_change": -47.3}
+    ]
+  },
+  "semantic_types": {
+    "month_end": "Date",
+    "revenue_line": "Category",
+    "net_change": "Profit"
+  },
+  "chart_spec": {
+    "chartType": "Grouped Bar Chart",
+    "title": "Net revenue change by revenue line, first half of 2026",
+    "encodings": {
+      "x": {
+        "field": "month_end"
+      },
+      "y": {
+        "field": "net_change"
+      },
+      "group": {
+        "field": "revenue_line"
+      }
+    },
+    "baseSize": {
+      "width": 640,
+      "height": 360
+    }
+  },
+  "field_display_names": {
+    "month_end": "Month end",
+    "net_change": "Net change (thousand USD)",
+    "revenue_line": "Revenue line"
+  }
+}

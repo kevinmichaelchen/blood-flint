@@ -1,0 +1,166 @@
+namespace flint
+
+priv fn drawn(text: str, width: Option<f64> = .None) -> Drawing fails { spec.Error } { layout(text, width, scene.TableMeasure {})? }
+
+priv fn example(rows: str, chart: str = "") -> str {
+    "{\"data\":{\"values\":[$rows]},\"semantic_types\":{\"d\":\"Date\",\"g\":\"Category\",\"v\":\"Profit\"},\"chart_spec\":{\"chartType\":\"Grouped Bar Chart\",\"encodings\":{\"x\":\"d\",\"y\":\"v\",\"group\":\"g\"}$chart}}"
+}
+
+priv fn bars(d: Drawing) -> Vec<scene.Rect> {
+    let out: Vec<scene.Rect> = []
+    for item in d.scene.items { if item is .Open(g) && g.class == "bar" && g.bounds is .Some(b) { out.push(b) } }
+    out
+}
+
+priv fn texts(d: Drawing, class: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..d.scene.items.len() {
+        if d.scene.items[i] is .Open(g) && g.class == class {
+            let j = i + 1
+            while d.scene.items[j] is .Text(t) { out.push(t.text.clone()); j += 1 }
+        }
+    }
+    out
+}
+
+priv const MIXED: str = "{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":10},{\"d\":\"2026-01-31\",\"g\":\"b\",\"v\":-5},{\"d\":\"2026-02-28\",\"g\":\"a\",\"v\":20}"
+
+test "bar lengths match their values, on the right side of zero" {
+    let d = drawn(example(MIXED))?
+    assert check(d).is_empty()
+    let b = bars(d)
+    assert b.len() == 3
+    assert std.f64.abs(b[2].h - 2.0 * b[0].h) < 0.001 && std.f64.abs(b[0].h - 2.0 * b[1].h) < 0.001
+    assert std.f64.abs(b[0].bottom() - b[1].y) < 0.001
+    assert b[0].right() <= b[1].x + 0.001
+    assert texts(d, "x-label") == ["Jan 31", "2026", "Feb 28"]
+    assert texts(d, "legend-label") == ["a", "b"]
+}
+
+test "all negative bars hang from a zero line at the top" {
+    let d = drawn(example("{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":-10},{\"d\":\"2026-02-28\",\"g\":\"a\",\"v\":-20}"))?
+    assert check(d).is_empty()
+    let b = bars(d)
+    assert b[0].y == b[1].y && b[1].h > b[0].h
+    assert texts(d, "y-label")[texts(d, "y-label").len() - 1] == "0"
+}
+
+test "a zero is drawn and a missing value is not" {
+    let d = drawn(example("{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":0},{\"d\":\"2026-01-31\",\"g\":\"b\",\"v\":null},{\"d\":\"2026-02-28\",\"g\":\"a\"}"))?
+    assert check(d).is_empty()
+    assert bars(d).len() == 1
+    assert d.notes == ["2 rows without a value for v left a gap."]
+    assert texts(d, "y-label") == ["0"]
+    // Every series and category is still named.
+    assert texts(d, "legend-label") == ["a", "b"] && texts(d, "x-label").len() == 3
+}
+
+test "one row and no rows draw" {
+    let one = drawn(example("{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":7}"))?
+    assert check(one).is_empty() && bars(one).len() == 1 && bars(one)[0].w <= 56.0
+    let none = drawn(example(""))?
+    assert check(none).is_empty() && texts(none, "empty") == ["No data"]
+}
+
+test "crowded dates keep every bar and thin their labels" {
+    let rows = ""
+    for i in 0..360 {
+        if i > 0 { rows.push(",") }
+        rows.push("{\"d\":\"20${24 + i / 336}-${10 + i / 28 % 3}-${10 + i % 20}T0${i % 7}:00\",\"g\":\"a\",\"v\":${i}}")
+    }
+    let d = drawn(example(rows), .Some(300.0))?
+    assert check(d).is_empty()
+    assert d.scene.width == 300.0
+    assert bars(d).len() >= 300
+    assert !texts(d, "x-label").is_empty()
+}
+
+test "crowded names keep every bar and say how many labels are hidden" {
+    for n in [30u64, 400, 2000] {
+        let rows = ""
+        for i in 0..n { rows.push("${if i > 0 { "," } else { "" }}{\"d\":\"n$i\",\"g\":\"a\",\"v\":$i}") }
+        let d = drawn(example(rows).replace("\"Date\"", "\"Name\""), .Some(300.0))?
+        assert check(d).is_empty()
+        assert bars(d).len() == n
+        let hidden = n - texts(d, "x-label").len()
+        assert d.notes[0].starts_with("$hidden categories have no label")
+    }
+}
+
+test "the width is a limit, and the height too where the text allows" {
+    for w in [160.0f64, 200.0, 320.0, 500.0] {
+        let d = drawn(example(MIXED, ",\"title\":\"A title of some length\""), .Some(w))?
+        assert d.scene.width <= w
+        assert check(d).is_empty()
+    }
+    let d = drawn(example(MIXED, ",\"canvasSize\":{\"width\":300,\"height\":200}"))?
+    assert d.scene.width <= 300.0 && d.scene.height <= 200.0 && d.notes.is_empty()
+}
+
+test "nothing from the spec becomes markup" {
+    let nasty = "</text><script>alert(1)</script><a href='javascript:x'>\\u0001&\\\" onload=x"
+    let d = drawn(example("{\"d\":\"2026-01-31\",\"g\":\"$nasty\",\"v\":7}", ",\"title\":\"$nasty\""))?
+    let svg = to_svg(d)
+    assert !svg.contains("<script") && !svg.contains("<a ") && !svg.contains("\u{1}")
+    // Inside an attribute the quote must not end it.
+    assert svg.contains("&quot; onload")
+    assert svg.contains("&lt;script")
+}
+
+test "the same spec gives the same SVG" {
+    assert to_svg(drawn(example(MIXED))?) == to_svg(drawn(example(MIXED))?)
+}
+
+priv fn random_label(mut r: std.Tape) -> str {
+    let words = ["a", "Revenue", "Telecommunications", "of the", "<b>x</b>", "&amp;", "日本語の長い名前", "😀", "é", "Supercalifragilisticexpialidocious-and-more", "", "\\n", "100%"]
+    let s = ""
+    for _ in 0..r.pick(7) { s.push(words[r.pick(words.len())]); if r.pick(4) > 0 { s.push(" ") } }
+    s
+}
+
+test "any chart passes the checks" (seed: u64, mut random: std.Tape) {
+    for _ in 0..12 {
+        let names: Vec<str> = []
+        for _ in 0..random.pick(25) + 1 { names.push(random_label(mut random)) }
+        let keys: Vec<str> = []
+        for _ in 0..random.pick(12) + 1 { keys.push(random_label(mut random)) }
+        let dated = random.pick(2) == 0
+        let scale_by = std.f64.pow(10.0, random.pick(24).to_f64() - 12.0)
+        let sign = random.pick(3)
+        let rows: Vec<str> = []
+        for _ in 0..random.pick(160) {
+            let c = if random.pick(15) == 0 { "null" } else if dated {
+                "\"20${10 + random.pick(30)}-${10 + random.pick(3)}-${10 + random.pick(19)}${if seed % 2 == 0 { "" } else { "T${10 + random.pick(14)}:${10 + random.pick(50)}" }}\""
+            } else { std.json.encode(names[random.pick(names.len())]) }
+            let v = (random.pick(2001).to_f64() - if sign == 0 { 2000.0 } else if sign == 1 { 0.0 } else { 1000.0 }) * scale_by
+            let n = ""
+            std.text.push_f64_shortest(mut n, v)
+            rows.push("{\"d\":$c,\"g\":${std.json.encode(keys[random.pick(keys.len())])},\"v\":${if random.pick(12) == 0 { "null" } else { n }}}")
+        }
+        // Keeps the fields known to the spec even if every row above lacks them.
+        rows.push("{\"d\":null,\"g\":null,\"v\":0}")
+        let text = example(std.text.join(rows, ","), ",\"title\":${std.json.encode(random_label(mut random))}")
+        if !dated { text = text.replace("\"d\":\"Date\"", "\"d\":\"Category\"") }
+        let w = 160.0 + random.pick(700).to_f64()
+        let d = drawn(text, .Some(w))?
+        let faults = check(d)
+        if !faults.is_empty() { let _ = dbg(faults[0].clone()); let _ = dbg(text); let _ = dbg(w) }
+        assert faults.is_empty()
+        assert d.scene.width <= w
+        assert to_svg(d).starts_with("<svg")
+    }
+}
+
+// Cuts and changes a real spec everywhere. An error is fine; a trap is not.
+test "a damaged spec never traps" {
+    let good = example(MIXED, ",\"title\":\"T\",\"baseSize\":{\"width\":300}")
+    let drew: u64 = 0
+    for i in 0..good.len() {
+        for bad in [good[0..i].clone(), "${good[0..i]}${good[i + 1..good.len()]}", "${good[0..i]}9${good[i + 1..good.len()]}", "${good[0..i]}é${good[i..good.len()]}"] {
+            let d = drawn(bad) catch { spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } | spec.Error.Limit { .. } => continue }
+            assert check(d).is_empty()
+            drew += 1
+        }
+    }
+    assert drew > 50
+}

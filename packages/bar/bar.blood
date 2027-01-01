@@ -1,0 +1,79 @@
+/// Bar charts. Only grouped bars so far.
+namespace bar
+
+/// More bars than this cannot be told apart at any size this tool draws.
+pub const MAX_BARS: u64 = 5_000
+/// The colours in `scene` start again after this many.
+priv const COLOURS: u64 = 8
+/// Wider than this, a few bars look like blocks.
+priv const WIDEST: f64 = 56.0
+
+priv fn category_name(l: data.Labels, i: u64) -> str {
+    match l {
+        .Names(names) => names[i].clone(),
+        .Dates { moments, .. } => {
+            if i >= moments.len() { return data.MISSING.clone() }
+            let d = scale.date_label(moments[i])
+            if d.far.is_empty() { d.near.clone() } else { "${d.near}, ${d.far}" }
+        }
+    }
+}
+
+priv fn describe(t: data.Table, low: f64, high: f64) -> str {
+    if t.values.is_empty() { return "Grouped bar chart with no values." }
+    let (a, b) = ("", "")
+    std.text.push_f64_trimmed(mut a, low, 6)
+    std.text.push_f64_trimmed(mut b, high, 6)
+    "Grouped bar chart. Categories: ${t.categories.len()}. Series: ${std.num.max(t.series.len(), 1)}. Values from $a to $b."
+}
+
+pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.group(c)?
+    if t.values.len() > MAX_BARS { fail .Limit { what: "bars", max: MAX_BARS } }
+    if t.categories.len() > MAX_BARS { fail .Limit { what: "categories", max: MAX_BARS } }
+    if t.series.len() > MAX_BARS { fail .Limit { what: "series", max: MAX_BARS } }
+    let low = std.f64.INFINITY
+    let high = std.f64.NEG_INFINITY
+    for v in t.values { low = std.f64.min(low, v.value); high = std.f64.max(high, v.value) }
+    if t.values.is_empty() { low = 0.0; high = 0.0 }
+    let lanes = std.num.max(t.series.len(), 1)
+    let p = plot.frame(plot.Request {
+        kind: "grouped-bar", title: c.title.clone(), x_title: c.x.title.clone(), y_title: c.y.title.clone(),
+        key_title: if c.group is .Some(g) { g.title.clone() } else { "" },
+        keys: t.series.clone(), categories: t.categories.clone(),
+        low, high, whole: c.y.aggregate == .Some(.Count), lanes,
+        width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
+    }, m)
+    p.scene.descr = .Some(describe(t, low, high))
+
+    let part = p.band.part()
+    let lane = std.f64.min(part * 0.8 / lanes.to_f64(), WIDEST)
+    let zero = p.y_at(0.0)
+    p.scene.open(scene.Group { class: "bars" })
+    for v in t.values {
+        let x = p.band.middle(v.category) + (v.series.to_f64() - lanes.to_f64() / 2.0) * lane
+        let end = p.y_at(v.value)
+        // A zero gets a mark of its own, so that it does not look like a missing value. Other bars
+        // keep their true height, except that none is too thin to see.
+        let h = if v.value == 0.0 { 2.0 } else { std.f64.max(std.f64.abs(end - zero), 1.0) }
+        let down = v.value < 0.0 || zero - 2.0 < p.area.y
+        let rect = scene.Rect { x, y: if down { zero } else { zero - h }, w: lane, h }
+        let name = category_name(t.categories, v.category)
+        if !t.series.is_empty() { name = "$name, ${t.series[v.series]}" }
+        p.scene.open(scene.Group { role: .Node, class: "bar", id: name, bounds: .Some(rect) })
+        p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(v.series.to_u32()) })
+        p.scene.close()
+    }
+    p.scene.close()
+    plot.baseline(mut p)
+    if t.values.is_empty() {
+        let l = scene.layout("No data", plot.LABEL, .None, false, m)
+        plot.put(mut p.scene, l, p.area.x + p.area.w / 2.0, p.area.y + p.area.h / 2.0, .Middle, .Muted, "empty")
+    }
+
+    let notes = t.notes.clone()
+    for n in p.notes { notes.push(n.clone()) }
+    if t.series.len() > COLOURS { notes.push("There are ${t.series.len()} series but $COLOURS colours, so some series share one.") }
+    if lane < 1.0 && !t.values.is_empty() { notes.push("The bars are thinner than a pixel. A larger baseSize or canvasSize would help.") }
+    (p.scene, notes)
+}

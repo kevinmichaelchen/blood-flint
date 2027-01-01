@@ -1,0 +1,8 @@
+/// Picks the chart type and returns the drawing.
+Package {
+    name: "flint"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [Dep { name: "scene", source: .Git { url: "https://github.com/kevinmichaelchen/blood-pele", tag: "v0.1.0", path: "packages/scene" } }, Dep { name: "spec" }, Dep { name: "bar" }, Dep { name: "plot" }]
+}

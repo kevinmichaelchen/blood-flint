@@ -1,0 +1,8 @@
+/// Turns rows into the values to draw. Knows nothing about drawing.
+Package {
+    name: "data"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [Dep { name: "spec" }]
+}

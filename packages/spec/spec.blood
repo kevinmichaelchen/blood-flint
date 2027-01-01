@@ -1,0 +1,278 @@
+/// Reads the part of a Flint spec this tool draws, and names every part it does not.
+namespace spec
+
+pub const MAX_INPUT: u64 = 16_777_216
+/// Flint's own limits.
+pub const MAX_ROWS: u64 = 100_000
+pub const MAX_SIDE: f64 = 4_000.0
+/// Narrower than this, the axis labels leave no room for bars.
+pub const MIN_SIDE: f64 = 160.0
+/// Keeps sums of every row, and the span of an axis, far from overflowing.
+priv const MAX_VALUE: f64 = 1.0e200
+
+@derive(Eq, Show)
+pub enum Error {
+    Json { line: u64, column: u64, message: str }
+    Invalid { message: str }
+    /// Everything in the spec that is not supported, not only the first.
+    Unsupported { names: Vec<str> }
+    Limit { what: str, max: u64 }
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .Json { line, column, message } => "Line $line, column $column: $message",
+        .Invalid { message } => message.clone(),
+        .Unsupported { names } => "Not supported: ${std.text.join(names, ", ")}",
+        .Limit { what, max } => "Too many $what. The limit is $max.",
+    }
+}
+
+/// What a column holds.
+@derive(Copy, Eq, Show)
+pub enum Kind { Name, Date, Measure }
+
+@derive(Copy, Eq, Show)
+pub enum Aggregate { Sum, Mean, Count }
+
+@derive(Eq, Show)
+pub enum Cell {
+    Missing
+    Text(str)
+    Number(f64)
+    Flag(bool)
+}
+
+pub struct Encoding {
+    /// Empty only for a count of rows.
+    pub field: str = ""
+    pub title: str = ""
+    /// From the encoding or the field's semantic type. Otherwise the data decides.
+    pub kind: Option<Kind> = .None
+    pub aggregate: Option<Aggregate> = .None
+    pub cells: Vec<Cell> = []
+}
+
+pub struct Chart {
+    pub title: str = ""
+    pub x: Encoding
+    pub y: Encoding
+    pub group: Option<Encoding> = .None
+    pub rows: u64 = 0
+    /// The size to aim for.
+    pub width: f64 = 400.0
+    pub height: f64 = 320.0
+    /// The size never to exceed.
+    pub max_width: Option<f64> = .None
+    pub max_height: Option<f64> = .None
+}
+
+/// The semantic types that need no more than this tool does. The others, such as Percentage and
+/// Month, change the format or the order, so taking them as plain values would mislead.
+priv fn kind_of(semantic: str) -> Option<Kind> {
+    match semantic {
+        "Date" | "DateTime" | "Timestamp" | "Year" | "YearMonth" | "YearQuarter" => .Some(.Date),
+        "Category" | "Name" | "Status" | "Boolean" | "Country" | "State" | "City" | "Region" | "Address" | "ZipCode" | "ID" | "Unknown" => .Some(.Name),
+        "Number" | "Count" | "Amount" | "Price" | "Quantity" | "Profit" => .Some(.Measure),
+        _ => .None,
+    }
+}
+
+priv fn invalid(message: str) -> Error { .Invalid { message: message.clone() } }
+
+/// Notes any key of `node` that is not in `known`.
+priv fn note_unknown(node: std.json.DocNode, path: str, known: [str], mut unsupported: Vec<str>) {
+    let it = node.fields()
+    while it.next(node) is .Some(f) {
+        let key = f.key_str()
+        let listed = false
+        for k in known { if key == k { listed = true } }
+        if !listed && !f.value.is_null() { unsupported.push("$path$key") }
+    }
+}
+
+priv fn object(root: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { root } fails { Error } {
+    let .Some(n) = root.get(key) else { return .None }
+    if n.is_null() { return .None }
+    if !n.is_object() { fail invalid("$key must be an object.") }
+    .Some(n)
+}
+
+priv fn text(node: std.json.DocNode, key: str, path: str) -> Option<str> fails { Error } {
+    let .Some(n) = node.get(key) else { return .None }
+    if n.is_null() { return .None }
+    let .Some(s) = n.as_str() else { fail invalid("$path$key must be text.") }
+    .Some(s)
+}
+
+/// A width or height. Both are optional here, as either can be useful alone.
+priv fn side(size: std.json.DocNode, key: str, path: str) -> Option<f64> fails { Error } {
+    let .Some(n) = size.get(key) else { return .None }
+    if n.is_null() { return .None }
+    let v = n.as_f64() ?? 0.0
+    if v < MIN_SIDE || v > MAX_SIDE { fail invalid("$path.$key must be a number from 160 to 4000.") }
+    .Some(v)
+}
+
+priv fn encoding(
+    root: std.json.DocNode, node: std.json.DocNode, channel: str, mut unsupported: Vec<str>,
+) -> Encoding fails { Error } {
+    let path = "chart_spec.encodings.$channel."
+    let e = Encoding {}
+    let title: Option<str> = .None
+    if node.as_str() is .Some(s) {
+        e.field = s.clone()
+    } else if node.is_object() {
+        note_unknown(node, path, ["field", "type", "aggregate", "title"], mut unsupported)
+        e.field = text(node, "field", path)? ?? ""
+        title = text(node, "title", path)?
+        if text(node, "type", path)? is .Some(t) {
+            e.kind = match t {
+                "quantitative" => .Some(.Measure),
+                "temporal" => .Some(.Date),
+                "nominal" | "ordinal" => .Some(.Name),
+                _ => fail invalid("${path}type \"$t\" is not a Flint encoding type."),
+            }
+        }
+        if text(node, "aggregate", path)? is .Some(a) {
+            e.aggregate = match a {
+                "sum" => .Some(.Sum),
+                "mean" | "average" => .Some(.Mean),
+                "count" => .Some(.Count),
+                _ => fail invalid("${path}aggregate \"$a\" is not a Flint aggregate."),
+            }
+        }
+        // An explicit null asks for no title.
+        if node.get("title") is .Some(t) && t.is_null() { title = .Some("") }
+    } else {
+        fail invalid("chart_spec.encodings.$channel must be a field name or an object.")
+    }
+    if e.field.trim().is_empty() && e.aggregate != .Some(.Count) { fail invalid("chart_spec.encodings.$channel needs a field.") }
+
+    if e.kind is .None && object(root, "semantic_types")? is .Some(types) && types.get(e.field) is .Some(t) {
+        let .Some(name) = if t.is_object() {
+            note_unknown(t, "semantic_types.${e.field}.", ["semanticType"], mut unsupported)
+            text(t, "semanticType", "semantic_types.${e.field}.")?
+        } else {
+            t.as_str()
+        } else { fail invalid("semantic_types.${e.field} must name a semantic type.") }
+        e.kind = kind_of(name)
+        if e.kind is .None { unsupported.push("semantic type $name (${e.field})") }
+    }
+
+    let name = e.field.clone()
+    if object(root, "field_display_names")? is .Some(names) && text(names, e.field, "field_display_names.")? is .Some(n) { name = n }
+    e.title = if title is .Some(t) { t.clone() } else {
+        match e.aggregate {
+            .Some(.Sum) => "Sum of $name",
+            .Some(.Mean) => "Mean of $name",
+            .Some(.Count) => "Count",
+            .None => name,
+        }
+    }
+    e
+}
+
+/// Copies one column out of the rows.
+priv fn read_cells(mut e: Encoding, rows: std.json.DocNode, channel: str) fails { Error } {
+    if e.field.is_empty() { return }
+    let found = false
+    let at: u64 = 0
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        at += 1
+        let cell: Cell = .Missing
+        if row.get(e.field) is .Some(v) {
+            found = true
+            cell = match v.kind() {
+                .Null => .Missing,
+                .Str => .Text(v.as_str() ?? ""),
+                .Bool => .Flag(v.as_bool() ?? false),
+                .Number => {
+                    let n = v.as_f64() ?? std.f64.INFINITY
+                    if std.f64.abs(n) > MAX_VALUE { fail invalid("Row $at: ${e.field} is too large to draw.") }
+                    .Number(n)
+                }
+                .Array | .Object => fail invalid("Row $at: ${e.field} must be a single value."),
+            }
+        }
+        e.cells.push(move cell)
+    }
+    if at > 0 && !found { fail invalid("No row has the field \"${e.field}\", named by chart_spec.encodings.$channel.") }
+}
+
+pub fn parse(source: str) -> Chart fails { Error } {
+    if source.len() > MAX_INPUT { fail .Limit { what: "bytes", max: MAX_INPUT } }
+    let doc = std.json.Doc.parse(source) catch {
+        bad => {
+            let at = bad.location(std.bytes.of_str(source))
+            fail .Json { line: at.line, column: at.column, message: "expected ${bad.expected}." }
+        }
+    }
+    let root = doc.root()
+    if !root.is_object() { fail invalid("The spec must be a JSON object.") }
+    let unsupported: Vec<str> = []
+    note_unknown(root, "", ["data", "semantic_types", "chart_spec", "field_display_names"], mut unsupported)
+
+    let .Some(cs) = object(root, "chart_spec")? else { fail invalid("chart_spec is missing.") }
+    let .Some(chart_type) = text(cs, "chartType", "chart_spec.")? else { fail invalid("chart_spec.chartType is missing.") }
+    // The rest of the spec depends on the type, so there is no use in listing more.
+    if chart_type != "Grouped Bar Chart" { fail .Unsupported { names: ["chart type \"$chart_type\""] } }
+    note_unknown(cs, "chart_spec.", ["chartType", "title", "encodings", "baseSize", "canvasSize", "chartProperties"], mut unsupported)
+    if object(cs, "chartProperties")? is .Some(p) { note_unknown(p, "chart_spec.chartProperties.", [], mut unsupported) }
+
+    let .Some(enc) = object(cs, "encodings")? else { fail invalid("chart_spec.encodings is missing.") }
+    note_unknown(enc, "chart_spec.encodings.", ["x", "y", "group", "color"], mut unsupported)
+    let (.Some(xn), .Some(yn)) = (enc.get("x"), enc.get("y")) else { fail invalid("A grouped bar chart needs the channels x and y.") }
+    let x = encoding(root, xn, "x", mut unsupported)?
+    let y = encoding(root, yn, "y", mut unsupported)?
+    // Flint takes color as another name for group. Both together only make sense for one field.
+    let group: Option<Encoding> = .None
+    if enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
+    if enc.get("color") is .Some(c) && !c.is_null() {
+        let color = encoding(root, c, "color", mut unsupported)?
+        if group is .Some(g) {
+            if g.field != color.field { unsupported.push("chart_spec.encodings.color with a field other than group's") }
+        } else {
+            group = .Some(move color)
+        }
+    }
+    if x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }
+    if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.group.aggregate") }
+
+    let .Some(data) = object(root, "data")? else { fail invalid("data is missing.") }
+    note_unknown(data, "data.", ["values"], mut unsupported)
+    if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
+
+    let chart = Chart { title: text(cs, "title", "chart_spec.")? ?? "", x, y, group }
+    if object(cs, "baseSize")? is .Some(size) {
+        note_unknown(size, "chart_spec.baseSize.", ["width", "height"], mut unsupported)
+        chart.width = side(size, "width", "chart_spec.baseSize")? ?? chart.width
+        chart.height = side(size, "height", "chart_spec.baseSize")? ?? chart.height
+    }
+    if object(cs, "canvasSize")? is .Some(size) {
+        note_unknown(size, "chart_spec.canvasSize.", ["width", "height"], mut unsupported)
+        chart.max_width = side(size, "width", "chart_spec.canvasSize")?
+        chart.max_height = side(size, "height", "chart_spec.canvasSize")?
+    }
+    if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
+
+    let .Some(rows) = data.get("values") else { fail invalid("data.values is missing.") }
+    if !rows.is_array() { fail invalid("data.values must be a list of rows.") }
+    if rows.len() > MAX_ROWS { fail .Limit { what: "rows", max: MAX_ROWS } }
+    chart.rows = rows.len()
+    let at: u64 = 0
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        at += 1
+        if !row.is_object() { fail invalid("Row $at of data.values must be an object.") }
+    }
+    read_cells(mut chart.x, rows, "x")?
+    read_cells(mut chart.y, rows, "y")?
+    if chart.group is .Some(g) {
+        let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind }
+        read_cells(mut filled, rows, "group")?
+        chart.group = .Some(move filled)
+    }
+    chart
+}

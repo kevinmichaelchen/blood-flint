@@ -1,0 +1,47 @@
+{
+  "data": {
+    "values": [
+      {"department": "Department of Transportation and Infrastructure", "year": "Fiscal year 2024", "change": -12},
+      {"department": "Department of Transportation and Infrastructure", "year": "Fiscal year 2025", "change": -16},
+      {"department": "Office of Emergency Management", "year": "Fiscal year 2024", "change": 19},
+      {"department": "Office of Emergency Management", "year": "Fiscal year 2025", "change": 1},
+      {"department": "Parks, Recreation and Cultural Affairs", "year": "Fiscal year 2024", "change": 7},
+      {"department": "Parks, Recreation and Cultural Affairs", "year": "Fiscal year 2025", "change": -11},
+      {"department": "Housing Preservation and Development", "year": "Fiscal year 2024", "change": -5},
+      {"department": "Housing Preservation and Development", "year": "Fiscal year 2025", "change": 6},
+      {"department": "Health and Mental Hygiene", "year": "Fiscal year 2024", "change": 26},
+      {"department": "Health and Mental Hygiene", "year": "Fiscal year 2025", "change": -6},
+      {"department": "Environmental Protection", "year": "Fiscal year 2024", "change": 14},
+      {"department": "Environmental Protection", "year": "Fiscal year 2025", "change": 11},
+      {"department": "Information Technology and Telecommunications", "year": "Fiscal year 2024", "change": 2},
+      {"department": "Information Technology and Telecommunications", "year": "Fiscal year 2025", "change": -1},
+      {"department": "Citywide Administrative Services", "year": "Fiscal year 2024", "change": -10},
+      {"department": "Citywide Administrative Services", "year": "Fiscal year 2025", "change": -13}
+    ]
+  },
+  "semantic_types": {
+    "department": "Category",
+    "year": "Category",
+    "change": "Profit"
+  },
+  "chart_spec": {
+    "chartType": "Grouped Bar Chart",
+    "title": "Budget change by department",
+    "encodings": {
+      "x": {
+        "field": "department"
+      },
+      "y": {
+        "field": "change"
+      },
+      "group": {
+        "field": "year"
+      }
+    }
+  },
+  "field_display_names": {
+    "change": "Change (million USD)",
+    "department": "Department",
+    "year": "Year"
+  }
+}

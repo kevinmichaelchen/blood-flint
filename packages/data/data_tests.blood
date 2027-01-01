@@ -1,0 +1,105 @@
+namespace data
+
+priv fn cells(raw: [str]) -> Vec<spec.Cell> {
+    let out: Vec<spec.Cell> = []
+    for s in raw { out.push(if s == "-" { spec.Cell.Missing } else { spec.Cell.Text(s.clone()) }) }
+    out
+}
+
+priv fn chart(x: [str], g: [str], y: [f64], kind: Option<spec.Kind>, aggregate: Option<spec.Aggregate> = .None) -> spec.Chart {
+    let ys: Vec<spec.Cell> = []
+    for v in y { ys.push(if v == 999.0 { spec.Cell.Missing } else { spec.Cell.Number(v) }) }
+    spec.Chart {
+        x: spec.Encoding { field: "x", title: "x", kind, cells: cells(x) },
+        y: spec.Encoding { field: "y", title: "y", aggregate, cells: ys },
+        group: .Some(spec.Encoding { field: "g", title: "g", cells: cells(g) }),
+        rows: x.len(),
+    }
+}
+
+priv fn names(t: Table) -> Vec<str> {
+    match t.categories { .Names(n) => n.clone(), .Dates { .. } => [] }
+}
+
+test "dates are read as written" {
+    assert parse_date("1970-01-02") == .Some(Moment { seconds: 86_400, unit: .Day })
+    assert parse_date("1969-12-31T23:59:59") == .Some(Moment { seconds: -1, unit: .Second })
+    assert parse_date("1970") == .Some(Moment { seconds: 0, unit: .Year })
+    assert parse_date("1970-Q2") == .Some(Moment { seconds: 90 * 86_400, unit: .Quarter })
+    assert parse_date("1970-02") == .Some(Moment { seconds: 31 * 86_400, unit: .Month })
+    assert parse_date("2024-02-29").is_some()
+    assert parse_date("1970-01-01 01:30:00.000Z") == .Some(Moment { seconds: 5_400, unit: .Minute })
+}
+
+test "text that is not a date this tool reads is refused" {
+    for s in ["", "26", "2026-", "2026-13", "2026-00-01", "2026-02-29", "2026-1-1", "2026-01-32", "2026-Q5", "2026-Q0", "2026-01-01T", "2026-01-01T24:00",
+        "2026-01-01T10:60", "2026-01-01T10:00+02:00", "2026-01-01T10:00:00.5", "2026-01-01T10:00:00.", "2026-01-01x", "01/02/2026", "2026-01-0é", "２０２６"] {
+        assert parse_date(s) is .None
+    }
+}
+
+test "a moment before 1970 has the right civil date" {
+    let c = (parse_date("1969-12-31T23:59")?? Moment { seconds: 0, unit: .Day }).civil()
+    assert std.time.format_date(c.date) == "1969-12-31"
+    let hour: u8 = c.time.hour
+    assert hour == 23
+}
+
+test "dates sort by time and names keep their order" {
+    let t = group(chart(["2026-02-01", "2026-01-01", "2025-12-01"], ["b", "a", "b"], [1.0, 2.0, 3.0], .Some(.Date)))?
+    assert t.values == [Value { category: 0, series: 0, value: 3.0 }, Value { category: 1, series: 1, value: 2.0 }, Value { category: 2, series: 0, value: 1.0 }]
+    assert t.series == ["b", "a"]
+    let u = group(chart(["z", "a", "z"], ["s", "s", "t"], [1.0, 2.0, 3.0], .Some(.Name)))?
+    assert names(u) == ["z", "a"]
+}
+
+test "dates are found without a semantic type" {
+    let t = group(chart(["2026-01-01", "2026-01-02"], ["a", "a"], [1.0, 2.0], .None))?
+    assert t.categories is .Dates { .. }
+    let u = group(chart(["2026-01-01", "soon"], ["a", "a"], [1.0, 2.0], .None))?
+    assert names(u) == ["2026-01-01", "soon"]
+}
+
+test "a bad date names its row" {
+    let _ = group(chart(["2026-01-01", "31 Jan"], ["a", "a"], [1.0, 2.0], .Some(.Date))) catch {
+        spec.Error.Invalid { message } => { assert message.starts_with("Row 2: x \"31 Jan\" is not a date"); return }
+        _ => { assert false; return }
+    }
+    assert false
+}
+
+test "a missing value leaves a gap, which is not a zero" {
+    let t = group(chart(["a", "a", "b"], ["s", "t", "s"], [0.0, 999.0, 2.0], .Some(.Name)))?
+    assert t.values == [Value { category: 0, series: 0, value: 0.0 }, Value { category: 1, series: 0, value: 2.0 }]
+    assert t.series == ["s", "t"]
+    assert t.notes == ["1 row without a value for y left a gap."]
+}
+
+test "rows without a category or series are kept and named" {
+    let t = group(chart(["a", "-", "a"], ["s", "s", "-"], [1.0, 2.0, 3.0], .Some(.Name)))?
+    assert names(t) == ["a", "(missing)"]
+    assert t.series == ["s", "(missing)"]
+    assert t.values.len() == 3
+    let d = group(chart(["-", "2026-01-01"], ["s", "s"], [1.0, 2.0], .Some(.Date)))?
+    assert d.categories.len() == 2
+    assert d.values[1] == Value { category: 1, series: 0, value: 1.0 }
+}
+
+test "repeated pairs add up, with a note, unless told otherwise" {
+    let x = ["a", "b", "a", "a"]
+    let g = ["s", "s", "s", "s"]
+    let y = [5.0f64, 1.0, -2.0, 6.0]
+    let t = group(chart(x, g, y, .Some(.Name)))?
+    assert t.values[0].value == 9.0
+    assert t.notes.len() == 1
+    for (how, want) in [(spec.Aggregate.Sum, 9.0f64), (spec.Aggregate.Mean, 3.0f64), (spec.Aggregate.Count, 3.0f64)] {
+        let u = group(chart(x, g, y, .Some(.Name), .Some(how)))?
+        assert u.values[0].value == want
+        assert u.notes.is_empty()
+    }
+}
+
+test "no rows give an empty table" {
+    let t = group(chart([], [], [], .Some(.Date)))?
+    assert t.values.is_empty() && t.categories.len() == 0 && t.series.is_empty()
+}

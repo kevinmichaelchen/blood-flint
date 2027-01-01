@@ -1,0 +1,93 @@
+/// Dates as written in the data. No time zone is ever applied.
+namespace data
+
+/// The smallest part of a date that the text names.
+@derive(Copy, Eq, Ord, Show)
+pub enum Unit { Year, Quarter, Month, Day, Minute, Second }
+
+/// A point in time, in seconds from the start of 1970, read as if in UTC.
+@derive(Copy, Eq, Show)
+pub struct Moment { pub seconds: i64, pub unit: Unit }
+
+priv const DAY: i64 = 86_400
+
+/// The number in `s[at..at + n]`, if it is all digits.
+priv fn digits(s: [u8], at: u64, n: u64) -> Option<i64> {
+    if at + n > s.len() { return .None }
+    let v: i64 = 0
+    for i in at..at + n {
+        if s[i] < 48 || s[i] > 57 { return .None }
+        v = v * 10 + (s[i] - 48).to_i64()
+    }
+    .Some(v)
+}
+
+priv fn start_of(year: i64, month: i64, day: i64) -> Option<i64> {
+    if month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let d = std.time.date(year.to_i32(), std.time.Month(month.to_u8()), std.time.Day(day.to_u8())) catch { std.Malformed { .. } => return .None }
+    .Some(std.time.days_from_civil(d) * DAY)
+}
+
+/// Reads `2026`, `2026-Q1`, `2026-01`, `2026-01-31` and `2026-01-31T14:30:05`, with a space for
+/// the `T`, a fraction of a second, or a final `Z` if wanted. Other offsets are refused: applying
+/// one could move a value to another day, and ignoring it would be silent.
+pub fn parse_date(text: str) -> Option<Moment> {
+    let s: [u8] = text
+    let n = s.len()
+    let .Some(year) = digits(s, 0, 4) else { return .None }
+    if n == 4 { return start_of(year, 1, 1).map { move t => Moment { seconds: t, unit: .Year } } }
+    if s[4] != '-' { return .None }
+    if n == 7 && s[5] == 'Q' {
+        let .Some(q) = digits(s, 6, 1) else { return .None }
+        if q < 1 || q > 4 { return .None }
+        return start_of(year, q * 3 - 2, 1).map { move t => Moment { seconds: t, unit: .Quarter } }
+    }
+    let .Some(month) = digits(s, 5, 2) else { return .None }
+    if n == 7 { return start_of(year, month, 1).map { move t => Moment { seconds: t, unit: .Month } } }
+    if s[7] != '-' { return .None }
+    let .Some(day) = digits(s, 8, 2) else { return .None }
+    let .Some(start) = start_of(year, month, day) else { return .None }
+    if n == 10 { return .Some(Moment { seconds: start, unit: .Day }) }
+    if s[10] != 'T' && s[10] != ' ' { return .None }
+    let (.Some(h), .Some(m)) = (digits(s, 11, 2), digits(s, 14, 2)) else { return .None }
+    if s[13] != ':' || h > 23 || m > 59 { return .None }
+    let out = Moment { seconds: start + h * 3600 + m * 60, unit: .Minute }
+    let at: u64 = 16
+    if at < n && s[at] == ':' {
+        let .Some(sec) = digits(s, 17, 2) else { return .None }
+        if sec > 59 { return .None }
+        if sec > 0 { out.unit = .Second }
+        out.seconds += sec
+        at = 19
+        if at < n && s[at] == '.' {
+            at += 1
+            let from = at
+            // Dropping part of a second could merge two values, so only zeros may be dropped.
+            while at < n && s[at] == '0' { at += 1 }
+            if at == from { return .None }
+        }
+    }
+    if at < n && s[at] == 'Z' { at += 1 }
+    if at == n { .Some(out) } else { .None }
+}
+
+/// Seconds into its day.
+priv fn of_day(m: Moment) -> i64 {
+    let r = m.seconds % DAY
+    if r < 0 { r + DAY } else { r }
+}
+
+pub fn Moment.is_midnight(m: Moment) -> bool { of_day(m) == 0 }
+
+pub fn Moment.civil(m: Moment) -> std.time.DateTime {
+    let rest = of_day(m)
+    std.time.DateTime {
+        date: std.time.civil_from_days((m.seconds - rest) / DAY),
+        time: std.time.TimeOfDay {
+            hour: std.time.Hour((rest / 3600).to_u8()),
+            minute: std.time.Minute((rest / 60 % 60).to_u8()),
+            second: std.time.Second((rest % 60).to_u8()),
+            nano: std.time.Nano(0),
+        },
+    }
+}

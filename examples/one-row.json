@@ -1,0 +1,27 @@
+{
+  "data": {
+    "values": [
+      {"month": "2026-01-01", "team": "North", "change": 42}
+    ]
+  },
+  "semantic_types": {
+    "month": "Date",
+    "team": "Category",
+    "change": "Profit"
+  },
+  "chart_spec": {
+    "chartType": "Grouped Bar Chart",
+    "title": "One row",
+    "encodings": {
+      "x": {
+        "field": "month"
+      },
+      "y": {
+        "field": "change"
+      },
+      "group": {
+        "field": "team"
+      }
+    }
+  }
+}
