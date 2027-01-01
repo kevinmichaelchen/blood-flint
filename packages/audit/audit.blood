@@ -19,9 +19,11 @@ pub enum Promise {
     Distinct
     /// A bar has the colour of its legend entry. Two entries share one only if a note says so.
     Colour
+    /// The data fills a quarter of the height, and no text is under 10 px, or a note says so.
+    Readable
 }
 
-pub const PROMISES: [Promise; 8] = [.Clear, .Size, .Axis, .Bars, .Order, .Names, .Distinct, .Colour]
+pub const PROMISES: [Promise; 9] = [.Clear, .Size, .Axis, .Bars, .Order, .Names, .Distinct, .Colour, .Readable]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -49,6 +51,24 @@ priv fn spaced(s: str) -> str {
     out
 }
 
+priv fn is_word(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+
+/// Whether a line ends between two letters of one word. After a hyphen or other mark is fine.
+priv fn splits_word(shown: str, name: str) -> bool {
+    let j: u64 = 0
+    for i in 0..shown.len() {
+        if j < name.len() && shown.byte(i) == name.byte(j) { j += 1; continue }
+        if i > 0 && i + 1 < shown.len() && is_word(shown.byte(i - 1)) && is_word(shown.byte(i + 1)) { return true }
+    }
+    false
+}
+
+priv fn longest_word(s: str) -> u64 {
+    let n: u64 = 0
+    for part in s.split_whitespace() { n = std.num.max(n, part.len()) }
+    n
+}
+
 priv fn plain(s: str) -> bool {
     for i in 0..s.len() { if s.byte(i) >= 128 { return false } }
     true
@@ -68,9 +88,22 @@ priv fn compare(shown: str, name: str) -> Shown {
         if (std.num.parse_f64(digits) ?? 0.0f64) >= 1.0 { numbered = true; a = a[0..open].clone() }
     }
     if a == b { return Shown { numbered } }
-    let at = a.find("…") ?? a.len()
-    // What is left of the name, on both sides of the cut.
-    let kept = at < a.len() && b.starts_with(a[0..at]) && b.ends_with(a[at + "…".len()..a.len()])
+    // What is left of the name has to come in the same order, and end where the name does
+    // unless the label ends with a cut.
+    let at: u64 = 0
+    let kept = a.contains("…")
+    let first = true
+    for part in a.split("…") {
+        let rest = b[at..b.len()]
+        let hit = if first { if rest.starts_with(part) { 0u64 } else { b.len() + 1 } } else { rest.find(part) ?? b.len() + 1 }
+        if hit > b.len() { kept = false; break }
+        at += hit + part.len()
+        first = false
+    }
+    if !a.ends_with("…") {
+        let tail = a[(a.rfind("…") ?? 0)..a.len()].clone().replace("…", "")
+        if !b.ends_with(tail) { kept = false }
+    }
     Shown { wrong: !kept, cut: kept, numbered }
 }
 
@@ -90,6 +123,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, notes: Vec<str>) -> Vec<Fault> fails
         return a.faults
     }
     if check_axis(mut a, t, seen) is .Some(axis) { check_bars(mut a, t, seen, axis, notes) }
+    check_readable(mut a, t, s, seen, notes)
     check_categories(mut a, t, seen, notes)
     check_keys(mut a, t, seen, notes)
     for (class, name) in [("title", c.title.clone()), ("x-title", c.x.title.clone()), ("y-title", c.y.title.clone())] {
@@ -177,6 +211,23 @@ priv fn check_bars(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes:
     }
 }
 
+/// The share of the height between the highest and lowest end of any bar. None if all are zero.
+pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Error } { share_of(data.group(c)?, s, read(s)) }
+
+priv fn share_of(t: data.Table, s: scene.Scene, seen: Seen) -> Option<f64> {
+    let any = false
+    for v in t.values { if v.value != 0.0 { any = true } }
+    if !any { return .None }
+    let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for b in seen.bars { top = std.f64.min(top, b.at.y); bottom = std.f64.max(bottom, b.at.bottom()) }
+    .Some((bottom - top) / s.height)
+}
+
+priv fn check_readable(mut a: Auditor, t: data.Table, s: scene.Scene, seen: Seen, notes: Vec<str>) {
+    for item in s.items { if item is .Text(label) && label.font.size < 10.0 { a.add(.Readable, "\"${label.text}\" is ${label.font.size} px"); break } }
+    if share_of(t, s, seen) is .Some(share) && share < 0.25 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the height, with no note") }
+}
+
 /// Faults for two different names with the same label. `found` has each label and what it names.
 priv fn check_distinct(mut a: Auditor, mut found: Vec<(str, u64)>) {
     found.sort_by { (p: (str, u64), q: (str, u64)) -> Ordering => p.0.cmp(q.0) }
@@ -206,9 +257,9 @@ priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<s
                     hit = !c.wrong
                     if c.cut { cut += 1 }
                     if c.numbered { numbered += 1 }
-                    // Turned labels only break words that are too long for any line. Japanese and
+                    // Turned labels may break a word that is too long for any line. Japanese and
                     // others without spaces may break anywhere.
-                    if hit && !w.turned && !c.cut && !c.numbered && plain(names[i]) && spaced(w.text) != spaced(names[i]) { a.add(.Names, "\"${w.text}\" breaks a word") }
+                    if hit && !(w.turned && longest_word(names[i]) > 24) && !c.cut && !c.numbered && plain(names[i]) && splits_word(spaced(w.text), spaced(names[i])) { a.add(.Names, "\"${w.text}\" breaks a word") }
                 }
                 .Dates { moments, .. } => {
                     if i >= moments.len() {
@@ -220,7 +271,7 @@ priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<s
                     }
                 }
             }
-            if hit { found.push((w.text.clone(), i)) }
+            if hit { found.push((spaced(w.text), i)) }
         }
         if !hit { a.add(.Names, "\"${w.text}\" is not below what it names"); return }
     }
@@ -233,7 +284,7 @@ priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<s
             check_distinct(mut a, mut found)
         }
         // Dates run evenly enough to follow from a few, but not from one.
-        .Dates { .. } => if count > 1 && found.len() < 2 { a.add(.Names, "$count dates but ${found.len()} labels") }
+        .Dates { .. } => if count > 1 && found.len() < 2 && !noted(notes, "Only one date") { a.add(.Names, "$count dates but ${found.len()} labels") }
     }
 }
 
@@ -246,7 +297,7 @@ priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
         if c.wrong { a.add(.Names, "legend entry $i says \"${w.text}\"") }
         if c.cut && !noted(notes, "legend label") { a.add(.Names, "\"${w.text}\" is cut, with no note") }
         if c.numbered && !noted(notes, "numbered") { a.add(.Names, "\"${w.text}\" is numbered, with no note") }
-        found.push((w.text.clone(), i))
+        found.push((spaced(w.text), i))
         let sw = seen.swatches[i].at
         if sw.right() > w.at.x || w.at.x - sw.right() > 12.0 || sw.y < w.at.y || sw.bottom() > w.at.bottom() { a.add(.Colour, "legend entry $i is not beside its colour") }
     }

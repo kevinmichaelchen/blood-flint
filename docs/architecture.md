@@ -14,12 +14,12 @@ It is for static charts in reports, docs and CI. It is not a full Flint replacem
 |---|---|---|---|
 | 1 | **No broken charts, by exhaustive check** | Every small chart up to a stated size, and random large ones, keep every promise below, and planted bugs are caught | Done for grouped bars |
 | 2 | **Flint's bugs are our tests** | Every layout bug in Flint's tracker is a property our charts pass | Not started |
-| 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Not started |
+| 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Done for grouped bars: the data gets 152 px of height there, and 151 in Flint |
 | 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 1 of 39 |
 | 5 | **A million rows in under 100 ms** | Measured from spec to SVG | The limit is 100,000 rows |
 | 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | Not started |
 
-These are targets, not claims, and goals 3 and 4 are the least certain. "No broken charts" means checked for every case up to a stated size, not a mathematical proof.
+These are targets, not claims, and goal 4 is the least certain. "No broken charts" means checked for every case up to a stated size, not a mathematical proof.
 
 ## The promises
 
@@ -32,24 +32,41 @@ These are targets, not claims, and goals 3 and 4 are the least certain. "No brok
 | `Axis` | Ticks are even, all different, include zero and span every value |
 | `Bars` | Every value has one bar, in its own place, as long as the axis says, and at least 1 px |
 | `Order` | A larger value never has a shorter bar |
-| `Names` | Every name is shown in full beside what it names, or a note says it was not. Dates may be thinned to two or more without one |
+| `Names` | Every name is shown in full beside what it names, or a note says it was not. Dates may be thinned to two or more without a note |
 | `Distinct` | Different names never look the same |
 | `Colour` | A bar has its legend entry's colour. Two entries share one only if a note says so |
+| `Readable` | The data fills at least a quarter of the drawing's height, or a note says it does not. No text is under 10 px |
 
-Tests in `packages/flint/sweep_tests.blood` draw and check about 505,000 charts:
+Tests in `packages/flint/sweep_tests.blood` draw and check about 534,000 charts:
 
 - every pattern of 6 values and a gap, in up to 3 categories × 2 series
 - every choice of up to 3 categories and 2 series from 10 awkward names, at 4 widths, and of 3 or 4 series at 6 widths
 - every set of 10 dates of mixed precision, at 4 widths
 - every width from 160 to 1000 px and every height limit from 160 to 700, for 6 crowded charts
 - every count up to 60 categories × 12 series, at 4 widths
+- every range from 1 to 99 times 24 powers of ten, at 4 heights
 
 `packages/data/group_tests.blood` compares the grouping of all 191,956 tables of up to 3 rows with a slow version. `mutant_tests.blood` breaks drawings on purpose, so that a check that stops working is noticed.
 
 What the promises do not cover yet:
 
-- **Whether a chart is easy to read.** A squashed plot or bars 1 px wide pass. Goal 3 needs a measure for this.
+- **Everything that makes a chart easy to read.** Bars 1 px wide still pass.
 - **Real fonts.** Text widths come from `scene`'s Helvetica table, so a viewer's fallback font can differ.
+
+## The layout search
+
+`plot.frame` tries these and draws the layout that costs the reader least:
+
+- five looks, from 12 px text with wide spacing to 10 px text with tight spacing
+- a legend in one, two or three columns, taking the best for each look
+- category names level, or upright at up to four lengths
+- every tick step that leaves room for the labels
+
+The costs are in `look.blood`, in points: a cut name costs about 20, a turned one 6, small text up to 17, and a squashed plot up to hundreds. What counts for the plot is the height the *data* gets, so ticks that leave half the axis empty lose. The weights are judgement. They only order layouts that should all keep the promises, and the sweep checks the one that is drawn.
+
+A plan costs at least as much as its look, so the search stops as soon as no later look can win. Ordinary charts stop at the first or second.
+
+With a height limit, charts that give the data less than a quarter of the height fell from 1,415 to 758 of 8,292. Those left are forced into very little height, and say so.
 
 ## Flow
 

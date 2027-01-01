@@ -3,7 +3,7 @@ namespace plot
 
 priv struct Placed { label: scene.Label, x: f64, upright: bool }
 
-priv struct Below { labels: Vec<Placed>, height: f64, notes: Vec<str> }
+priv struct Below { labels: Vec<Placed> = [], height: f64 = 0.0, notes: Vec<str> = [], cost: f64 = 0.0 }
 
 /// The least space between two labels on one line.
 priv const APART: f64 = 4.0
@@ -20,38 +20,36 @@ priv fn inside(x: f64, w: f64, band: scale.Band, width: f64) -> f64 {
 
 priv fn numbered_note(n: u64) -> str { "${plural(n, "label is", "labels are")} numbered, as the names would look the same." }
 
-priv fn name_labels<M: scene.Measure>(names: Vec<str>, band: scale.Band, width: f64, longest: f64, m: M) -> Below {
-    let out = Below { labels: [], height: 0.0, notes: [] }
-    let part = band.part()
-    let room = part - APART
-    let flat = room > 8.0
-    let labels: Vec<scene.Label> = []
-    if flat {
-        // A word split over two lines is harder to read than a turned label.
-        for n in names { if scene.widest_word(literal(n), LABEL, false, m) > room { flat = false; break } }
+/// Level labels if every name fits, or none.
+priv fn flat_labels<M: scene.Measure>(names: Vec<str>, word: f64, band: scale.Band, k: Look, m: M) -> Option<Below> {
+    let room = band.part() - APART
+    // A word split over two lines is harder to read than a turned label.
+    if room <= 8.0 || word > room { return .None }
+    let all = k.fit_all(names, room, FLAT_LINES, m)
+    if all.cut > 0 { return .None }
+    let out = Below { cost: all.cost() }
+    if all.numbered > 0 { out.notes.push(numbered_note(all.numbered)) }
+    for i in 0..all.labels.len() {
+        out.height = std.f64.max(out.height, all.labels[i].height)
+        out.labels.push(Placed { label: scene.copy_label(all.labels[i]), x: band.middle(i), upright: false })
     }
-    if flat {
-        let all = fit_all(names, LABEL, room, FLAT_LINES, m)
-        if all.cut > 0 { flat = false } else {
-            if all.numbered > 0 { out.notes.push(numbered_note(all.numbered)) }
-            labels = all.labels
-        }
-    }
-    if flat {
-        for i in 0..labels.len() {
-            out.height = std.f64.max(out.height, labels[i].height)
-            out.labels.push(Placed { label: scene.copy_label(labels[i]), x: band.middle(i), upright: false })
-        }
-        return out
-    }
-    let line = LABEL.line_height()
+    .Some(out)
+}
+
+/// Longer names are cut or wrapped.
+priv const LONGEST: f64 = 200.0
+
+/// Upright labels no longer than `longest`, unless a single word is.
+priv fn upright_labels<M: scene.Measure>(names: Vec<str>, band: scale.Band, width: f64, longest: f64, word: f64, k: Look, m: M) -> Below {
+    let out = Below {}
+    let (part, line) = (band.part(), k.line())
     // The first label can be moved a little to the right, off the tick labels.
     let every = if part >= line { 1 } else { std.f64.ceil((line + 4.0) / part).to_u64() }
     let lines = std.num.clamp(std.f64.floor(part / line).to_u64(), 1, 3)
     let shown: Vec<str> = []
     let i: u64 = 0
     while i < names.len() { shown.push(names[i].clone()); i += every }
-    let all = fit_all(shown, LABEL, longest, lines, m)
+    let all = k.fit_all(shown, std.f64.min(std.f64.max(longest, word + 0.5), LONGEST), lines, m)
     i = 0
     for l in all.labels {
         out.height = std.f64.max(out.height, l.width)
@@ -62,12 +60,32 @@ priv fn name_labels<M: scene.Measure>(names: Vec<str>, band: scale.Band, width: 
     if all.cut > 0 { out.notes.push("${plural(all.cut, "category label was", "category labels were")} shortened to fit.") }
     let hidden = names.len() - out.labels.len()
     if hidden > 0 { out.notes.push("${plural(hidden, "category has", "categories have")} no label, as there is no room. All bars are drawn.") }
+    out.cost = TURNED + all.cost() + loss(hidden, names.len(), CUT)
     out
 }
 
+/// Every way to label the categories that is worth trying. There is always at least one.
+priv fn label_choices<M: scene.Measure>(categories: data.Labels, band: scale.Band, width: f64, k: Look, m: M) -> Vec<Below> {
+    match categories {
+        .Dates { moments, undated } => [date_labels(moments, undated, band, width, k, m)],
+        .Names(names) => {
+            let word = 0.0
+            for n in names { word = std.f64.max(word, scene.widest_word(literal(n), k.label, false, m)) }
+            if flat_labels(names, word, band, k, m) is .Some(b) { return [b] }
+            let out: Vec<Below> = []
+            for longest in [LONGEST, 140.0, 100.0, 70.0] {
+                // Nothing changes until the limit is shorter than the labels already are.
+                if out.len() > 0 && out[out.len() - 1].height <= longest { continue }
+                out.push(upright_labels(names, band, width, longest, word, k, m))
+            }
+            out
+        }
+    }
+}
+
 /// Date labels are never turned or cut: fewer of them still say where every bar belongs.
-priv fn date_labels<M: scene.Measure>(moments: Vec<data.Moment>, undated: bool, band: scale.Band, width: f64, m: M) -> Below {
-    let out = Below { labels: [], height: 0.0, notes: [] }
+priv fn date_labels<M: scene.Measure>(moments: Vec<data.Moment>, undated: bool, band: scale.Band, width: f64, k: Look, m: M) -> Below {
+    let out = Below {}
     let choices = scale.date_choices(moments)
     if undated {
         if choices.is_empty() { choices.push([]) }
@@ -85,7 +103,7 @@ priv fn date_labels<M: scene.Measure>(moments: Vec<data.Moment>, undated: bool, 
             let changed = l.far != far && !l.far.is_empty()
             let text = l.near.clone()
             if changed { text = "$text\n${if tall { l.far.replace(", ", ",\n") } else { l.far.clone() }}" }
-            let w = scene.layout(text, LABEL, .None, false, m).width
+            let w = scene.layout(text, k.label, .None, false, m).width
             let x = inside(band.middle(i), w, band, width)
             if x - w / 2.0 < edge + APART {
                 // The last choice keeps whatever does not collide.
@@ -98,9 +116,15 @@ priv fn date_labels<M: scene.Measure>(moments: Vec<data.Moment>, undated: bool, 
         } else { true }
         if !fits { continue }
         for (text, x) in texts {
-            let l = scene.layout(text, LABEL, .None, false, m)
+            let l = scene.layout(text, k.label, .None, false, m)
+            k.tighten(mut l)
             out.height = std.f64.max(out.height, l.height)
             out.labels.push(Placed { label: l, x, upright: false })
+        }
+        // One date cannot show how the others run.
+        if out.labels.len() == 1 && moments.len() > 1 {
+            out.notes.push("Only one date has a label, as there is no room for more. All bars are drawn.")
+            out.cost = CUT
         }
         return out
     } }
