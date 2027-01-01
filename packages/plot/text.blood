@@ -1,0 +1,66 @@
+/// Fits labels into the room there is for them.
+namespace plot
+
+/// Longer labels are cut before measuring, which keeps the time bounded.
+priv const MAX_LABEL: u64 = 600
+
+/// Text from the data, written so that `scene` shows it exactly. `scene.layout` reads HTML tags,
+/// entities and `\n`, which are only characters here.
+pub fn literal(raw: str) -> str {
+    let out = ""
+    let end = raw.floor_char_boundary(std.num.min(raw.len(), MAX_LABEL))
+    let at: u64 = 0
+    while at < end {
+        let b = raw.byte(at)
+        let next = at + 1
+        while !raw.is_char_boundary(next) { next += 1 }
+        if b == '&' { out.push("&amp;") }
+        else if b == '<' { out.push("&lt;") }
+        else if b == '#' { out.push("&#35;") }
+        else if b == '\\' { out.push("&#92;") }
+        else if b < 32 || b == 127 { out.push(" ") }
+        else { out.push(raw[at..next]) }
+        at = next
+    }
+    if end < raw.len() { out.push("…") }
+    out
+}
+
+/// A label with at most `lines` lines no wider than `room`. The second result says whether
+/// some of the text had to go.
+pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
+    let all = scene.layout(literal(raw), font, .Some(room), false, m)
+    let cut = raw.len() > MAX_LABEL
+    if all.lines.len() <= lines && all.width <= room { return (all, cut) }
+    let out = scene.Label { line_height: all.line_height, font }
+    let rest = ""
+    for i in 0..all.lines.len() {
+        if i + 1 >= lines { rest.push(all.lines[i].text); rest.push(" "); continue }
+        out.width = std.f64.max(out.width, all.lines[i].width)
+        out.lines.push(all.lines[i].clone())
+    }
+    let last = scene.shorten(scene.layout(literal(rest.trim()), font, .None, false, m), room, m)
+    out.width = std.f64.max(out.width, last.width)
+    for line in last.lines { out.lines.push(line.clone()) }
+    out.height = out.line_height * out.lines.len().to_f64()
+    (out, true)
+}
+
+/// Draws a label in a group of its own, so that the checks can see where it is.
+pub fn put(mut s: scene.Scene, l: scene.Label, x: f64, cy: f64, anchor: scene.Anchor, paint: scene.Paint, class: str) {
+    if l.lines.is_empty() { return }
+    let left = match anchor { .Start => x, .Middle => x - l.width / 2.0, .End => x - l.width }
+    let bounds = scene.Rect { x: left, y: cy - l.height / 2.0, w: l.width, h: l.height }
+    s.open(scene.Group { role: .Label, class: class.clone(), bounds: .Some(bounds) })
+    scene.put(mut s, l, x, cy, anchor, paint)
+    s.close()
+}
+
+/// Draws a label that reads upwards and ends at `top`.
+priv fn put_upright(mut s: scene.Scene, l: scene.Label, x: f64, top: f64, class: str) {
+    if l.lines.is_empty() { return }
+    let bounds = scene.Rect { x: x - l.height / 2.0, y: top, w: l.height, h: l.width }
+    s.open(scene.Group { role: .Label, class: class.clone(), bounds: .Some(bounds) })
+    scene.put_slanted(mut s, l, x, top, .End, -90.0, .Ink)
+    s.close()
+}

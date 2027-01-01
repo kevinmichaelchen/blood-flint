@@ -1,0 +1,92 @@
+/// Scales that turn values into positions, with their ticks and labels.
+namespace scale
+
+/// A value axis. Always includes zero, as a bar's length only means something from there.
+pub struct Linear {
+    pub low: f64
+    pub high: f64
+    pub ticks: Vec<f64>
+    /// One for each tick.
+    pub labels: Vec<str>
+}
+
+/// Where `v` is between the ends, from 0 to 1.
+pub fn Linear.place(s: Linear, v: f64) -> f64 { (v - s.low) / (s.high - s.low) }
+
+/// A tick step: `digit` times ten to the power of `exponent`.
+@derive(Copy, Eq, Show)
+pub struct Step { pub digit: i64, pub exponent: i64 }
+
+priv fn power(n: i64) -> f64 { std.f64.pow(10.0, n.to_f64()) }
+
+/// `count` steps, without the rounding error of adding them up. Dividing by a whole power of
+/// ten is exact where multiplying by 0.1 is not.
+priv fn Step.times(s: Step, count: i64) -> f64 {
+    let n = (count * s.digit).to_f64()
+    if s.exponent >= 0 { n * power(s.exponent) } else { n / power(-s.exponent) }
+}
+
+/// The smallest step of 1, 2 or 5 that covers `span` in no more than `intervals` parts.
+priv fn step_for(span: f64, intervals: u64) -> Step {
+    let least = span / std.num.max(intervals, 1).to_f64()
+    let exponent = std.f64.floor(std.f64.log10(least)).to_i64()
+    for e in [exponent - 1, exponent, exponent + 1] {
+        for digit in [1i64, 2, 5] {
+            let s = Step { digit, exponent: e }
+            if s.times(1) >= least * (1.0 - 1.0e-9) { return s }
+        }
+    }
+    Step { digit: 1, exponent: exponent + 2 }
+}
+
+/// Rounds the domain out to whole steps. `intervals` is how many steps there is room for; one
+/// more can be needed when the data is on both sides of zero. `whole` keeps the ticks to whole
+/// numbers, for counts.
+pub fn linear(min: f64, max: f64, intervals: u64, whole: bool = false) -> Linear {
+    let low = std.f64.min(min, 0.0)
+    let high = std.f64.max(max, 0.0)
+    // With nothing to show but zero, any other tick would suggest a range the data does not have.
+    if high - low < 1.0e-200 { return Linear { low: 0.0, high: 1.0, ticks: [0.0], labels: ["0"] } }
+    let step = step_for(high - low, intervals)
+    if whole && step.exponent < 0 { step = Step { digit: 1, exponent: 0 } }
+    let size = step.times(1)
+    // A bound that is a whole number of steps must not gain one from rounding error.
+    let from = std.f64.floor(low / size + 1.0e-9).to_i64()
+    let to = std.f64.ceil(high / size - 1.0e-9).to_i64()
+    let ticks: Vec<f64> = []
+    for i in from..=to { ticks.push(step.times(i)) }
+    let top = std.f64.max(-step.times(from), step.times(to))
+    let labels: Vec<str> = []
+    for t in ticks { labels.push(number(t, step, top)) }
+    Linear { low: step.times(from), high: step.times(to), ticks, labels }
+}
+
+/// Writes `v` with every digit that `step` needs. `top` is the largest size on the axis: all
+/// its labels share one unit.
+pub fn number(v: f64, step: Step, top: f64) -> str {
+    if v == 0.0 { return "0" }
+    let sign = if v < 0.0 { "−" } else { "" }
+    let size = std.f64.abs(v)
+    if top >= 1.0e15 || step.exponent < -6 {
+        let digits = std.f64.floor(std.f64.log10(size) + 1.0e-9).to_i64() - step.exponent
+        let s = std.text.fmt_f64_sci(size, std.num.clamp(digits, 0, 15).to_u64())
+        return "$sign${s.replace("e+0", "e").replace("e+", "e").replace("e-0", "e−").replace("e-", "e−")}"
+    }
+    let (unit, zeros) = if top >= 1.0e12 { ("T", 12i64) } else if top >= 1.0e9 { ("B", 9i64) } else if top >= 1.0e6 { ("M", 6i64) } else { ("", 0i64) }
+    let decimals = std.num.max(zeros - step.exponent, 0).to_u64()
+    let s = std.text.fmt_f64_fixed(size / power(zeros), decimals)
+    let point = s.find(".") ?? s.len()
+    let out = ""
+    for i in 0..point {
+        if i > 0 && (point - i) % 3 == 0 { out.push(",") }
+        out.push(s[i..i + 1])
+    }
+    "$sign$out${s[point..s.len()]}$unit"
+}
+
+/// Equal parts of an axis, one for each category.
+@derive(Copy, Eq, Show)
+pub struct Band { pub start: f64, pub width: f64, pub count: u64 }
+
+pub fn Band.part(b: Band) -> f64 { b.width / std.num.max(b.count, 1).to_f64() }
+pub fn Band.middle(b: Band, i: u64) -> f64 { b.start + (i.to_f64() + 0.5) * b.part() }

@@ -2,4 +2,39 @@
 
 Draws charts as SVG from a small subset of [Flint](https://github.com/microsoft/flint-chart)'s JSON spec, written in [Blood](https://blood-lang.org). One binary, no JavaScript. Not affiliated with Microsoft.
 
-**Status:** an experiment, nothing built yet. The first goal is one grouped bar chart, compared with Flint's own output. See the [plan](docs/architecture.md).
+![A grouped bar chart of net revenue change](docs/images/revenue.blood.svg)
+
+**Status:** an experiment. Flint's "Grouped Bar Chart" works, and nothing else does yet. See how it [compares with Flint](docs/comparison.md) and the [plan](docs/architecture.md).
+
+```sh
+blood build cli.main --release -o ./flint
+./flint examples/revenue.json -o chart.svg
+```
+
+| Option | Effect |
+|---|---|
+| `-o FILE` | Write to a file instead of standard output |
+| `--width PX` | Draw no wider than this, from 160 to 4000 |
+| `--check` | Also report drawing faults, such as overlapping text, and exit with 1 if there are any |
+
+Without a file, or with `-`, it reads standard input. Notes about data or labels that had to change go to standard error.
+
+## What it reads
+
+| Part of the spec | Supported |
+|---|---|
+| `data` | `values`, up to 100,000 rows and 5,000 bars |
+| `chartType` | `Grouped Bar Chart`, upright |
+| `encodings` | `x`, `y`, and `group` or `color`, each with `field`, `type`, `title` and, on `y`, `aggregate` |
+| `chart_spec` | `title`, `baseSize`, `canvasSize` |
+| `semantic_types` | Dates: Date, DateTime, Timestamp, Year, YearMonth, YearQuarter. Measures: Number, Count, Amount, Price, Quantity, Profit. Names: Category, Name, Status, Boolean, ID and places |
+| `field_display_names` | Yes |
+
+Anything else, such as facets, sorting, themes, `chartProperties`, subtitles or `data.url`, is an error that names it.
+
+It differs from Flint in a few ways:
+
+- `baseSize` is the size of the whole drawing, not of the plot.
+- Rows with the same category and series are added up, not stacked.
+- No category is ever left out.
+- Dates must be in ISO form, in UTC or without a time zone.

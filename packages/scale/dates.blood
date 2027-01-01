@@ -1,0 +1,71 @@
+/// Labels for dates on a category axis.
+namespace scale
+
+/// A date in two parts. The wider part, such as the year, is only needed where it changes.
+@derive(Eq, Show)
+pub struct DateLabel { pub near: str, pub far: str }
+
+priv fn two(n: u8) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn date_label(m: data.Moment) -> DateLabel {
+    let c = m.civil()
+    let month: std.time.Month = c.date.month
+    let m8: u8 = month
+    let d8: u8 = c.date.day
+    let name = std.time.month_short(month)
+    let year = "${c.date.year}"
+    let hour: u8 = c.time.hour
+    let minute: u8 = c.time.minute
+    let second: u8 = c.time.second
+    match m.unit {
+        .Year => DateLabel { near: year, far: "" },
+        .Quarter => DateLabel { near: "Q${(m8 + 2) / 3}", far: year },
+        .Month => DateLabel { near: name, far: year },
+        .Day => DateLabel { near: "$name $d8", far: year },
+        .Minute => DateLabel { near: "${two(hour)}:${two(minute)}", far: "$name $d8, $year" },
+        .Second => DateLabel { near: "${two(hour)}:${two(minute)}:${two(second)}", far: "$name $d8, $year" },
+    }
+}
+
+/// Which dates to label, from all of them to fewer and rounder ones. The caller takes the first
+/// choice whose labels fit, so a crowded axis still reads as a calendar.
+pub fn date_choices(moments: Vec<data.Moment>) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let n = moments.len()
+    if n == 0 { return out }
+    let all: Vec<u64> = []
+    for i in 0..n { all.push(i) }
+    out.push(move all)
+    for rule in 0u64..6 {
+        let some: Vec<u64> = []
+        for i in 0..n { if is_round(moments[i], rule) { some.push(i) } }
+        // One label alone cannot show how the dates run.
+        if some.len() >= 2 && some.len() < n { out.push(move some) }
+    }
+    let every: u64 = 2
+    while every < n {
+        let some: Vec<u64> = []
+        let i: u64 = 0
+        while i < n { some.push(i); i += every }
+        out.push(move some)
+        every *= 2
+    }
+    out.push([0])
+    out
+}
+
+/// Starts of the day, week, month, quarter, year and decade.
+priv fn is_round(m: data.Moment, rule: u64) -> bool {
+    if !m.is_midnight() { return false }
+    let d = m.civil().date
+    let month: u8 = d.month
+    let day: u8 = d.day
+    match rule {
+        0 => true,
+        1 => std.time.weekday(d) is .Mon,
+        2 => day == 1,
+        3 => day == 1 && month % 3 == 1,
+        4 => day == 1 && month == 1,
+        _ => day == 1 && month == 1 && d.year % 10 == 0,
+    }
+}

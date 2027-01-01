@@ -1,0 +1,11 @@
+{
+  "name": "blood-flint-compare",
+  "private": true,
+  "type": "module",
+  "description": "Draws the examples with Flint, to compare with blood-flint. Not needed to build or use the tool.",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "flint-chart": "1.2.2",
+    "flint-chart-mcp": "1.2.2"
+  }
+}

@@ -1,0 +1,8 @@
+/// Reads and validates the part of Flint's JSON spec this tool draws.
+Package {
+    name: "spec"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: []
+}

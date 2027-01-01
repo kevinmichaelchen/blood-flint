@@ -1,0 +1,23 @@
+/// From a Flint spec to a drawing.
+namespace flint
+
+pub struct Drawing {
+    pub scene: scene.Scene
+    /// What a reader should know about data or text that was changed to draw it.
+    pub notes: Vec<str>
+}
+
+/// `max_width` is a limit from the caller, and only ever makes the chart narrower.
+pub fn layout<M: scene.Measure>(text: str, max_width: Option<f64>, m: M) -> Drawing fails { spec.Error } {
+    let c = spec.parse(text)?
+    if max_width is .Some(w) { c.max_width = .Some(std.f64.min(c.max_width ?? w, w)) }
+    // `parse` refuses every type but this one.
+    let (s, notes) = bar.draw(c, m)?
+    Drawing { scene: s, notes }
+}
+
+/// Every drawing fault, in plain words.
+pub fn check(d: Drawing) -> Vec<str> { plot.check(d.scene) }
+
+/// Plain colours, as the tools that read SVG files often know nothing of CSS variables.
+pub fn to_svg(d: Drawing) -> str { scene.to_svg(d.scene, scene.Options { font_size: plot.LABEL.size }, .Light) }

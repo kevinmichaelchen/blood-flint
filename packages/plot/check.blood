@@ -1,0 +1,25 @@
+/// Finds text that runs into other text or into the bars. `scene.check` looks at neither.
+namespace plot
+
+priv const SLACK: f64 = 0.6
+
+pub fn check(s: scene.Scene) -> Vec<str> {
+    let faults = scene.check(s)
+    // Each label with its text, and whether it is a label at all or a bar.
+    let found: Vec<(scene.Rect, str, bool)> = []
+    for i in 0..s.items.len() {
+        if s.items[i] is .Open(g) && g.bounds is .Some(b) {
+            if g.role == .Node { found.push((b, g.id.clone(), false)) }
+            if g.role == .Label && i + 1 < s.items.len() && s.items[i + 1] is .Text(t) { found.push((b, t.text.clone(), true)) }
+        }
+    }
+    for i in 0..found.len() {
+        if !found[i].2 { continue }
+        for j in 0..found.len() {
+            // Two labels are met twice, a label and a bar once.
+            if j == i || (found[j].2 && j < i) { continue }
+            if found[i].0.grow(-SLACK).overlaps(found[j].0) { faults.push("text \"${found[i].1}\" runs into \"${found[j].1}\"") }
+        }
+    }
+    faults
+}

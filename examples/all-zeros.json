@@ -1,0 +1,38 @@
+{
+  "data": {
+    "values": [
+      {"month": "2026-01-01", "team": "North", "change": 0},
+      {"month": "2026-01-01", "team": "South", "change": 0},
+      {"month": "2026-01-01", "team": "West", "change": 0},
+      {"month": "2026-02-01", "team": "North", "change": 0},
+      {"month": "2026-02-01", "team": "South", "change": 0},
+      {"month": "2026-02-01", "team": "West", "change": 0},
+      {"month": "2026-03-01", "team": "North", "change": 0},
+      {"month": "2026-03-01", "team": "South", "change": 0},
+      {"month": "2026-03-01", "team": "West", "change": 0},
+      {"month": "2026-04-01", "team": "North", "change": 0},
+      {"month": "2026-04-01", "team": "South", "change": 0},
+      {"month": "2026-04-01", "team": "West", "change": 0}
+    ]
+  },
+  "semantic_types": {
+    "month": "Date",
+    "team": "Category",
+    "change": "Profit"
+  },
+  "chart_spec": {
+    "chartType": "Grouped Bar Chart",
+    "title": "Headcount change",
+    "encodings": {
+      "x": {
+        "field": "month"
+      },
+      "y": {
+        "field": "change"
+      },
+      "group": {
+        "field": "team"
+      }
+    }
+  }
+}

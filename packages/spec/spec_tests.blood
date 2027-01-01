@@ -1,0 +1,60 @@
+namespace spec
+
+/// Text to add to the spec below.
+priv struct Extra { chart: str = "", enc: str = "", top: str = "", rows: str = "[{\"d\":\"2026-01-01\",\"v\":1,\"g\":\"a\"}]" }
+
+priv fn with(e: Extra = Extra {}) -> str {
+    "{\"data\":{\"values\":${e.rows}},\"semantic_types\":{\"d\":\"Date\",\"v\":{\"semanticType\":\"Profit\"}},\"chart_spec\":{\"chartType\":\"Grouped Bar Chart\",\"encodings\":{\"x\":\"d\",\"y\":{\"field\":\"v\"},\"group\":{\"field\":\"g\"}${e.enc}}${e.chart}}${e.top}}"
+}
+
+priv fn fault(text: str) -> str {
+    let _ = parse(text) catch { e => return e.message() }
+    ""
+}
+
+test "reads the parts it supports" {
+    let c = parse(with(chart: ",\"title\":\"T\",\"baseSize\":{\"width\":500,\"height\":300},\"canvasSize\":{\"width\":600}", top: ",\"field_display_names\":{\"v\":\"Value\"}"))?
+    assert c.title == "T" && c.width == 500.0 && c.height == 300.0
+    assert c.max_width == .Some(600.0) && c.max_height is .None
+    assert c.x.kind == .Some(.Date) && c.y.kind == .Some(.Measure)
+    assert c.x.title == "d" && c.y.title == "Value"
+    assert c.x.cells == [Cell.Text("2026-01-01")] && c.y.cells == [Cell.Number(1.0)]
+}
+
+test "everything unsupported is named" {
+    let m = fault(with(chart: ",\"subtitle\":\"s\",\"chartProperties\":{\"showValueLabels\":true}", enc: ",\"column\":\"g\"", top: ",\"theme_spec\":\"ft\""))
+    assert m == "Not supported: theme_spec, chart_spec.subtitle, chart_spec.chartProperties.showValueLabels, chart_spec.encodings.column"
+    assert fault(with().replace("Grouped Bar Chart", "Pie Chart")) == "Not supported: chart type \"Pie Chart\""
+    assert fault(with().replace("{\"field\":\"g\"}", "{\"field\":\"g\",\"sortBy\":\"y\"}")) == "Not supported: chart_spec.encodings.group.sortBy"
+    assert fault(with().replace("Profit", "Percentage")) == "Not supported: semantic type Percentage (v)"
+    assert fault(with().replace("\"values\":[{", "\"url\":\"x\",\"values\":[{")) == "Not supported: data.url"
+    assert fault(with(enc: ",\"color\":\"d\"")).contains("color with a field other than group's")
+}
+
+test "color alone stands for group" {
+    let c = parse(with().replace("\"group\"", "\"color\""))?
+    let .Some(g) = c.group else { assert false; return }
+    assert g.field == "g" && g.cells.len() == 1
+}
+
+test "faults say what to change" {
+    assert fault("{\"a\": }").starts_with("Line 1, column 7")
+    assert fault("") != "" && fault("[]") == "The spec must be a JSON object."
+    assert fault("{}") == "chart_spec is missing."
+    assert fault(with().replace("\"field\":\"v\"", "\"field\":\"w\"")).contains("No row has the field \"w\"")
+    assert fault(with(rows: "[{\"d\":\"2026-01-01\",\"v\":[1],\"g\":\"a\"}]")) == "Row 1: v must be a single value."
+    assert fault(with(rows: "[{\"d\":\"2026-01-01\",\"v\":1e999,\"g\":\"a\"}]")) == "Row 1: v is too large to draw."
+    assert fault(with(rows: "[3]")) == "Row 1 of data.values must be an object."
+    assert fault(with(chart: ",\"baseSize\":{\"width\":1e9}")).contains("baseSize.width must be a number from 160 to 4000")
+}
+
+test "deep nesting is refused, not followed" {
+    let s = ""
+    for _ in 0..100_000 { s.push("[") }
+    assert fault(s) != ""
+}
+
+test "the last of two equal keys wins, as in JavaScript" {
+    let c = parse(with(rows: "[{\"d\":\"2026-01-01\",\"v\":1,\"v\":2,\"g\":\"a\"}]"))?
+    assert c.y.cells == [Cell.Number(2.0)]
+}

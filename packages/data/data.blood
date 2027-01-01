@@ -1,0 +1,172 @@
+/// Groups the rows of a chart into one value for each category and series.
+namespace data
+
+/// Shown for rows that have no category or no series.
+pub const MISSING: str = "(missing)"
+
+pub enum Labels {
+    Names(Vec<str>)
+    /// In time order. The last category has no date when `undated` is set.
+    Dates { moments: Vec<Moment>, undated: bool }
+}
+
+pub fn Labels.len(l: Labels) -> u64 {
+    match l { .Names(names) => names.len(), .Dates { moments, undated } => moments.len() + if undated { 1 } else { 0 } }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Value { pub category: u64, pub series: u64, pub value: f64 }
+
+pub struct Table {
+    pub categories: Labels
+    /// Empty when the chart has no group channel. All values then belong to series 0.
+    pub series: Vec<str>
+    /// Only what the rows hold, by category and then series. A missing value has no entry.
+    pub values: Vec<Value>
+    /// What a reader of the chart should know about rows that were changed or left out.
+    pub notes: Vec<str>
+}
+
+priv fn cell_text(c: spec.Cell) -> Option<str> {
+    match c {
+        .Missing => .None,
+        .Text(s) => .Some(s.clone()),
+        .Flag(b) => .Some(if b { "true" } else { "false" }),
+        .Number(n) => {
+            let s = ""
+            std.text.push_f64_trimmed(mut s, n, 12)
+            .Some(if s == "-0" { "0" } else { s })
+        }
+    }
+}
+
+/// The number of each row's name, counted in order of first use, with missing ones last.
+/// Sorting, not hashing, keeps the time bounded whatever the names are.
+priv fn number_names(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
+    let found: Vec<(str, u64)> = []
+    let missing = false
+    for i in 0..cells.len() {
+        if cell_text(cells[i]) is .Some(s) { found.push((s, i)) } else { missing = true }
+    }
+    found.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
+    // The sort is stable, so each run of equal names starts with the first row to use it.
+    let firsts: Vec<(u64, u64)> = []
+    for i in 0..found.len() { if i == 0 || found[i].0 != found[i - 1].0 { firsts.push((found[i].1, i)) } }
+    firsts.sort_by { (a: (u64, u64), b: (u64, u64)) -> Ordering => a.0.cmp(b.0) }
+    let ids = Vec.filled<u64>(cells.len(), firsts.len())
+    let names: Vec<str> = []
+    for k in 0..firsts.len() {
+        let at = firsts[k].1
+        names.push(found[at].0.clone())
+        let j = at
+        while j < found.len() && found[j].0 == names[k] { ids[found[j].1] = k; j += 1 }
+    }
+    if missing { names.push(MISSING.clone()) }
+    (ids, names)
+}
+
+priv fn all_dates(cells: Vec<spec.Cell>) -> bool {
+    let any = false
+    for c in cells {
+        match c {
+            .Text(s) => { if s.len() < 7 || parse_date(s) is .None { return false }; any = true }
+            .Number(_) | .Flag(_) => return false,
+            .Missing => {}
+        }
+    }
+    any
+}
+
+priv fn number_dates(cells: Vec<spec.Cell>, field: str) -> (Vec<u64>, Labels) fails { spec.Error } {
+    let found: Vec<(Moment, u64)> = []
+    let unit: Unit = .Year
+    for i in 0..cells.len() {
+        let .Some(s) = cell_text(cells[i]) else { continue }
+        let .Some(m) = parse_date(s) else {
+            let shown = s[0..s.floor_char_boundary(std.num.min(s.len(), 40))]
+            fail .Invalid { message: "Row ${i + 1}: $field \"$shown\" is not a date this tool reads. Use a form such as 2026-01-31 or 2026-01-31T14:30:00Z." }
+        }
+        if m.unit > unit { unit = m.unit }
+        found.push((m, i))
+    }
+    found.sort_by { (a: (Moment, u64), b: (Moment, u64)) -> Ordering => a.0.seconds.cmp(b.0.seconds) }
+    let moments: Vec<Moment> = []
+    let ids = Vec.filled<u64>(cells.len(), 0)
+    for (m, row) in found {
+        if moments.is_empty() || moments[moments.len() - 1].seconds != m.seconds { moments.push(Moment { seconds: m.seconds, unit }) }
+        ids[row] = moments.len() - 1
+    }
+    let undated = false
+    for i in 0..cells.len() { if cells[i] == .Missing { ids[i] = moments.len(); undated = true } }
+    (ids, .Dates { moments, undated })
+}
+
+priv fn rows_are(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
+
+pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
+    if chart.x.kind == .Some(.Measure) {
+        fail .Unsupported { names: ["horizontal bars, or a number on both axes (chart_spec.encodings.x is a measure)"] }
+    }
+    let counting = chart.y.aggregate == .Some(.Count)
+    if !counting && (chart.y.kind is .Some(.Name) | .Some(.Date)) {
+        fail .Unsupported { names: ["a category or date on y (chart_spec.encodings.y must be a measure)"] }
+    }
+    if chart.x.kind is .None {
+        for c in chart.x.cells {
+            if c is .Number(_) {
+                fail .Invalid { message: "${chart.x.field} holds numbers. Give it a semantic type such as Year or Category to use it as a category." }
+            }
+        }
+    }
+    let dated = chart.x.kind == .Some(.Date) || (chart.x.kind is .None && all_dates(chart.x.cells))
+    let (at, categories) = if dated {
+        number_dates(chart.x.cells, chart.x.field)?
+    } else {
+        let (ids, names) = number_names(chart.x.cells)
+        (ids, Labels.Names(names))
+    }
+    let series: Vec<str> = []
+    let of = Vec.filled<u64>(chart.rows, 0)
+    if chart.group is .Some(g) {
+        let (ids, names) = number_names(g.cells)
+        of = ids
+        series = names
+    }
+
+    // One code for each pair, so that equal pairs sort together and no table of every possible
+    // pair is needed: that could be far larger than the input.
+    let width = std.num.max(series.len(), 1)
+    let found: Vec<(u64, f64)> = []
+    let empty: u64 = 0
+    for i in 0..chart.rows {
+        let v = 1.0
+        if !counting {
+            match chart.y.cells[i] {
+                .Number(n) => v = n,
+                .Missing => { empty += 1; continue }
+                .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${chart.y.field} is not a number." },
+            }
+        }
+        found.push((at[i] * width + of[i], v))
+    }
+    found.sort_by { (a: (u64, f64), b: (u64, f64)) -> Ordering => a.0.cmp(b.0) }
+    let values: Vec<Value> = []
+    let repeated: u64 = 0
+    let i: u64 = 0
+    while i < found.len() {
+        let code = found[i].0
+        let total = 0.0
+        let n: u64 = 0
+        while i < found.len() && found[i].0 == code { total += found[i].1; n += 1; i += 1 }
+        if n > 1 { repeated += 1 }
+        if chart.y.aggregate == .Some(.Mean) { total = total / n.to_f64() }
+        values.push(Value { category: code / width, series: code % width, value: total })
+    }
+
+    let notes: Vec<str> = []
+    if empty > 0 { notes.push("${rows_are(empty)} without a value for ${chart.y.field} left a gap.") }
+    if repeated > 0 && chart.y.aggregate is .None {
+        notes.push("$repeated of the bars ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
+    }
+    Table { categories, series, values, notes }
+}

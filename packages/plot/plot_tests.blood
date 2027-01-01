@@ -1,0 +1,39 @@
+namespace plot
+
+priv fn faults_of(texts: [(str, f64, f64)]) -> Vec<str> {
+    let s = scene.Scene { kind: "t", width: 200.0, height: 100.0 }
+    let m = scene.TableMeasure {}
+    for (t, x, y) in texts { put(mut s, scene.layout(literal(t), LABEL, .None, false, m), x, y, .Start, .Ink, "l") }
+    check(s)
+}
+
+test "the checker sees text over text, over a bar and outside" {
+    assert faults_of([("one", 10.0, 20.0), ("two", 60.0, 20.0)]).is_empty()
+    assert faults_of([("one", 10.0, 20.0), ("two", 15.0, 20.0)]) == ["text \"one\" runs into \"two\""]
+    assert !faults_of([("one", 195.0, 20.0)]).is_empty()
+    let s = scene.Scene { kind: "t", width: 200.0, height: 100.0 }
+    s.open(scene.Group { role: .Node, class: "bar", id: "b", bounds: .Some(scene.Rect { x: 0.0, y: 0.0, w: 50.0, h: 50.0 }) })
+    s.close()
+    put(mut s, scene.layout("x", LABEL, .None, false, scene.TableMeasure {}), 10.0, 20.0, .Start, .Ink, "l")
+    assert check(s) == ["text \"x\" runs into \"b\""]
+}
+
+// `scene.layout` would drop the tags and decode the rest.
+test "labels are shown exactly as in the data" {
+    for raw in ["<b>x</b>", "a < b & c", "&lt;script&gt;", "#35; #quot;", "C:\\new\\n", "&amp;#35;", "**bold** _x_"] {
+        let l = scene.layout(literal(raw), LABEL, .None, false, scene.TableMeasure {})
+        assert l.lines.len() == 1 && l.lines[0].text == raw
+    }
+}
+
+test "fitting keeps to its room and says when text is lost" {
+    let m = scene.TableMeasure {}
+    let (a, lost) = fit("a few short words", LABEL, 60.0, 3, m)
+    assert !lost && a.lines.len() > 1 && a.width <= 60.0
+    let (b, gone) = fit("far more words than two short lines have room for", LABEL, 60.0, 2, m)
+    assert gone && b.lines.len() == 2 && b.width <= 60.0 && b.lines[1].text.ends_with("…")
+    let long = ""
+    for _ in 0..100_000 { long.push("é") }
+    let (c, cut) = fit(long, LABEL, 60.0, 2, m)
+    assert cut && c.width <= 60.0
+}

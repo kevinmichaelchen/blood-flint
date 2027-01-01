@@ -1,0 +1,25 @@
+{
+  "data": {
+    "values": []
+  },
+  "semantic_types": {
+    "month": "Date",
+    "team": "Category",
+    "change": "Profit"
+  },
+  "chart_spec": {
+    "chartType": "Grouped Bar Chart",
+    "title": "No rows",
+    "encodings": {
+      "x": {
+        "field": "month"
+      },
+      "y": {
+        "field": "change"
+      },
+      "group": {
+        "field": "team"
+      }
+    }
+  }
+}

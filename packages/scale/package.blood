@@ -1,0 +1,8 @@
+/// Scales, ticks, and number and date formats. Knows nothing about drawing.
+Package {
+    name: "scale"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [Dep { name: "data" }]
+}
