@@ -1,5 +1,5 @@
 # Each check of a curve chart, or of all charts, that no drawing would miss if it were gone.
-TESTS = ["curve", "audit."]
+TESTS = ["curve", "audit.", "candle", "slope"]
 MUTANTS = [
     ("audit.blood", "numbered: numbered && kept", "numbered"),
     ("audit.blood", "if c.form is .Gantt | .Streamgraph | .RangeArea | .Bump && !seen.plain.is_empty() {", "if false {"),
@@ -42,4 +42,26 @@ MUTANTS = [
     ('raw_curves.blood', 'c.y.title_given { "" } else if', ' false { "" } else if'),
     ('raw_curves.blood', 'if size == 0.0 { return (shrink, .Zeros) }', 'if size == 0.0 { return (shrink, .Same) }'),
     ('rows.blood', '    if found != want { a.add(.Names, "the notes on rows without', '    if false { a.add(.Names, "the notes on rows without'),
+    # Candlesticks and slopes.
+    ("candle.blood", "if radius != 0.0 || shape.width != 1.0 ||", "if"),
+    ("candle.blood", "if out[n].paint != .None && out[n].paint != paint {", "if false {"),
+    ("candle.blood", "if kind >= seen.swatches.len() || d.paint != seen.swatches[kind].paint {", "if false {"),
+    ("candle.blood", "if d.hollow != (clear && kind == 0) {", "if false {"),
+    ("candle.blood", "if d.wicks.len() != if p.high > p.low { 1 } else { 0 } {", "if false {"),
+    ("candle.blood", "if at[p.place] is .Some(m) && std.f64.abs(x - m) > 0.05 {", "if false {"),
+    ("candle.blood", "if b.w != drawn[0].bodies[0].w && std.f64.abs(b.w - drawn[0].bodies[0].w) > SLACK {", "if false {"),
+    ("candle.blood", "if k == 2 && (rect.h != 1.0 || rect.w < 8.0) {", "if false {"),
+    ("candle.blood", "if said < sure || said > maybe {", "if false {"),
+    ("candle.blood", "if found != want { a.add(by,", "if false { a.add(by,"),
+    ("slope.blood", "if e.middle != 0.0 {", "if false {"),
+    ("slope.blood", "if tag.paint != .Series(k.to_u32()) {", "if false {"),
+    ("slope.blood", "if paints[k] != .Series(k.to_u32()) {", "if false {"),
+    ("slope.blood", "if !fits {", "if false {"),
+    ("slope.blood", "if shown.wrong || shown.cut || shown.numbered {", "if false {"),
+    ("slope.blood", "else if !list[list.len() - 1].named {", "else if false {"),
+    ("slope.blood", "if values != 1 || names > 1 {", "if false {"),
+    ("slope.blood", "if bare { a.add(.Slopes,", "if false { a.add(.Slopes,"),
+    ("slope.blood", "    check_hidden(mut a, seen.lines, notes)\n", ""),
+    ("slope.blood", "&& sides[i].middle <= sides[i - 1].middle {", "&& false {"),
+    ("slope.blood", "if !box.grow(SLACK).contains(w.at.x, w.at.y) || !box.grow(SLACK).contains(w.at.right(), w.at.bottom()) {", "if false {"),
 ]

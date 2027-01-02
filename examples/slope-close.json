@@ -3,140 +3,145 @@
   "values": [
    {
     "year": 2019,
-    "country": "Team 0",
-    "share": 0
+    "team": "Team A",
+    "score": 0
    },
    {
     "year": 2024,
-    "country": "Team 0",
-    "share": 50.0
+    "team": "Team A",
+    "score": 50.0
    },
    {
     "year": 2019,
-    "country": "Team 1",
-    "share": 9
+    "team": "Team B",
+    "score": 9
    },
    {
     "year": 2024,
-    "country": "Team 1",
-    "share": 50.01
+    "team": "Team B",
+    "score": 50.01
    },
    {
     "year": 2019,
-    "country": "Team 2",
-    "share": 18
+    "team": "Team C",
+    "score": 18
    },
    {
     "year": 2024,
-    "country": "Team 2",
-    "share": 50.02
+    "team": "Team C",
+    "score": 50.02
    },
    {
     "year": 2019,
-    "country": "Team 3",
-    "share": 27
+    "team": "Team D",
+    "score": 27
    },
    {
     "year": 2024,
-    "country": "Team 3",
-    "share": 50.03
+    "team": "Team D",
+    "score": 50.03
    },
    {
     "year": 2019,
-    "country": "Team 4",
-    "share": 36
+    "team": "Team E",
+    "score": 36
    },
    {
     "year": 2024,
-    "country": "Team 4",
-    "share": 50.04
+    "team": "Team E",
+    "score": 50.04
    },
    {
     "year": 2019,
-    "country": "Team 5",
-    "share": 45
+    "team": "Team F",
+    "score": 45
    },
    {
     "year": 2024,
-    "country": "Team 5",
-    "share": 50.05
+    "team": "Team F",
+    "score": 50.05
    },
    {
     "year": 2019,
-    "country": "Team 6",
-    "share": 54
+    "team": "Team G",
+    "score": 54
    },
    {
     "year": 2024,
-    "country": "Team 6",
-    "share": 50.06
+    "team": "Team G",
+    "score": 50.06
    },
    {
     "year": 2019,
-    "country": "Team 7",
-    "share": 63
+    "team": "Team H",
+    "score": 63
    },
    {
     "year": 2024,
-    "country": "Team 7",
-    "share": 50.07
+    "team": "Team H",
+    "score": 50.07
    },
    {
     "year": 2019,
-    "country": "Team 8",
-    "share": 72
+    "team": "Team I",
+    "score": 72
    },
    {
     "year": 2024,
-    "country": "Team 8",
-    "share": 50.08
+    "team": "Team I",
+    "score": 50.08
    },
    {
     "year": 2019,
-    "country": "Team 9",
-    "share": 81
+    "team": "Team J",
+    "score": 81
    },
    {
     "year": 2024,
-    "country": "Team 9",
-    "share": 50.09
+    "team": "Team J",
+    "score": 50.09
    },
    {
     "year": 2019,
-    "country": "Team 10",
-    "share": 90
+    "team": "Team K",
+    "score": 90
    },
    {
     "year": 2024,
-    "country": "Team 10",
-    "share": 50.1
+    "team": "Team K",
+    "score": 50.1
    },
    {
     "year": 2019,
-    "country": "Team 11",
-    "share": 99
+    "team": "Team L",
+    "score": 99
    },
    {
     "year": 2024,
-    "country": "Team 11",
-    "share": 50.11
+    "team": "Team L",
+    "score": 50.11
    }
   ]
  },
  "semantic_types": {
-  "country": "Name"
+  "team": "Name"
  },
  "field_display_names": {
   "year": "Year",
-  "country": "Country",
-  "share": "Share of electricity from wind and sun (%)"
+  "team": "Team",
+  "score": "Score (%)"
  },
  "chart_spec": {
   "chartType": "Slope Chart",
   "encodings": {
    "x": "year",
-   "y": "share",
-   "color": "country"
+   "y": "score",
+   "color": "team"
+  },
+  "title": "Twelve teams that end almost level",
+  "baseSize": {
+   "width": 520,
+   "height": 340
   }
  }
 }

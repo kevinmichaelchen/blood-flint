@@ -1,4 +1,4 @@
-TESTS = "sideways types"
+TESTS = ["sideways types", "candle"]
 MUTANTS = [
     ("span.blood", "rect = p.lay(rect)", ""),
     ("span.blood", "let (a, b) = (p.level(s.from), p.level(s.to))\n    if s.stacked", "let (a, b) = (p.y_at(s.from), p.y_at(s.to))\n    if s.stacked"),
@@ -57,4 +57,22 @@ MUTANTS = [
     ("span.blood", "if goals > 0 && tall < PIXEL {", "if goals > 0 && tall < 0.0 {"),
     ("span.blood", "if f.spans.is_empty() && !has_goal(f) { return 0.0 }", ""),
     ("gantt.blood", "(b.most < r.lanes && !added)", "false"),
+    # Candlesticks.
+    ("candle.blood", "if k == ROSE { s.items[i]", "if false { s.items[i]"),
+    ("candle.blood", "if c.close > c.open { ROSE }", "if c.close >= c.open { ROSE }"),
+    ("candle.blood", "gap * SHARE", "gap * 1.2"),
+    ("candle.blood", "y: if bottom - top < LEAST { (top + bottom - LEAST) / 2.0 } else { top }", "y: top"),
+    ("candle.blood", ".Box { rect: body.grow(-0.5), radius: 0.0 }", ".Box { rect: body, radius: 0.0 }"),
+    ("candle.blood", "if clear && k.kind() == ROSE {", "if k.kind() == ROSE {"),
+    ("candle.blood", "{ odd += 1; continue }", "{ odd += 1 }"),
+    ("candle.blood", "else { bare += 1; continue }", "else { continue }"),
+    ("candle.blood", " || high < std.f64.max(open, close)", ""),
+    ("candle.blood", "&& out[out.len() - 1].place == place {", "&& out[out.len() - 1].place > place {"),
+    ("candle.blood", "if i > 0 { gap = std.f64.min(gap, x[i] - x[i - 1]) }", ""),
+    ("candle.blood", "{ small += 1 }", "{}"),
+    ("candle.blood", "{ near += 1 }", "{}"),
+    ("candle.blood", "low = std.f64.min(low, k.low); ", ""),
+    ("candle.blood", "c.width * 1.5)", "c.width)"),
+    ("candle.blood", "r.spaced = true", "r.spaced = false"),
+    ("candle.blood", "if k.high > k.low {", "if k.high > k.close {"),
 ]
