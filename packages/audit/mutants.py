@@ -1,5 +1,5 @@
 # Each check of a curve chart, or of all charts, that no drawing would miss if it were gone.
-TESTS = "curve"
+TESTS = ["curve", "audit."]
 MUTANTS = [
     ("audit.blood", "numbered: numbered && kept", "numbered"),
     ("audit.blood", "if c.form is .Gantt | .Streamgraph | .RangeArea | .Bump && !seen.plain.is_empty() {", "if false {"),
