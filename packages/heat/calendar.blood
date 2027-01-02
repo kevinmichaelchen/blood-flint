@@ -169,7 +169,8 @@ priv fn draw_calendar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Ve
         if p.gap > 0.0 { for n in month_of(b.from)..=month_of(b.last) { outline(mut s, round_days(b, month_start(n) / DAY, month_start(n + 1) / DAY - 1, left, top, p.side, p.gap)) } }
         else { outline(mut s, round_days(b, b.from, b.last, left, top, p.side, p.gap)) }
         s.close()
-        let middle = top - 2.0 - k.line() / 2.0
+        // Above the months, and above the label of the first weekday, which can reach over the top of its row.
+        let middle = std.f64.min(top - 2.0 - k.line() / 2.0, top + p.side / 2.0 - k.line() - 1.0)
         plot.put(mut s, k.fit("${b.year}", k.label, 100.0, 1, m).0, p.left - k.gap, middle, .End, .Ink, "year")
         let n = month_of(b.from)
         while n <= month_of(b.last) {

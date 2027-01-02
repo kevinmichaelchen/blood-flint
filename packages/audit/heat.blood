@@ -1,0 +1,652 @@
+/// Checks for heatmaps. What each cell must show is worked out from the cells of the spec, and read back from the shapes.
+namespace audit
+
+/// A value that the chart has to show, in a column and a row of a grid. A calendar has a grid for each year.
+@derive(Copy)
+struct Want { block: u64, column: u64, row: u64, value: f64 }
+
+/// What the rows say: the values, how many cells there should be, and the notes on the data, word for word.
+struct Heat { wants: Vec<Want> = [], all: u64 = 0, notes: Vec<str> = [] }
+
+/// A heatmap read back by eye.
+struct Sheet {
+    cells: Vec<Mark> = []
+    /// The corners of each outline.
+    frames: Vec<Vec<(f64, f64)>> = []
+    shades: Vec<Mark> = []
+    ticks: Vec<f64> = []
+    /// Labels by class, in the order they are drawn.
+    words: Vec<(str, Words)> = []
+}
+
+fn Sheet.of(h: Sheet, class: str) -> Vec<Words> {
+    let out: Vec<Words> = []
+    for (k, w) in h.words { if k == class { out.push(w.clone()) } }
+    out
+}
+
+fn check_heat(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
+    let h = read_sheet(mut a, s)
+    check_room(mut a, h)
+    let days = c.form == .CalendarHeatmap
+    let sides: Option<(Line, Line)> = if days { .None } else { .Some((line_up(c.x), line_up(c.y))) }
+    let years = if days { years_of(c.x) } else { [] }
+    let want = if sides is .Some((x, y)) { grid_wants(c, x, y) } else { day_wants(c, years) }
+    for i in 0..want.notes.len() { if i >= notes.len() || notes[i] != want.notes[i] { a.add(.Cells, "note $i is \"${if i < notes.len() { notes[i] } else { "" }}\", not \"${want.notes[i]}\"") } }
+    let rest: Vec<str> = []
+    for i in want.notes.len()..notes.len() { rest.push(notes[i].clone()) }
+
+    let scale = check_scale(mut a, h, want, c)
+    check_empty_key(mut a, read(s), h, want.wants.len() < want.all)
+    let gap = if sides is .Some((x, y)) { check_grid(mut a, h, want, x, y, s, rest) } else { check_days(mut a, h, want, years, s, rest) }
+    if gap is .Some((places, w, high)) { check_cells(mut a, h, want, places, w, high, scale) }
+    if want.wants.is_empty() != (h.of("empty").len() == 1) { a.add(.Names, "\"No data\" is there, or is missing, wrongly") }
+    // A title that only repeats the name of a field says nothing about a calendar.
+    let (across, up) = if days { (if c.x.title_given || c.x.title != c.x.field { c.x.title.clone() } else { "" }, "") } else { (c.x.title.clone(), c.y.title.clone()) }
+    for (class, name) in [("title", c.title.clone()), ("x-title", across), ("y-title", up), ("legend-title", if c.other is .Some(e) { e.title.clone() } else { "" })] { check_title(mut a, read(s), class, name, rest) }
+    for n in rest { if !is_known(n) { a.add(.Names, "nothing calls for the note \"$n\"") } }
+}
+
+priv fn is_known(n: str) -> bool {
+    n.starts_with("The title was ") || n.starts_with("The legend title was ") || n.starts_with("The x-axis title was ") || n.starts_with("The y-axis title was ") || n.starts_with("The drawing is ")
+        || n.starts_with("The text leaves little room") || n.starts_with("The cells are less than a pixel") || n.contains(" on the left ") || n.contains(" below ")
+}
+
+/// Reads the drawing, and checks that each shape and text has the paint of its kind.
+priv fn read_sheet(mut a: Auditor, s: scene.Scene) -> Sheet {
+    let h = Sheet {}
+    let class = ""
+    let page = true
+    for i in 0..s.items.len() { match s.items[i] {
+        .Open(g) => {
+            class = g.class.clone()
+            if g.role != .Label { continue }
+            let .Some(at) = g.bounds else { a.add(.Names, "a label in \"$class\" has no place"); continue }
+            let w = Words { text: "", at }
+            let j = i + 1
+            while j < s.items.len() && s.items[j] is .Text(t) { if j > i + 1 { w.text.push(" ") }; w.text.push(t.text); w.turned = t.turn != 0.0; j += 1 }
+            h.words.push((class.clone(), move w))
+        }
+        .Close => class = "",
+        .Text(t) => {
+            if t.paint != .Ink && t.paint != .Muted { a.add(.Paint, "the text \"${t.text}\" has the paint ${t.paint}") }
+            if t.font.size < 10.0 { a.add(.Readable, "\"${t.text}\" is ${t.font.size} px") }
+        }
+        .Shape(shape) => {
+            let (filled, lined) = (shape.fill is .Fixed(_) && shape.stroke == .None, shape.fill == .None && shape.stroke == .Muted && shape.width == 1.0)
+            let ok = false
+            match shape.geom {
+                .Box { rect, .. } => match class {
+                    "" => ok = page && shape.fill == .Background && shape.stroke == .None && rect == scene.Rect { x: 0.0, y: 0.0, w: s.width, h: s.height },
+                    "cells" => { ok = filled; h.cells.push(Mark { at: rect, paint: shape.fill }) }
+                    "ramp" => { ok = filled; h.shades.push(Mark { at: rect, paint: shape.fill }) }
+                    "legend" => ok = lined,
+                    _ => {}
+                }
+                .Path { segs } => {
+                    let corners: Vec<(f64, f64)> = []
+                    for g in segs { match g { .Move { x, y } => corners.push((x, y)), .Line { x, y } => corners.push((x, y)), _ => {} } }
+                    ok = lined && corners.len() > 1
+                    if class == "frame" { ok = ok && segs[segs.len() - 1] == .Close && corners.len() + 1 == segs.len(); h.frames.push(move corners) }
+                    else if class == "key-tick" { ok = ok && corners.len() == 2; h.ticks.push(corners[0].0) }
+                    else { ok = false }
+                }
+                .Ellipse { .. } => {}
+            }
+            if page && class != "" { a.add(.Paint, "the drawing has no background") }
+            page = false
+            if !ok { a.add(.Paint, "a shape in \"$class\" has the fill ${shape.fill} and the edge ${shape.stroke}, or does not belong there") }
+        }
+    } }
+    h
+}
+
+/// The box round some corners.
+priv fn round_all(at: Vec<(f64, f64)>) -> scene.Rect {
+    let (x0, x1, y0, y1) = (std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for (x, y) in at { x0 = std.f64.min(x0, x); x1 = std.f64.max(x1, x); y0 = std.f64.min(y0, y); y1 = std.f64.max(y1, y) }
+    scene.Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+/// Checks that no text is on a cell, a shade or an outline.
+priv fn check_room(mut a: Auditor, h: Sheet) {
+    let areas: Vec<scene.Rect> = []
+    for f in h.frames { areas.push(round_all(f).grow(-0.5)) }
+    for m in h.shades { areas.push(m.at) }
+    for (class, w) in h.words {
+        if class == "empty" { continue }
+        for r in areas { if w.at.grow(-0.5).overlaps(r) { a.add(.Clear, "text \"${w.text}\" runs into the cells or the legend"); break } }
+    }
+}
+
+// What the rows say.
+
+/// The places along x or y: names, or times in seconds. The last can be for rows without one.
+struct Line { names: Vec<str> = [], times: Vec<i64> = [], dated: bool = false, undated: bool = false, uneven: bool = false, of: Vec<u64> = [] }
+
+fn Line.len(l: Line) -> u64 { if l.dated { l.times.len() + if l.undated { 1 } else { 0 } } else { l.names.len() } }
+
+priv const DAY: i64 = 86_400
+
+priv fn line_up(e: spec.Encoding) -> Line {
+    let (of, labels) = by_place(e)
+    match labels {
+        .Names(names) => Line { names: names.clone(), of },
+        .Dates { moments, undated } => {
+            let times: Vec<i64> = []
+            for m in moments { times.push(m.seconds) }
+            let l = Line { dated: true, undated, of }
+            if walk(times) is .Some(all) {
+                // Each row goes where its time now is.
+                for p in mut l.of { p = if p < times.len() { find_time(all, times[p]) } else { all.len() } }
+                l.times = all
+            } else { l.uneven = true; l.times = times }
+            l
+        }
+        .Numbers { .. } => Line { of },
+    }
+}
+
+priv fn find_time(sorted: Vec<i64>, t: i64) -> u64 { let (low, high) = (0u64, sorted.len()); while low < high { let mid = (low + high) / 2; if sorted[mid] < t { low = mid + 1 } else { high = mid } }; low }
+
+/// The day a time is in, and year, month and day of the month.
+priv fn day_of(t: i64) -> (i64, i64, i64) { let d = std.time.civil_from_days((t - (t % DAY + DAY) % DAY) / DAY); (d.year.to_i64(), d.month.to_i64(), d.day.to_i64()) }
+
+priv fn length_of(year: i64, month: i64) -> i64 { if month == 2 { if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 29 } else { 28 } } else if month is 4 | 6 | 9 | 11 { 30 } else { 31 } }
+
+/// The time `n` months after `t`. At the end of a month if `ends`, and otherwise on day `day`, or the last if there is none.
+priv fn months_on(t: i64, n: i64, day: i64, ends: bool) -> i64 {
+    let (y, m, _) = day_of(t)
+    let all = y * 12 + m - 1 + n
+    let (year, month) = (all / 12, all % 12 + 1)
+    let d = if ends { length_of(year, month) } else { std.num.min(day, length_of(year, month)) }
+    std.time.days_from_civil(std.time.Date { year: year.to_i32(), month: std.time.Month(month.to_u8()), day: std.time.Day(d.to_u8()) }) * DAY
+}
+
+/// Steps from the first time to the last, by the shortest time between two. None if that misses any, or takes too many steps.
+priv fn walk(times: Vec<i64>) -> Option<Vec<i64>> {
+    let n = times.len()
+    if n < 3 { return .Some(times.clone()) }
+    let (ends, same) = (true, true)
+    let day = day_of(times[0]).2
+    for t in times {
+        let (y, m, d) = day_of(t)
+        if t % DAY != 0 { ends = false; same = false }
+        if d != length_of(y, m) { ends = false }
+        if d != day { same = false }
+    }
+    let months = ends || same
+    let step = std.i64.MAX
+    for i in 1..n {
+        let (p, q) = (day_of(times[i - 1]), day_of(times[i]))
+        step = std.num.min(step, if months { (q.0 - p.0) * 12 + q.1 - p.1 } else { times[i] - times[i - 1] })
+    }
+    let out: Vec<i64> = []
+    let next: u64 = 0
+    while next < n {
+        if out.len() == std.num.max(366, 2 * n) { return .None }
+        let k = out.len().to_i64() * step
+        let t = if months { months_on(times[0], k, day, ends) } else { times[0] + k }
+        if t > times[next] { return .None }
+        if t == times[next] { next += 1 }
+        out.push(t)
+    }
+    .Some(out)
+}
+
+priv fn count_of(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// Combines the rows with the same code, and counts what the notes should say of them.
+priv fn add_up(c: spec.Chart, of: Vec<Option<u64>>, place: str, shared: str) -> (Vec<(u64, f64)>, Vec<str>) {
+    let (out, notes): (Vec<(u64, f64)>, Vec<str>) = ([], [])
+    let .Some(e) = c.other else { return (out, notes) }
+    let (empty, lost, several): (u64, u64, u64) = (0, 0, 0)
+    let counting = e.aggregate == .Some(.Count)
+    let groups = std.BTreeMap.new<u64, Vec<f64>>()
+    for i in 0..c.rows {
+        let v = if counting { 1.0 } else if e.cells[i] is .Number(n) { n } else { empty += 1; continue }
+        let .Some(code) = of[i] else { lost += 1; continue }
+        let all = groups.remove(code) ?? []
+        all.push(v)
+        groups.insert(code, move all)
+    }
+    for (code, all) in groups.entries_cloned() {
+        let sum = Exact {}
+        if all.len() > 1 { several += 1; if !counting { for v in all { sum.add(v) } } }
+        let total = if counting { all.len().to_f64() } else if all.len() == 1 { all[0] + 0.0 } else { sum.value() }
+        out.push((code, if e.aggregate == .Some(.Mean) { total / all.len().to_f64() } else { total }))
+    }
+    if empty > 0 { notes.push("${count_of(empty, "row", "rows")} without a value for ${e.field} ${if empty == 1 { "is" } else { "are" }} left out.") }
+    if lost > 0 { notes.push("${count_of(lost, "row", "rows")} without $place ${if lost == 1 { "is" } else { "are" }} left out.") }
+    if several > 0 && e.aggregate is .None { notes.push("$several of the cells ${if several == 1 { "adds" } else { "add" }} up several rows with the same $shared. Set aggregate to choose how rows combine.") }
+    (out, notes)
+}
+
+priv fn empty_note(mut h: Heat, what: str) {
+    let n = h.all - h.wants.len()
+    if n == 1 { h.notes.push("1 of the ${h.all} $what has no value, and is left empty.") }
+    if n > 1 { h.notes.push("$n of the ${h.all} $what have no value, and are left empty.") }
+}
+
+priv fn grid_wants(c: spec.Chart, x: Line, y: Line) -> Heat {
+    let of: Vec<Option<u64>> = []
+    let wide = std.num.max(x.len(), 1)
+    for i in 0..c.rows { of.push(.Some(y.of[i] * wide + x.of[i])) }
+    let (found, notes) = add_up(c, of, "a place", "x and y")
+    let h = Heat { all: x.len() * y.len(), notes }
+    for (code, value) in found { h.wants.push(Want { block: 0, column: code % wide, row: code / wide, value }) }
+    empty_note(mut h, "cells")
+    if x.uneven { h.notes.push("The dates on x are not evenly spaced, so the columns do not show how far apart they are.") }
+    if y.uneven { h.notes.push("The dates on y are not evenly spaced, so the rows do not show how far apart they are.") }
+    h
+}
+
+/// A year of a calendar with the months it shows, from 1, and the place in the week of its first day, from Monday.
+@derive(Copy)
+struct Year { year: i64, from: i64, to: i64, first: i64, origin: i64 }
+
+/// The days before a month, in a year of its own.
+priv fn before_month(year: i64, month: i64) -> i64 { let n: i64 = 0; for m in 1..month { n += length_of(year, m) }; n }
+
+/// The column and row of a day, counted from 0 in its year, if the first week of the year is column 0.
+fn Year.at(y: Year, day: i64) -> (i64, i64) { ((day + y.first) / 7, (day + y.first) % 7) }
+
+/// Year, month and day as written.
+priv fn written_day(c: spec.Cell) -> Option<(i64, i64, i64)> { if c is .Text(s) { .Some((digits_in(s, 0, 4), digits_in(s, 5, 7), digits_in(s, 8, 10))) } else { .None } }
+
+priv fn years_of(e: spec.Encoding) -> Vec<Year> {
+    let months: Vec<i64> = []
+    for cell in e.cells { if written_day(cell) is .Some((y, m, _)) { months.push(y * 12 + m - 1) } }
+    months.sort()
+    let out: Vec<Year> = []
+    if months.is_empty() { return out }
+    let (first, last) = (months[0], months[months.len() - 1])
+    for m in months {
+        let year = m / 12
+        if !out.is_empty() && out[out.len() - 1].year == year { continue }
+        // The first of January of the year 1 is a Monday, and the days of the week repeat every 400 years.
+        let past = year + 399
+        let y = Year { year, from: if year == first / 12 { first % 12 + 1 } else { 1 }, to: if year == last / 12 { last % 12 + 1 } else { 12 }, first: (past * 365 + past / 4 - past / 100 + past / 400) % 7, origin: 0 }
+        y.origin = y.at(before_month(year, y.from)).0
+        out.push(y)
+    }
+    // Two blocks without a month in common each start at the left.
+    if out.len() == 2 && out[0].from > out[1].to { return out }
+    let least: i64 = 60
+    for y in out { least = std.num.min(least, y.origin) }
+    for y in mut out { y.origin = least }
+    out
+}
+
+priv fn day_wants(c: spec.Chart, years: Vec<Year>) -> Heat {
+    let of: Vec<Option<u64>> = []
+    for cell in c.x.cells {
+        of.push(written_day(cell).map { move d => {
+            let k: u64 = 0
+            while years[k].year != d.0 { k += 1 }
+            k * 400 + (before_month(d.0, d.1) + d.2 - 1).to_u64()
+        } })
+    }
+    let (found, notes) = add_up(c, of, "a date", "day")
+    let h = Heat { notes }
+    for y in years { h.all += (before_month(y.year, y.to + 1) - before_month(y.year, y.from)).to_u64() }
+    for (code, value) in found {
+        let y = years[code / 400]
+        let (column, row) = y.at((code % 400).to_i64())
+        h.wants.push(Want { block: code / 400, column: (column - y.origin).to_u64(), row: row.to_u64(), value })
+    }
+    empty_note(mut h, "days")
+    if years.len() > 1 {
+        let skipped = years[years.len() - 1].year - years[0].year + 1 - years.len().to_i64()
+        if skipped > 0 { h.notes.push("${count_of(skipped.to_u64(), "year", "years")} without a row ${if skipped == 1 { "is" } else { "are" }} left out.") }
+    }
+    h
+}
+
+// The colours.
+
+/// What the numbers of the legend say its ends are.
+@derive(Copy)
+struct Ends2 { low: f64, high: f64 }
+
+/// Red, green and blue from 0 to 255.
+priv fn parts_of(p: scene.Paint) -> Option<(f64, f64, f64)> {
+    let .Fixed(n) = p else { return .None }
+    if n % 256 != 255 { return .None }
+    .Some(((n / 16_777_216).to_f64(), (n / 65_536 % 256).to_f64(), (n / 256 % 256).to_f64()))
+}
+
+/// How light a colour looks, from 0 to 100, as CIE L* has it.
+priv fn lightness(c: (f64, f64, f64)) -> f64 {
+    let y = 0.0
+    for (v, weight) in [(c.0, 0.2126f64), (c.1, 0.7152), (c.2, 0.0722)] {
+        let s = v / 255.0
+        y += weight * if s <= 0.04045 { s / 12.92 } else { std.f64.pow((s + 0.055) / 1.055, 2.4) }
+    }
+    if y > 0.008856 { 116.0 * std.f64.pow(y, 1.0 / 3.0) - 16.0 } else { 903.3 * y }
+}
+
+/// The value a part of the way from the low end to the high one. The ends can be further apart than any number.
+fn Ends2.value_at(e: Ends2, part: f64) -> f64 { e.low * (1.0 - part) + e.high * part }
+
+/// How far `v` is from the light end of the scale to the dark one.
+fn Ends2.depth(e: Ends2, v: f64) -> f64 {
+    if e.low < 0.0 && e.high > 0.0 { return std.f64.abs(v) / std.f64.max(std.f64.abs(e.low), e.high) }
+    let (light, dark) = if e.high <= 0.0 { (e.high, e.low) } else { (e.low, e.high) }
+    (v - light) / (dark - light)
+}
+
+/// What is wrong with the colour of `v`, if anything: it has to be 86 light at the light end and 22 at the dark one, and blue
+/// above zero and orange below.
+priv fn colour_fault(e: Ends2, v: f64, p: scene.Paint) -> Option<str> {
+    let .Some(c) = parts_of(p) else { return .Some("is $p") }
+    let depth = e.depth(v)
+    let (is, want) = (lightness(c), 86.0 - 64.0 * depth)
+    if std.f64.abs(is - want) > 0.8 { return .Some("has the lightness $is, not $want") }
+    let both = e.low < 0.0 && e.high > 0.0
+    let blue = c.2 - c.0
+    // Both sides start from the same grey.
+    let least = if both { std.f64.min(depth * 240.0, 30.0) - 1.0 } else { 30.0 }
+    let below = if both { v < 0.0 } else { e.high <= 0.0 }
+    if both && v == 0.0 && std.f64.abs(blue) > 1.0 { return .Some("is not grey") }
+    if (if below { -blue } else { blue }) < least { return .Some("has the wrong hue") }
+    .None
+}
+
+/// Checks the legend, and gives what it says about the scale.
+priv fn check_scale(mut a: Auditor, h: Sheet, want: Heat, c: spec.Chart) -> Option<Ends2> {
+    let labels = h.of("key-label")
+    if want.wants.is_empty() {
+        if !h.shades.is_empty() || !labels.is_empty() || !h.ticks.is_empty() { a.add(.Colour, "there is a scale, but no value") }
+        return .None
+    }
+    if h.shades.is_empty() || labels.len() != h.ticks.len() || labels.is_empty() { a.add(.Colour, "the legend has ${h.shades.len()} shades, ${h.ticks.len()} ticks and ${labels.len()} numbers"); return .None }
+    let (from, to) = (h.shades[0].at.x, h.shades[h.shades.len() - 1].at.right())
+    for i in 0..h.shades.len() {
+        let m = h.shades[i].at
+        if m.w < 1.0 || m.h < 6.0 || m.y != h.shades[0].at.y || m.h != h.shades[0].at.h || (i > 0 && std.f64.abs(m.x - h.shades[i - 1].at.right()) > SLACK) { a.add(.Colour, "shade $i is not in line with the others"); return .None }
+    }
+    let values: Vec<f64> = []
+    for i in 0..labels.len() {
+        let w = labels[i].clone()
+        let x = h.ticks[i]
+        let .Some(v) = read_number(w.text) else { a.add(.Axis, "\"${w.text}\" in the legend is not a number"); return .None }
+        if x < w.at.x - SLACK || x > w.at.right() + SLACK || w.at.y < h.shades[0].at.bottom() || w.at.y > h.shades[0].at.bottom() + 40.0 { a.add(.Axis, "\"${w.text}\" is not below its tick in the legend") }
+        if x < from - SLACK || x > to + SLACK { a.add(.Axis, "the tick of \"${w.text}\" is not on the scale") }
+        if i > 0 && (v <= values[i - 1] || x <= h.ticks[i - 1]) { a.add(.Axis, "\"${w.text}\" is out of order in the legend"); return .None }
+        values.push(v)
+    }
+    let (low, high) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for w in want.wants { low = std.f64.min(low, w.value); high = std.f64.max(high, w.value) }
+    let last = values.len() - 1
+    if last == 0 {
+        // One number says it all only if there is no other.
+        if values[0] != 0.0 || low != 0.0 || high != 0.0 { a.add(.Axis, "the legend has one number, but there are other values"); return .None }
+        for m in h.shades { if colour_fault(Ends2 { low: 0.0, high: 1.0 }, 0.0, m.paint) is .Some(what) { a.add(.Colour, "the only shade $what") } }
+        return .Some(Ends2 { low: 0.0, high: 1.0 })
+    }
+    let (v0, v1, x0, x1) = (values[0], values[last], h.ticks[0], h.ticks[last])
+    let line = Ends2 { low: v0, high: v1 }
+    let e = Ends2 { low: line.value_at((from - x0) / (x1 - x0)), high: line.value_at((to - x0) / (x1 - x0)) }
+    let span = e.high - e.low
+    // An end that is zero but for rounding is zero.
+    if std.f64.abs(e.low) < span * 1.0e-9 { e.low = 0.0 }
+    if std.f64.abs(e.high) < span * 1.0e-9 { e.high = 0.0 }
+    let small = std.f64.pow(10.0, std.f64.floor(std.f64.log10((v1 - v0) / last.to_f64()) + 1.0e-9) - 1.0)
+    for i in 0..=last {
+        if std.f64.abs(values[i] - line.value_at((h.ticks[i] - x0) / (x1 - x0))) > span * 1.0e-6 { a.add(.Axis, "the tick for ${values[i]} is in the wrong place in the legend") }
+        let times = values[i] / small
+        if std.f64.abs(times) < 1.0e9 && std.f64.abs(times - std.f64.round(times)) > 1.0e-4 * std.f64.max(std.f64.abs(times), 1.0) { a.add(.Axis, "${values[i]} in the legend is not a round number") }
+    }
+    if low < e.low - span * 1.0e-6 || high > e.high + span * 1.0e-6 { a.add(.Axis, "the values go from $low to $high, past the ends of the legend at ${e.low} and ${e.high}") }
+    // Values that are all the same are shown from zero.
+    if high - low <= 1.0e-9 * std.f64.max(std.f64.abs(low), std.f64.abs(high)) { low = std.f64.min(low, 0.0); high = std.f64.max(high, 0.0) }
+    if (high - low) / span < 0.3 { a.add(.Axis, "the values use only ${(high - low) / span} of the scale") }
+    for i in 0..h.shades.len() {
+        let m = h.shades[i]
+        if colour_fault(e, line.value_at((m.at.x + m.at.w / 2.0 - x0) / (x1 - x0)), m.paint) is .Some(what) { a.add(.Colour, "shade $i of the legend $what"); break }
+    }
+    let _ = c
+    .Some(e)
+}
+
+/// Checks that the legend shows what a cell without a value looks like, if there is one.
+priv fn check_empty_key(mut a: Auditor, seen: Seen, h: Sheet, any: bool) {
+    let labels = h.of("legend-label")
+    let n: u64 = if any { 1 } else { 0 }
+    if labels.len() != n || seen.swatches.len() != n { a.add(.Cells, "the legend has ${labels.len()} entries for cells without a value, not $n"); return }
+    if !any { return }
+    let w = labels[0].clone()
+    let m = seen.swatches[0].at
+    if w.text != "No value" || m.w < 7.0 || m.h < 7.0 || m.right() > w.at.x || w.at.x - m.right() > 12.0 || m.y < w.at.y - 0.5 || m.bottom() > w.at.bottom() + 0.5 { a.add(.Cells, "the legend entry for cells without a value is \"${w.text}\", ${m.w} by ${m.h} px") }
+}
+
+// The cells.
+
+/// The most that the lightness of a colour changes if its red or its blue changes by one.
+priv const ONE_STEP: f64 = 0.15
+
+/// Checks each cell against its value. `places` has the corner of each block and how far apart its cells are, and `w` and
+/// `high` the size of a cell.
+priv fn check_cells(mut a: Auditor, h: Sheet, want: Heat, places: Vec<(f64, f64, f64, f64)>, w: f64, high: f64, scale: Option<Ends2>) {
+    if h.cells.len() != want.wants.len() { a.add(.Cells, "${want.wants.len()} values but ${h.cells.len()} cells") }
+    // Where each drawn cell is. Two in one place are a fault, and so is one that is in none.
+    let drawn = std.BTreeMap.new<(u64, u64, u64), u64>()
+    for i in 0..h.cells.len() {
+        let m = h.cells[i].at
+        let hit: Option<(u64, u64, u64)> = for b in 0..places.len() {
+            let (x, y, across, down) = places[b]
+            let (c, r) = (std.f64.round((m.x - x) / across), std.f64.round((m.y - y) / down))
+            if c < 0.0 || r < 0.0 || c > 1.0e6 || r > 1.0e6 || std.f64.abs(x + c * across - m.x) > SLACK || std.f64.abs(y + r * down - m.y) > SLACK { continue }
+            if places.len() > 1 && r > 6.0 { continue }
+            break .Some((b, c.to_u64(), r.to_u64()))
+        } else { .None }
+        let .Some(at) = hit else { a.add(.Cells, "cell $i is at ${m.x}, ${m.y}, which is no place for one"); return }
+        if std.f64.abs(m.w - w) > SLACK || std.f64.abs(m.h - high) > SLACK { a.add(.Cells, "cell $i is ${m.w} by ${m.h} px, not $w by $high"); return }
+        if drawn.contains(at) { a.add(.Cells, "cell $i is drawn twice"); return }
+        drawn.insert(at, i)
+    }
+    let shown: Vec<(f64, f64, scene.Paint)> = []
+    for v in want.wants {
+        let .Some(i) = drawn.get_cloned((v.block, v.column, v.row)) else { a.add(.Cells, "the cell in column ${v.column} and row ${v.row} is missing, or is somewhere else"); return }
+        let p = h.cells[i].paint
+        if scale is .Some(e) {
+            if colour_fault(e, v.value, p) is .Some(what) { a.add(.Colour, "the cell in column ${v.column} and row ${v.row} is ${v.value}, and $what"); return }
+            if parts_of(p) is .Some(c) { shown.push((v.value, lightness(c), p)) }
+        }
+    }
+    let .Some(e) = scale else { return }
+    shown.sort_by { (p: (f64, f64, scene.Paint), q: (f64, f64, scene.Paint)) -> Ordering => by_size(p.0, q.0) }
+    for i in 1..std.num.max(shown.len(), 1) {
+        let (p, q) = (shown[i - 1], shown[i])
+        if p.0 == q.0 && p.2 != q.2 { a.add(.Order, "${p.0} has two colours"); return }
+        // Further from zero is darker, on either side of it.
+        let darker = if e.high <= 0.0 || (e.low < 0.0 && q.0 <= 0.0) { p.1 - q.1 } else if e.low >= 0.0 || p.0 >= 0.0 { q.1 - p.1 } else { 0.0 }
+        // Red, green and blue are whole numbers, so two close colours can be one apart in the one that rises.
+        if darker > ONE_STEP { a.add(.Order, "${p.0} and ${q.0} have colours in the wrong order"); return }
+    }
+}
+
+/// Checks that the cells have a fair share of the drawing, or that a note says not, and never says so wrongly.
+priv fn check_share(mut a: Auditor, high: f64, s: scene.Scene, wide: f64, any: bool, notes: Vec<str>) {
+    let cramped = any && (high < s.height * 0.25 - 0.5 || wide < s.width * 0.25 - 0.5)
+    let roomy = !any || (high > s.height * 0.25 + 0.5 && wide > s.width * 0.25 + 0.5)
+    let said = noted(notes, "leaves little room")
+    if cramped && !said { a.add(.Readable, "the cells take $high px of ${s.height}, and have $wide of ${s.width}, with no note") }
+    if roomy && said { a.add(.Readable, "a note says there is little room, but the cells take $high px of ${s.height}") }
+}
+
+/// Checks the outline and the labels of a grid. Gives its place and the size of its cells.
+priv fn check_grid(mut a: Auditor, h: Sheet, want: Heat, x: Line, y: Line, s: scene.Scene, notes: Vec<str>) -> Option<(Vec<(f64, f64, f64, f64)>, f64, f64)> {
+    let (nx, ny) = (x.len(), y.len())
+    if nx == 0 || ny == 0 {
+        if !h.frames.is_empty() || !h.of("x-label").is_empty() || !h.of("y-label").is_empty() { a.add(.Cells, "there is no place on x or y, but a frame or a label") }
+        check_share(mut a, 0.0, s, 0.0, false, notes)
+        return .None
+    }
+    if h.frames.len() != 1 || h.frames[0].len() != 4 { a.add(.Cells, "there is no frame round the cells"); return .None }
+    let f = round_all(h.frames[0])
+    for (px, py) in h.frames[0] { if (px != f.x && px != f.right()) || (py != f.y && py != f.bottom()) { a.add(.Cells, "the frame is not a rectangle"); return .None } }
+    let (left, top, wide, high) = (f.x + 0.5, f.y + 0.5, f.w - 1.0, f.h - 1.0)
+    // Whether a pixel is left free between two cells.
+    let gap = if h.cells.is_empty() { if (wide + 1.0) % nx.to_f64() == 0.0 && (high + 1.0) % ny.to_f64() == 0.0 { 1.0 } else { 0.0 } } else if std.f64.abs(h.cells[0].at.w * nx.to_f64() - wide) < SLACK && std.f64.abs(h.cells[0].at.h * ny.to_f64() - high) < SLACK && nx * ny > 1 { 0.0 } else { 1.0 }
+    let (across, down) = ((wide + gap) / nx.to_f64(), (high + gap) / ny.to_f64())
+    if nx * ny == 1 && !h.cells.is_empty() && h.cells[0].at.w == wide { gap = 0.0; across = wide; down = high }
+    let unseen = !h.cells.is_empty() && std.f64.min(written(across), written(down)) < 1.0
+    if unseen != noted(notes, "less than a pixel ${if across < 1.0 { "wide" } else { "high" }}") { a.add(.Cells, "the cells are $across by $down px, and the notes do not fit that") }
+    if gap > 0.0 && std.f64.min(across, down) < 4.0 { a.add(.Cells, "the gaps take much of the cells") }
+    check_share(mut a, down * ny.to_f64(), s, s.width - left - 12.0, true, notes)
+    check_labels(mut a, h.of("x-label"), x, left, across, "below", s, notes)
+    check_labels(mut a, h.of("y-label"), y, top, down, "on the left", s, notes)
+    for w in h.of("x-label") { if w.at.y < f.bottom() || w.at.y > f.bottom() + 30.0 { a.add(.Names, "\"${w.text}\" is not right below the cells") } }
+    for w in h.of("y-label") { if w.at.right() > f.x || w.at.right() < f.x - 12.0 { a.add(.Names, "\"${w.text}\" is not right beside the cells") } }
+    .Some(([(left, top, across, down)], across - gap, down - gap))
+}
+
+/// Checks that each label names the place it is at, and that the notes say what is lost.
+priv fn check_labels(mut a: Auditor, labels: Vec<Words>, l: Line, start: f64, part: f64, side: str, s: scene.Scene, notes: Vec<str>) {
+    let count = l.len()
+    let found: Vec<(str, u64)> = []
+    let (next, cut, numbered): (u64, u64, u64) = (0, 0, 0)
+    let far = ""
+    let tall = 0.0
+    for w in labels {
+        let upon = side == "below"
+        let (from, to) = if upon { (w.at.x, w.at.right()) } else { (w.at.y, w.at.bottom()) }
+        tall = std.f64.max(tall, if upon && !w.turned { 0.0 } else { to - from })
+        // A label near an edge of the drawing may be moved off it.
+        let moved = upon && (from < 13.0 || to > s.width - 2.1)
+        let hit = false
+        while next < count && !hit {
+            let i = next
+            next += 1
+            // There can be a pixel between two cells, so this is up to half of one off.
+            let mid = start + (i.to_f64() + 0.5) * part
+            if mid < from - SLACK || mid > to + SLACK || (!moved && std.f64.abs((from + to) / 2.0 - mid) > SLACK + 0.5) { continue }
+            if l.dated {
+                hit = if i < l.times.len() { let said = far.clone(); if read_date(w.text, mut said) == .Some(l.times[i]) { far = said; true } else { false } } else { w.text == MISSING }
+            } else {
+                let c = compare(w.text, l.names[i])
+                hit = !c.wrong
+                if hit && c.cut { cut += 1 }
+                if hit && c.numbered { numbered += 1 }
+                if hit && !(w.turned && longest_word(l.names[i]) > 24) && !c.cut && !c.numbered && plain(l.names[i]) && splits_word(spaced(w.text), spaced(l.names[i])) { a.add(.Names, "\"${w.text}\" breaks a word") }
+            }
+            if hit { found.push((look_of(w.text), i)) }
+        }
+        if !hit { a.add(.Names, "\"${w.text}\" $side is not beside what it names"); return }
+    }
+    let hidden = count - found.len()
+    let want: Vec<str> = []
+    if l.dated {
+        if found.len() < std.num.min(count, 2) { want.push("Only ${count_of(found.len(), "place", "places")} $side ${if found.len() == 1 { "has" } else { "have" }} a label, as there is no room for more. All the data is drawn.") }
+    } else {
+        if numbered > 0 { want.push("${count_of(numbered, "label", "labels")} $side ${if numbered == 1 { "is" } else { "are" }} numbered, as the names would look the same.") }
+        if cut > 0 { want.push("${count_of(cut, "label", "labels")} $side ${if cut == 1 { "was" } else { "were" }} shortened to fit.") }
+        if hidden > 0 { want.push("${count_of(hidden, "place", "places")} $side ${if hidden == 1 { "has" } else { "have" }} no label, as there is no room. All the data is drawn.") }
+        if hidden > 0 && part >= tall { a.add(.Names, "$hidden places $side have no label, though there is room") }
+        check_distinct(mut a, mut found)
+    }
+    let said: Vec<str> = []
+    for n in notes { if n.contains(" $side ") { said.push(n.clone()) } }
+    if said != want { a.add(.Names, "the notes on the labels $side are \"${std.text.join(said, " ")}\", not \"${std.text.join(want, " ")}\"") }
+}
+
+// Calendars.
+
+priv const WEEK: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+/// Whether a place is inside an outline: a line from it to the left crosses the outline an odd number of times.
+priv fn is_inside(at: Vec<(f64, f64)>, x: f64, y: f64) -> bool {
+    let inside = false
+    for i in 0..at.len() {
+        let ((x0, y0), (x1, y1)) = (at[i], at[(i + 1) % at.len()])
+        if x0 == x1 && x0 < x && (y0 > y) != (y1 > y) { inside = !inside }
+    }
+    inside
+}
+
+/// Checks the outlines and the labels of a calendar. Gives the place of each year and the size of a day.
+priv fn check_days(mut a: Auditor, h: Sheet, want: Heat, years: Vec<Year>, s: scene.Scene, notes: Vec<str>) -> Option<(Vec<(f64, f64, f64, f64)>, f64, f64)> {
+    let (names, days, months) = (h.of("year"), h.of("y-label"), h.of("month"))
+    if names.len() != years.len() { a.add(.Names, "${years.len()} years but ${names.len()} labels for them"); return .None }
+    if years.is_empty() {
+        if !h.frames.is_empty() || !days.is_empty() || !months.is_empty() { a.add(.Cells, "there is no day, but an outline or a label") }
+        check_share(mut a, 0.0, s, 0.0, false, notes)
+        return .None
+    }
+    let shown: u64 = 0
+    for y in years { shown += (y.to - y.from + 1).to_u64() }
+    // Days with a pixel between them have an outline for each month, and others one round them all.
+    let apart = h.frames.len() == shown && (shown > years.len() || (!h.cells.is_empty() && round_all(h.frames[0]).h - h.cells[0].at.w * 7.0 > 4.0) || (h.cells.is_empty() && round_all(h.frames[0]).h % 7.0 == 0.0))
+    if !apart && h.frames.len() != years.len() { a.add(.Cells, "$shown months in ${years.len()} years, but ${h.frames.len()} outlines"); return .None }
+    let gap = if apart { 1.0 } else { 0.0 }
+    let places: Vec<(f64, f64, f64, f64)> = []
+    let (next, at, label, total): (u64, u64, u64, f64) = (0, 0, 0, 0.0)
+    for k in 0..years.len() {
+        let y = years[k]
+        let runs: Vec<(i64, i64)> = []
+        if apart { for m in y.from..=y.to { runs.push((m, m)) } } else { runs.push((y.from, y.to)) }
+        let corners: Vec<(f64, f64)> = []
+        for i in 0..runs.len() { for p in h.frames[next + i] { corners.push(p) } }
+        let box = round_all(corners)
+        let side = (box.h - 1.0 + gap) / 7.0
+        // The left edge is that of the first week shown.
+        let first = y.at(before_month(y.year, y.from)).0 - y.origin
+        let (left, top) = (box.x + 0.5 - first.to_f64() * side, box.y + 0.5)
+        places.push((left, top, side, side))
+        if k > 0 && (std.f64.abs(left - places[0].0) > SLACK || std.f64.abs(side - places[0].2) > SLACK) { a.add(.Cells, "the year ${y.year} is not in line with the first") }
+        if k > 0 && top < places[k - 1].1 + 7.0 * side { a.add(.Cells, "the year ${y.year} is not below the one before it") }
+        total += 7.0 * side
+        for (m0, m1) in runs {
+            let f = h.frames[next]
+            next += 1
+            let (from, to) = (before_month(y.year, m0), before_month(y.year, m1 + 1))
+            let ((c0, _), (c1, _)) = (y.at(from), y.at(to - 1))
+            let bad = for c in c0 - 1..=c1 + 1 {
+                let wrong = for r in 0i64..7 {
+                    let day = c * 7 + r - y.first
+                    if is_inside(f, left + ((c - y.origin).to_f64() + 0.5) * side, top + (r.to_f64() + 0.5) * side) != (day >= from && day < to) { break true }
+                } else { false }
+                if wrong { break true }
+            } else { false }
+            if bad { a.add(.Cells, "the outline from month $m0 to $m1 of ${y.year} does not go round its days") }
+            // Each corner is between two days.
+            for (px, py) in f { for d in [(px - left) / side, (py - top) / side] { if std.f64.abs(d - std.f64.round(d)) * side > 1.0 { a.add(.Cells, "an outline cuts through a day"); return .None } } }
+        }
+
+        let w = names[k]
+        if w.text.trim() != "${y.year}" { a.add(.Names, "the year ${y.year} says \"${w.text}\"") }
+        if w.at.bottom() > box.y + 0.5 || w.at.bottom() < box.y - 20.0 || w.at.right() > left || w.at.right() < left - 12.0 { a.add(.Names, "the label \"${w.text}\" is not at the corner of its year") }
+        let (seen, row): (u64, i64) = (0, 0)
+        while at < days.len() && (days[at].at.y + days[at].at.h / 2.0) < top + 7.0 * side {
+            let d = days[at]
+            at += 1
+            let r = std.f64.round((d.at.y + d.at.h / 2.0 - top) / side - 0.5)
+            if r < row.to_f64() || r > 6.0 || d.text != WEEK[r.to_u64()] || std.f64.abs(top + (r + 0.5) * side - d.at.y - d.at.h / 2.0) > SLACK || d.at.right() > left || d.at.right() < left - 12.0 { a.add(.Names, "\"${d.text}\" is not beside its day of the week"); return .None }
+            row = r.to_i64() + 1
+            seen += 1
+        }
+        if seen < 2 { a.add(.Names, "the year ${y.year} has $seen days of the week") }
+        let n = y.from
+        let some = false
+        while label < months.len() && n <= y.to {
+            let w = months[label]
+            // The first column with the top row in this month.
+            let (c, r) = y.at(before_month(y.year, n))
+            let x = left + (c - y.origin + if r > 0 { 1 } else { 0 }).to_f64() * side
+            if w.text == MONTHS[(n - 1).to_u64()] && w.at.y > top - 40.0 && w.at.y < top {
+                if std.f64.abs(w.at.x - x) > SLACK || w.at.bottom() > box.y + 0.5 { a.add(.Names, "\"${w.text}\" is not above the start of its month") }
+                label += 1
+                some = some || n == y.from
+            }
+            n += 1
+        }
+        if !some { a.add(.Names, "the first month of ${y.year} has no label") }
+    }
+    if label != months.len() || at != days.len() { a.add(.Names, "some labels for months or days are in no year") }
+    check_share(mut a, total, s, s.width, true, notes)
+    let side = places[0].2
+    let _ = want
+    .Some((places, side - gap, side - gap))
+}

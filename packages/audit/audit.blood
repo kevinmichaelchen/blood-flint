@@ -50,9 +50,12 @@ pub enum Promise {
     /// Every slice or spoke is at its share of the circle, in order and without gaps or overlaps,
     /// in its legend's colour; zero and too-thin slices are noted.
     Round
+    /// Every value of a heatmap is in the cell of its own place, and nowhere else, in a colour that the legend gives for it.
+    /// All cells are the same size. Empty ones are white, and counted by a note.
+    Cells
 }
 
-pub const PROMISES: [Promise; 16] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round]
+pub const PROMISES: [Promise; 17] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round, .Cells]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -241,6 +244,11 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
         check_size(mut a, c, s, read(s), notes)
         // Its notes are compared word for word, and it checks the paint of its own marks.
         check_round(mut a, c, s, read(s), all)
+        return a.faults
+    }
+    if c.form is .Heatmap | .CalendarHeatmap {
+        check_size(mut a, c, s, read(s), notes)
+        check_heat(mut a, c, s, all)
         return a.faults
     }
     let t = table_of(c)?
