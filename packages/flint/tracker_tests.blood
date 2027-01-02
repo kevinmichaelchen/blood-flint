@@ -1,0 +1,73 @@
+/// Mistakes reported to Flint, https://github.com/microsoft/flint-chart/issues, as tests of this renderer. Each name has
+/// the number of the issue.
+namespace flint
+
+priv fn issue_spec(kind: str, encodings: str, rows: str, more: str = "") -> str {
+    "{\"data\":{\"values\":[$rows]},\"chart_spec\":{\"chartType\":\"$kind\",\"encodings\":{$encodings}}$more}"
+}
+
+priv const XY: str = "\"x\":\"x\",\"y\":\"y\""
+
+test "flint issue 172: a number that rounds up moves on to the next unit" {
+    // Just under, at and over each step from one unit to the next, as bars and as lines.
+    for power in [1000.0f64, 1.0e6, 1.0e9, 1.0e12, 1.0e15] { for part in [0.94f64, 0.9994, 0.9996, 0.99996, 0.9999999, 1.0, 1.0004, 1.06, 2.0, 4.7] { for kind in ["Bar Chart", "Line Chart"] {
+        let d = drawn(issue_spec(kind, XY, "{\"x\":\"2026-01-01\",\"y\":${power * part}},{\"x\":\"2026-02-01\",\"y\":${power * part / 3.0}}"))?
+        assert std.text.join(check(d)?, "; ") == ""
+        for label in texts(d, "y-label") {
+            for bad in ["1000k", "1,000k", "1000M", "1,000M", "1000B", "1,000B"] { assert !label.contains(bad) }
+        }
+    } } }
+}
+
+test "flint issues 187 and 207: a missing value is not a zero" {
+    let rows = "{\"x\":\"a\",\"y\":10},{\"x\":\"a\",\"y\":null},{\"x\":\"b\",\"y\":4},{\"x\":\"c\",\"y\":null}"
+    let mean = drawn(issue_spec("Bar Chart", "\"x\":\"x\",\"y\":{\"field\":\"y\",\"aggregate\":\"mean\"}", rows))?
+    let bars = audit.read(mean.scene).bars
+    // The mean of 10 and nothing is 10. A category with no value at all has no bar.
+    assert check(mean)?.is_empty() && bars.len() == 2 && std.f64.abs(bars[0].at.h / bars[1].at.h - 2.5) < 0.01
+    assert texts(mean, "x-label") == ["a", "b", "c"]
+}
+
+test "flint issues 65 and 66: a waterfall shows the names given to its fields" {
+    let d = drawn(issue_spec("Waterfall Chart", "\"x\":\"step_name\",\"y\":\"amt_usd\"", "{\"step_name\":\"a\",\"amt_usd\":5},{\"step_name\":\"b\",\"amt_usd\":-2}", ",\"field_display_names\":{\"step_name\":\"Step\",\"amt_usd\":\"Amount\"}"))?
+    assert texts(d, "x-title") == ["Step"] && texts(d, "y-title") == ["Amount"] && !to_svg(d).contains("_")
+}
+
+test "flint issues 50 and 68: nothing that is unknown passes in silence" {
+    let row = "{\"x\":\"a\",\"y\":1}"
+    for (text, name) in [
+        (issue_spec("Bar Chart", XY, row, ",\"optoins\":{}"), "optoins"),
+        (issue_spec("Bar Chart", XY, row).replace("\"encodings\"", "\"chartProperties\":{\"cornerRadius\":4},\"encodings\""), "chart_spec.chartProperties.cornerRadius"),
+        (issue_spec("Bar Chart", "$XY,\"colour\":\"x\"", row), "chart_spec.encodings.colour"),
+        (issue_spec("Bar Chart", "\"x\":\"x\",\"y\":{\"field\":\"y\",\"aggregate\":\"Average\"}", row), "Average"),
+        (issue_spec("Bar chart", XY, row), "Bar chart"),
+    ] {
+        assert if refusal(text).contains(name) { "" } else { refusal(text) } == ""
+    }
+}
+
+test "flint issues 12 and 129: no text of a spec can become markup" {
+    for evil in ["<script>alert(1)</script>", "\\\"><img src=x onerror=alert(1)>", "]]><svg onload=alert(1)>", "&lt;script&gt;", "javascript:alert(1)", "' onmouseover='alert(1)"] {
+        for kind in ["Grouped Bar Chart", "Line Chart", "Area Chart", "Lollipop Chart"] {
+            let d = drawn(issue_spec(kind, "\"x\":{\"field\":\"x\",\"title\":\"$evil\"},\"y\":{\"field\":\"y\",\"title\":\"$evil\"},\"color\":{\"field\":\"s\",\"title\":\"$evil\"}", "{\"x\":\"$evil\",\"y\":1,\"s\":\"$evil\"},{\"x\":\"b\",\"y\":2,\"s\":\"c\"}").replace("\"encodings\"", "\"title\":\"$evil\",\"encodings\""))?
+            let svg = to_svg(d)
+            for tag in ["<script", "<img", "<a ", "<svg onload", "<foreignObject", "<use", "href="] { assert !svg.contains(tag) }
+            // A quote in an attribute would end it.
+            assert !svg.contains("\" onerror") && !svg.contains("' onmouseover='alert(1)\"") 
+        }
+    }
+}
+
+test "flint issue 67: text on an axis is never under 10 px" {
+    for width in [160u64, 240, 480, 1000] {
+        let rows: Vec<str> = []
+        for i in 0..40 { rows.push("{\"x\":\"category $i\",\"y\":$i}") }
+        let d = drawn(issue_spec("Bar Chart", XY, std.text.join(rows, ",")).replace("\"encodings\"", "\"baseSize\":{\"width\":$width},\"encodings\""))?
+        for item in d.scene.items { if item is .Text(t) { assert t.font.size >= 10.0 } }
+    }
+}
+
+test "flint pull request 147: years stand side by side as years, not as amounts" {
+    let d = drawn(issue_spec("Grouped Bar Chart", "$XY,\"group\":\"g\"", "{\"x\":2023,\"g\":\"p\",\"y\":1},{\"x\":2023,\"g\":\"q\",\"y\":2},{\"x\":2024,\"g\":\"p\",\"y\":3},{\"x\":2024,\"g\":\"q\",\"y\":4}", ",\"semantic_types\":{\"x\":\"Year\",\"y\":\"Number\"}"))?
+    assert check(d)?.is_empty() && texts(d, "x-label") == ["2023", "2024"] && audit.read(d.scene).bars.len() == 4
+}

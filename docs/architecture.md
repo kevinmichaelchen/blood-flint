@@ -13,7 +13,7 @@ It is for static charts in reports, docs and CI. It is not a full Flint replacem
 | # | Goal | Done when | So far |
 |---|---|---|---|
 | 1 | **No broken charts, by exhaustive check** | Every small chart up to a stated size, and random large ones, keep every promise below, and planted bugs are caught | Done for bars, lines, areas and dots |
-| 2 | **Flint's bugs are our tests** | Every layout bug in Flint's tracker is a property our charts pass | Not started |
+| 2 | **Flint's bugs are our tests** | Every layout bug in Flint's tracker is a property our charts pass | Started: 8 issues and 3 pull requests that apply to the types here are tests in `tracker_tests.blood`. Still to do: percentages (154), ranks as bars (85), roses (49), missing cells of a heatmap (189), and the layout faults described only in pull requests |
 | 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Done for bars: the data gets 152 px of height there, and 151 in Flint |
 | 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 12 of 39. The first eight: five bar types in 123 lines together, lines in 80, scatter plots in 36, and areas in 147, well past the target |
 | 5 | **A million rows in under 100 ms** | Measured from spec to SVG | The limit is 100,000 rows |
