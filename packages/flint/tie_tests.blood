@@ -26,8 +26,9 @@ test "curves: means below zero that are nearly equal keep their order" {
 }
 
 test "curves: the notes on rows without a value are checked for bars, dots and goals as well" {
-    for name in ["Bar Chart", "Scatter Plot", "Line Chart", "Area Chart"] {
-        let d = drawn(curve_text(name, xy("1:1 2:null 3:null")))?
+    for name in ["Bar Chart", "Bullet Chart", "Scatter Plot", "Line Chart", "Area Chart"] {
+        let text = curve_text(name, xy("1:1 2:null 3:null"), if name == "Bar Chart" { ",\"semantic_types\":{\"x\":\"Name\"}" } else { "" })
+        let d = drawn(if name == "Bullet Chart" { "{\"data\":{\"values\":[{\"n\":\"a\",\"v\":1,\"w\":2},{\"n\":\"b\",\"v\":null,\"w\":2},{\"n\":\"c\",\"v\":null,\"w\":null},{\"n\":\"d\",\"v\":3,\"w\":null}]},\"chart_spec\":{\"chartType\":\"Bullet Chart\",\"encodings\":{\"y\":\"n\",\"x\":\"v\",\"goal\":\"w\"}}}" } else { text })?
         assert "$name ${faults_of(d)?}" == "$name "
         let notes: Vec<str> = []
         for n in d.notes { notes.push(n.replace("2 rows without", "1 row without")) }
