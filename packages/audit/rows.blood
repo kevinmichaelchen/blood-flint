@@ -103,44 +103,74 @@ fn check_tasks(mut a: Auditor, c: spec.Chart, t: data.Table, notes: Vec<str>) ->
     have
 }
 
-/// Whether two numbers look the same, as sums are a little off what they are on paper.
-fn is_same(a: f64, b: f64) -> bool { std.f64.abs(a - b) <= 1.0e-9 * std.f64.max(std.f64.abs(a), std.f64.abs(b)) }
-
-/// What the rows of a bullet chart say about one category.
+/// What the rows of a bullet chart say about one category. The sizes of what is added up say how far off a sum can be.
 @derive(Copy)
-struct Target { value: Option<f64> = .None, goal: Option<f64> = .None, differ: bool = false, sum: f64 = 0.0, size: f64 = 0.0 }
+struct Target { rows: u64 = 0, values: u64 = 0, value: f64 = 0.0, value_sizes: f64 = 0.0, goal: f64 = 0.0, goal_sizes: f64 = 0.0, least: f64 = std.f64.INFINITY, most: f64 = std.f64.NEG_INFINITY }
 
-/// Checks the value and the goal of each category against the rows.
-fn check_targets(mut a: Auditor, c: spec.Chart, t: data.Table, notes: Vec<str>) {
-    let .Some(goal) = c.other else { return }
-    let all: Vec<Target> = []
-    for _ in 0..t.categories.len() { all.push(Target {}) }
+/// How far off a sum of `rows` numbers can be if their sizes add up to `sizes`. A few times the bound, as it is
+/// worked out with the same rounding.
+priv fn room(rows: u64, sizes: f64) -> f64 { 4.0 * (rows + 1).to_f64() * std.f64.EPSILON * sizes }
+
+/// Equal goals count once.
+fn Target.aim(w: Target) -> Option<f64> { if w.least > w.most { .None } else if w.least == w.most { .Some(w.least) } else { .Some(w.goal) } }
+
+/// Whether the value reaches the goal. None if it is too close to tell sums apart, where either answer will do.
+fn Target.met(w: Target, goal: f64) -> Option<bool> {
+    let several = w.least != w.most
+    if (w.values > 1 || several) && std.f64.abs(w.value - goal) <= room(w.rows, w.value_sizes + w.goal_sizes) { return .None }
+    .Some(w.value >= goal)
+}
+
+/// Adds up the values and goals of each category from the rows.
+fn targets(mut a: Auditor, c: spec.Chart, t: data.Table) -> Vec<Target> {
+    let all = Vec.filled<Target>(t.categories.len(), Target {})
+    let .Some(goal) = c.other else { return all }
     let rows = finder(t.categories)
     for i in 0..c.rows {
-        let .Some(k) = rows.find(c.y.cells[i]) else { a.add(.Goals, "the category of row $i is not in the chart"); return }
-        if c.x.cells[i] is .Number(n) { all[k].value = .Some((all[k].value ?? 0.0) + n); all[k].size += std.f64.abs(n) }
+        let .Some(k) = rows.find(c.y.cells[i]) else { a.add(.Goals, "the category of row $i is not in the chart"); return all }
+        all[k].rows += 1
+        if c.x.cells[i] is .Number(n) { all[k].values += 1; all[k].value += n; all[k].value_sizes += std.f64.abs(n) }
         if goal.cells[i] is .Number(n) {
-            if all[k].goal is .Some(g) { if !is_same(g, n) { all[k].differ = true } } else { all[k].goal = .Some(n) }
-            all[k].sum += n
-            all[k].size += std.f64.abs(n)
+            all[k].goal += n
+            all[k].goal_sizes += std.f64.abs(n)
+            all[k].least = std.f64.min(all[k].least, n)
+            all[k].most = std.f64.max(all[k].most, n)
         }
     }
+    all
+}
+
+/// Checks the value and the goal of each category against the rows, each within the error of its own sum.
+fn check_targets(mut a: Auditor, c: spec.Chart, t: data.Table, notes: Vec<str>) -> Vec<Target> {
+    let all = targets(mut a, c, t)
     let have = Vec.filled<Option<f64>>(all.len(), .None)
     for v in t.values { have[v.category] = .Some(v.value) }
     let several: u64 = 0
     for k in 0..all.len() {
         let w = all[k]
-        if w.differ { several += 1 }
-        let want: Option<f64> = if w.differ { .Some(w.sum) } else { w.goal }
-        if !agree(have[k], w.value, w.size) { a.add(.Bars, "category $k has the value ${have[k]}, not ${w.value}") }
-        if !agree(t.goals[k], want, w.size) { a.add(.Goals, "category $k has the goal ${t.goals[k]}, not $want") }
+        if w.least < w.most { several += 1 }
+        let value: Option<f64> = if w.values > 0 { .Some(w.value) } else { .None }
+        if !agree(have[k], value, if w.values > 1 { room(w.rows, w.value_sizes) } else { 0.0 }) { a.add(.Bars, "category $k has the value ${have[k]}, not $value") }
+        if !agree(t.goals[k], w.aim(), if w.least != w.most { room(w.rows, w.goal_sizes) } else { 0.0 }) { a.add(.Goals, "category $k has the goal ${t.goals[k]}, not ${w.aim()}") }
     }
-    let said = for n in notes { if n.starts_with("$several goal") && n.contains("sum of different goals") { break true } } else { false }
-    if several > 0 && !said { a.add(.Goals, "$several goals are added up, with no note") }
-    if several == 0 && noted(notes, "sum of different goals") { a.add(.Goals, "a note speaks of different goals, but there are none") }
+    let said = claimed(notes, if several == 1 { " goal is the sum of different goals in the same category." } else { " goals are the sum of different goals in the same category." })
+    if several > 0 && said != .Some(several) { a.add(.Goals, "$several goals are added up, with no note") }
+    if several == 0 && (said is .Some(_) || claimed(notes, " goal is the sum of different goals in the same category.") is .Some(_)) { a.add(.Goals, "a note speaks of different goals, but there are none") }
+    all
 }
 
-/// `size` is what was added up, which says how far off the sum can be.
-priv fn agree(p: Option<f64>, q: Option<f64>, size: f64) -> bool {
-    match (p, q) { (.Some(x), .Some(y)) => std.f64.abs(x - y) <= 1.0e-9 * size, (.None, .None) => true, _ => false }
+priv fn agree(p: Option<f64>, q: Option<f64>, off: f64) -> bool {
+    match (p, q) { (.Some(x), .Some(y)) => std.f64.abs(x - y) <= off, (.None, .None) => true, _ => false }
+}
+
+/// Checks that the legend entry with the colour of each bar says what the rows say about its goal.
+fn check_verdicts(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, all: Vec<Target>) {
+    let name = if c.other is .Some(goal) && !goal.title.trim().is_empty() { goal.title.clone() } else { "goal" }
+    for i in 0..std.num.min(t.values.len(), seen.bars.len()) {
+        let w = all[t.values[i].category]
+        let key = for k in 0..std.num.min(seen.swatches.len(), seen.keys.len()) { if seen.swatches[k].paint == seen.bars[i].paint { break k } } else { a.add(.Goals, "the colour of bar $i is not in the legend"); return }
+        let words: Vec<str> = if w.aim() is .Some(g) { match w.met(g) { .Some(true) => ["Meets"], .Some(false) => ["Below"], .None => ["Meets", "Below"] } } else { ["No"] }
+        let right = for word in words { if !compare(seen.keys[key].text, "$word $name").wrong { break true } } else { false }
+        if !right { a.add(.Goals, "bar $i says \"${seen.keys[key].text}\", not \"${words[0]} $name\"") }
+    }
 }

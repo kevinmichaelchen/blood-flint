@@ -20,7 +20,7 @@ pub struct Trace { pub name: str, pub paint: scene.Paint, pub parts: Vec<Vec<(f6
 pub struct Area { pub name: str, pub paint: scene.Paint, pub parts: Vec<Vec<(f64, f64)>>, pub boxes: Vec<scene.Rect> }
 
 /// A thin line with a dot at its end. The line has no ends where the dot is at its start.
-pub struct Stick { pub from: Option<(f64, f64)> = .None, pub to: Option<(f64, f64)> = .None, pub line: scene.Paint = .None, pub dot: Option<Mark> = .None }
+pub struct Stick { pub from: Option<(f64, f64)> = .None, pub to: Option<(f64, f64)> = .None, pub line: scene.Paint = .None, pub thick: f64 = 0.0, pub dot: Option<Mark> = .None }
 
 pub struct Seen {
     pub sticks: Vec<Stick> = []
@@ -105,6 +105,7 @@ pub fn read(s: scene.Scene) -> Seen {
                             seen.sticks[n].from = .Some((x0, y0))
                             seen.sticks[n].to = .Some((x1, y1))
                             seen.sticks[n].line = shape.stroke
+                            seen.sticks[n].thick = shape.width
                         }
                         // A thinner line could be missed.
                         if open[open.len() - 1] == "line" && shape.width >= 1.5 { seen.lines[seen.lines.len() - 1].follow(segs, shape.stroke) }

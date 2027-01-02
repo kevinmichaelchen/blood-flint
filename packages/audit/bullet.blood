@@ -5,12 +5,15 @@ namespace audit
 fn check_goals(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
     let count = t.categories.len()
     let (marks, zones): (u64, u64) = (0, 0)
-    check_targets(mut a, c, t, notes)
+    let all = check_targets(mut a, c, t, notes)
+    check_verdicts(mut a, c, t, seen, all)
+    let boxes: Vec<(u64, scene.Rect)> = []
     for i in 0..count {
         let .Some(g) = t.goals[i] else { continue }
         if marks >= seen.goals.len() { a.add(.Goals, "category $i has no mark for its goal"); return }
         let m = seen.goals[marks].at
         marks += 1
+        boxes.push((i, m))
         if std.f64.abs(m.x + m.w / 2.0 - middle(seen, count, i)) > SLACK { a.add(.Goals, "the goal of $i is not beside its category") }
         if std.f64.abs(m.y + m.h / 2.0 - axis.y_of(g)) > SLACK { a.add(.Goals, "the goal of $i is at ${m.y + m.h / 2.0}, not ${axis.y_of(g)}") }
         if m.y + m.h / 2.0 < axis.top - SLACK || m.bottom() - m.h / 2.0 > axis.bottom + SLACK { a.add(.Goals, "the goal of $i leaves the plot") }
@@ -26,14 +29,13 @@ fn check_goals(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis: A
         }
     }
     if marks != seen.goals.len() || zones != seen.zones.len() { a.add(.Goals, "there are marks for goals that the data does not have") }
+    check_thickness(mut a, .Goals, "goals", boxes, false, 1.0, rows_of(seen, count), axis.zero, notes)
     // The mark is higher than the bar, so that it shows behind a longer one as well.
     let hidden: u64 = 0
     for i in 0..t.values.len() {
         let v = t.values[i]
         if i >= seen.bars.len() { return }
         let b = seen.bars[i].at
-        let want: u64 = if t.goals[v.category] is .Some(g) { if v.value < g && !is_same(v.value, g) { 1 } else { 0 } } else { 2 }
-        if v.series != want { a.add(.Goals, "value $i says the wrong thing about its goal") }
         if t.goals[v.category] is .Some(g) {
             let y = axis.y_of(g)
             if b.y > y - 2.5 && b.bottom() < y + 2.5 { hidden += 1 }

@@ -69,7 +69,7 @@ fn check_halves(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Ve
     let (_, x0, x1) = seen.grid[0]
     let boxes: Vec<(u64, scene.Rect)> = []
     for i in 0..t.values.len() { boxes.push((t.values[i].category, seen.bars[i].at)) }
-    check_thickness(mut a, .Bars, "bars", boxes, false, 1.0, rows_of(seen, count), notes)
+    check_thickness(mut a, .Bars, "bars", boxes, false, 1.0, rows_of(seen, count), axis.zero, notes)
     for i in 0..t.values.len() {
         let v = t.values[i]
         let b = seen.bars[i].at
@@ -103,29 +103,48 @@ fn lane_of(t: data.Table, slots: u64, rows: Vec<(f64, f64)>, boxes: Vec<(u64, sc
     .None
 }
 
-/// Checks that each mark shows a pixel of its thickness, which is its width here, or that a note counts those that
-/// do not. Marks come by category, and then from left to right if they are side by side. `room` is the height of a
-/// row that is enough for all it can hold.
-fn check_thickness(mut a: Auditor, by: Promise, what: str, boxes: Vec<(u64, scene.Rect)>, side: bool, room: f64, rows: Vec<(f64, f64)>, notes: Vec<str>) {
+/// What a note says after the number of marks that cannot be seen.
+priv fn unseen_words(what: str) -> str { " of the $what cannot be seen, as there is less than a pixel for each. A larger baseSize or canvasSize would help." }
+
+/// Checks the note on the marks that cannot be seen against their number.
+fn check_unseen(mut a: Auditor, by: Promise, what: str, unseen: u64, notes: Vec<str>) {
+    let said = claimed(notes, unseen_words(what))
+    if (said ?? 0) != unseen || (unseen == 0 && said is .Some(_)) { a.add(by, "$unseen of the $what cannot be seen, but the note says ${said}") }
+}
+
+/// Checks that each mark shows a whole pixel, or that a note counts those that do not. Marks come by category, and
+/// then from left to right if they are side by side, where each lies over those before it. Of two that are less than
+/// a pixel apart, the first still shows where it is longer, or on the other side of `zero`. `room` is the height of
+/// a row that is enough for all it can hold.
+fn check_thickness(mut a: Auditor, by: Promise, what: str, boxes: Vec<(u64, scene.Rect)>, side: bool, room: f64, rows: Vec<(f64, f64)>, zero: f64, notes: Vec<str>) {
     let unseen: u64 = 0
     for i in 0..boxes.len() {
         let (row, b) = boxes[i]
-        let shown = b.w
-        if side && i + 1 < boxes.len() && boxes[i + 1].0 == row { shown = std.f64.min(shown, boxes[i + 1].1.x - b.x) }
-        if written(shown) >= 1.0 { continue }
+        let shows = written(b.w) >= 1.0
+        if shows && side {
+            let (top, bottom, covered) = (zero, zero, false)
+            for j in i + 1..boxes.len() {
+                let (other, o) = boxes[j]
+                if other != row || written(o.x - b.x) >= 1.0 { break }
+                covered = true
+                top = std.f64.min(top, o.y)
+                bottom = std.f64.max(bottom, o.bottom())
+            }
+            shows = !covered || written(top - b.y) >= 1.0 || written(b.bottom() - bottom) >= 1.0
+        }
+        if shows { continue }
         unseen += 1
         if row < rows.len() && 2.0 * rows[row].1 >= room { a.add(by, "$i of the $what shows less than a pixel, though its row has room for all"); return }
     }
-    let said = for n in notes { if n.starts_with("$unseen of the $what cannot be seen") { break true } } else { false }
-    if unseen > 0 && !said { a.add(by, "$unseen of the $what are too thin to see, with no note") }
-    if unseen == 0 && noted(notes, "cannot be seen") { a.add(by, "a note says that some $what cannot be seen, but all can") }
+    check_unseen(mut a, by, what, unseen, notes)
 }
 
 /// A chart on its side without a limit grows until each mark has a pixel, up to the highest a spec can ask for.
 /// `need` is how high the rows have to be for that.
 fn check_grown(mut a: Auditor, by: Promise, c: spec.Chart, s: scene.Scene, seen: Seen, need: f64, notes: Vec<str>) {
     let (_, x0, x1) = seen.grid[0]
-    if noted(notes, "cannot be seen") && s.height + 1.0 - (x1 - x0) + need <= (c.max_height ?? spec.MAX_SIDE) { a.add(by, "marks cannot be seen in a drawing ${s.height} px high, which could be higher") }
+    let any = for what in ["bars", "dots", "goals"] { if claimed(notes, unseen_words(what)) is .Some(_) { break true } } else { false }
+    if any && s.height + 1.0 - (x1 - x0) + need <= (c.max_height ?? spec.MAX_SIDE) { a.add(by, "marks cannot be seen in a drawing ${s.height} px high, which could be higher") }
 }
 
 /// The mark of a goal has to be longer than a bar of one pixel.

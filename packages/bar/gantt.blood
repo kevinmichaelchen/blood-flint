@@ -79,13 +79,17 @@ fn draw_gantt<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) 
     let r = plot.request(c, t, "gantt", 0.0, 0.0)
     r.timeline = t.times.clone()
     r.lanes = guess
-    r.least = guess.to_f64()
+    r.least = if ends.is_empty() { 0.0 } else { guess.to_f64() }
     let p = plot.frame(r, m)
     let b = lay_out(t, p, ends)
-    // Short bars are drawn longer than they are, so they can take more lanes than the times alone. Another frame
-    // can have other places for the times, so this is tried a few times and no more.
-    for _ in 0..3 {
-        if !b.crowded || b.most.to_f64() <= r.least { break }
+    // The frame decides how long the bars are in pixels, and so how many lanes they take: more than the times alone
+    // where short bars are drawn longer than they are, and fewer where they cover each other by next to nothing.
+    // Each new frame can move the times again, so this is tried a few times, and lanes once added are kept.
+    let added = false
+    for _ in 0..4 {
+        let more = b.crowded && b.most > r.lanes
+        if ends.is_empty() || !(more || (b.most < r.lanes && !added)) { break }
+        added = added || more
         r.lanes = b.most
         r.least = b.most.to_f64()
         p = plot.frame(r, m)

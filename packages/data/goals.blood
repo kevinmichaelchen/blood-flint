@@ -5,11 +5,16 @@ pub const MET: u64 = 0
 pub const BELOW: u64 = 1
 pub const NO_GOAL: u64 = 2
 
-/// Two numbers this close, as a share of their size, are the same to a reader. Sums such as 0.1 + 0.2 are a little
-/// off what they are on paper, which must not make a goal look missed.
-priv const CLOSE: f64 = 1.0e-9
+/// What a category adds up. `sizes` is the sum of the sizes of all its numbers, which bounds how far off a sum is.
+@derive(Copy)
+priv struct Sums { rows: u64 = 0, values: u64 = 0, goal: f64 = 0.0, several: bool = false, sizes: f64 = 0.0 }
 
-priv fn room_for_error(a: f64, b: f64) -> f64 { CLOSE * std.f64.max(std.f64.abs(a), std.f64.abs(b)) }
+/// Adding up is a little off what it is on paper, as 0.1 + 0.2 is, and that must not make a goal look missed. Nothing
+/// else may pass for met, so a single value and a single goal are compared as they are.
+priv fn is_met(s: Sums, value: f64, goal: f64) -> bool {
+    if s.values == 1 && !s.several { return value >= goal }
+    value >= goal - (s.rows + 1).to_f64() * std.f64.EPSILON * s.sizes
+}
 
 /// One value and one goal for each category. The series say whether the goal is met.
 priv fn goals(c: spec.Chart) -> Table fails { spec.Error } {
@@ -20,14 +25,17 @@ priv fn goals(c: spec.Chart) -> Table fails { spec.Error } {
     // The same numbers that `group` gives the categories.
     let (of, _) = if holds_dates(c.y) { number_dates(c.y.cells, c.y.field)? } else { let (ids, names) = number_names(c.y.cells); (ids, Labels.Names(names)) }
     t.goals = Vec.filled<Option<f64>>(t.categories.len(), .None)
-    let sums = Vec.filled<f64>(t.categories.len(), 0.0)
-    let differ = Vec.filled<bool>(t.categories.len(), false)
+    let sums = Vec.filled<Sums>(t.categories.len(), Sums {})
     let lost: u64 = 0
     for i in 0..c.rows {
+        let k = of[i]
+        sums[k].rows += 1
+        if c.x.cells[i] is .Number(n) { sums[k].values += 1; sums[k].sizes += std.f64.abs(n) }
         match goal.cells[i] {
             .Number(n) => {
-                sums[of[i]] += n
-                if t.goals[of[i]] is .Some(first) { if std.f64.abs(n - first) > room_for_error(n, first) { differ[of[i]] = true } } else { t.goals[of[i]] = .Some(n + 0.0) }
+                sums[k].goal += n
+                sums[k].sizes += std.f64.abs(n)
+                if t.goals[k] is .Some(first) { if n != first { sums[k].several = true } } else { t.goals[k] = .Some(n + 0.0) }
             }
             .Missing => lost += 1,
             .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${goal.field} is not a number." },
@@ -35,12 +43,12 @@ priv fn goals(c: spec.Chart) -> Table fails { spec.Error } {
     }
     if lost > 0 { t.notes.push("${rows_are(lost)} without a value for ${goal.field} left a gap.") }
     let several: u64 = 0
-    for i in 0..differ.len() { if differ[i] { several += 1; t.goals[i] = .Some(sums[i]) } }
+    for i in 0..sums.len() { if sums[i].several { several += 1; t.goals[i] = .Some(sums[i].goal) } }
     if several > 0 { t.notes.push("$several ${if several == 1 { "goal is" } else { "goals are" }} the sum of different goals in the same category.") }
     let name = if goal.title.trim().is_empty() { "goal" } else { goal.title }
     t.series = ["Meets $name", "Below $name"]
     for v in mut t.values {
-        v.series = if t.goals[v.category] is .Some(at) { if v.value >= at - room_for_error(v.value, at) { MET } else { BELOW } } else { NO_GOAL }
+        v.series = if t.goals[v.category] is .Some(at) { if is_met(sums[v.category], v.value, at) { MET } else { BELOW } } else { NO_GOAL }
         if v.series == NO_GOAL && t.series.len() == 2 { t.series.push("No $name") }
     }
     t

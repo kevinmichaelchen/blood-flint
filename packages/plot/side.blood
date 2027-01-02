@@ -177,7 +177,8 @@ priv fn foot_gap(k: Look, part: f64) -> f64 { std.f64.max(k.gap, (k.line() - par
 priv fn side_height(r: Request, k: Look, rest: f64, want: f64) -> f64 {
     let least = std.f64.max(goal(r) - rest, std.f64.min(r.height * 0.55, cap(r) - rest))
     let h = std.f64.max(std.f64.clamp(want, least, std.f64.max(cap(r) - rest, least)), LEAST)
-    // Bars that cannot be seen are worse than a high drawing, but only if a height helps that a spec could ask for.
+    // Marks that cannot be seen are worse than a high drawing, but only if the height that helps is one that a spec
+    // could ask for. That limits what is added here. A higher baseSize, which the spec asked for, stays as it is.
     let need = needed(r)
     if std.f64.ceil(need + rest - k.gap + foot_gap(k, r.least)) <= (r.max_height ?? spec.MAX_SIDE) { std.f64.max(h, need) } else { h }
 }

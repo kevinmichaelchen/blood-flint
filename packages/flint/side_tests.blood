@@ -469,7 +469,7 @@ test "any sideways chart passes the checks" (seed: u64, mut random: std.Tape) {
         for _ in 0..random.pick(25) + 1 { names.push(random_label(mut random)) }
         let keys: Vec<str> = []
         for _ in 0..random.pick(if kind == "Pyramid Chart" { 2 } else { 12 }) + 1 { keys.push(random_label(mut random)) }
-        let size = std.f64.pow(10.0, if random.pick(4) == 0 { random.pick(500).to_f64() - 305.0 } else { random.pick(24).to_f64() - 12.0 })
+        let size = std.f64.pow(10.0, if random.pick(4) == 0 { random.pick(390).to_f64() - 195.0 } else { random.pick(24).to_f64() - 12.0 })
         let low = if kind == "Pyramid Chart" { 0.0 } else { [0.0f64, 1000.0, 2000.0][random.pick(3)] }
         let rows: Vec<str> = []
         for _ in 0..random.pick(120) {
@@ -536,23 +536,20 @@ priv fn of_size(form: spec.Form, a: f64, b: f64, width: f64) -> spec.Chart {
     }
 }
 
-test "sideways types: numbers of any size have an axis, whichever way it runs" {
+test "sideways types: numbers of any size a spec can hold have an axis, whichever way it runs" {
     let t = tally()
-    for power in -324i64..=199 { for form in [spec.Form.Bar, .GroupedBar, .StackedBar, .Waterfall, .Histogram, .Line, .Area, .Scatter, .Lollipop, .Pyramid, .Gantt, .Bullet] { for (a, b) in [(0.0f64, 1.0f64), (1.0, 7.0), (-3.0, 2.0), (1000.0, 1001.0)] {
-        // So near to the smallest number, a part of one cannot be written down: bins get uneven edges, and the
-        // checks cannot tell how thick an area is between two values.
-        if power < -318 && form is .Histogram | .Area { continue }
-        let size = if power == -324 { 5.0e-324f64 } else { std.num.parse_f64("1e$power") ?? 0.0 }
-        t.try_chart(of_size(form, a * size, b * size, if power % 2 == 0 { 400.0 } else { 200.0 }))?
-    } } }
-    assert t.broken(25_000) == ""
-    for text in ["5e-324", "1e-310"] {
-        let d = drawn(side_spec("Gantt Chart", "\"x\":\"v\",\"x2\":\"b\",\"y\":\"n\"", "{\"n\":\"A\",\"v\":0,\"b\":$text}"))?
-        let labels = texts(d, "x-label")
-        assert check(d)?.is_empty() && labels[0] == "0" && labels[labels.len() - 1].replace(".0", "") == text.replace("-", "−")
-    }
-    let d = drawn(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":\"A\",\"v\":1e-201}"))?
-    assert check(d)?.is_empty() && texts(d, "x-label")[0] == "0" && texts(d, "x-label").len() > 2 && (d.scene.descr ?? "").contains("from 0 to 1e−201")
+    for power in -200i64..=200 { for form in [spec.Form.Bar, .GroupedBar, .StackedBar, .Waterfall, .Histogram, .Line, .Area, .Scatter, .Lollipop, .Pyramid, .Gantt, .Bullet] {
+        for (a, b) in [(0.0f64, 1.0f64), (-1.0, 1.0), (1.0, 7.0), (-3.0, 2.0), (1000.0, 1001.0), (0.3, 1.0), (1.0, 1.0000001)] {
+            let size = std.num.parse_f64("1e$power") ?? 0.0
+            let fits = for v in [a * size, b * size] { if v != 0.0 && (std.f64.abs(v) < spec.MIN_VALUE || std.f64.abs(v) > spec.MAX_VALUE) { break false } } else { true }
+            if fits { t.try_chart(of_size(form, a * size, b * size, if power % 2 == 0 { 400.0 } else { 200.0 }))? }
+        }
+        // From one end of the range to the other.
+        if power == 0 { t.try_chart(of_size(form, spec.MIN_VALUE, spec.MAX_VALUE, 400.0))?; t.try_chart(of_size(form, -spec.MAX_VALUE, spec.MAX_VALUE, 400.0))? }
+    } }
+    assert t.broken(33_000) == ""
+    let d = drawn(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":\"A\",\"v\":1e-200}"))?
+    assert check(d)?.is_empty() && texts(d, "x-label")[0] == "0" && texts(d, "x-label").len() > 2 && (d.scene.descr ?? "").contains("from 0 to 1e−200")
 }
 
 test "sideways types: no text of a spec is written once for every mark" {
@@ -700,4 +697,120 @@ test "sideways frame: the longest dates leave room for the numbers in the narrow
         t.try_chart(c)?
     } } } } }
     assert t.broken(1_400) == ""
+}
+
+test "sideways types: met means met, but for the rounding of sums" {
+    for (rows, verdict) in [
+        ("{\"n\":\"A\",\"a\":999999999500,\"b\":1e12}", 1u64), ("{\"n\":\"A\",\"a\":9.99999999,\"b\":10}", 1), ("{\"n\":\"A\",\"a\":-0.1,\"b\":0},{\"n\":\"A\",\"a\":-0.2,\"b\":0},{\"n\":\"A\",\"a\":0.3,\"b\":0}", 0), ("{\"n\":\"A\",\"a\":0.29999999999999998,\"b\":0.30000000000000004}", 1), ("{\"n\":\"A\",\"a\":0.1,\"b\":0.3},{\"n\":\"A\",\"a\":0.2,\"b\":0.3}", 0), ("{\"n\":\"A\",\"a\":10,\"b\":10}", 0),
+        // Out by more than adding up three numbers can explain.
+        ("{\"n\":\"A\",\"a\":1,\"b\":3},{\"n\":\"A\",\"a\":1.99999999999,\"b\":null}", 1),
+    ] {
+        let d = drawn(side_spec("Bullet Chart", TARGETS, rows))?
+        let seen = audit.read(d.scene)
+        assert if check(d)?.is_empty() && seen.bars[0].paint == seen.swatches[verdict].paint { "" } else { "$rows ${check(d)?}" } == ""
+    }
+}
+
+test "sideways types: the order of the rows does not change a goal" {
+    let drawings: Vec<str> = []
+    for (a, b, c) in [(0u64, 1u64, 2u64), (2, 1, 0), (1, 0, 2), (1, 2, 0)] {
+        let rows = ""
+        for k in [a, b, c] { rows.push("${if rows.is_empty() { "" } else { "," }}{\"n\":\"A\",\"a\":5,\"b\":${1_000_000_000 + k}}") }
+        let d = drawn(side_spec("Bullet Chart", TARGETS, rows))?
+        assert check(d)?.is_empty() && d.notes.contains("1 goal is the sum of different goals in the same category.")
+        drawings.push(to_svg(d))
+    }
+    for d in drawings { assert d == drawings[0] }
+}
+
+test "sideways types: the marks of goals have a pixel, or a note counts them" {
+    let rows = ""
+    for i in 0..100 { rows.push("${if i > 0 { "," } else { "" }}{\"n\":\"c$i\",\"a\":null,\"b\":5}") }
+    let d = drawn(side_spec("Bullet Chart", TARGETS, rows, ",\"canvasSize\":{\"height\":160}"))?
+    let note = "100 of the goals cannot be seen, as there is less than a pixel for each. A larger baseSize or canvasSize would help."
+    assert check(d)?.is_empty() && d.notes.contains(note)
+    let others: Vec<str> = []
+    for n in d.notes { if n != note { others.push(n.clone()) } }
+    assert caught(d, d.scene, others, .Goals)?
+    // Without a limit there is room for all. A mark of no height is then a fault.
+    let free = drawn(side_spec("Bullet Chart", TARGETS, rows))?
+    assert check(free)?.is_empty() && !free.notes.contains(note)
+    for flat in [false, true] {
+        let s = scene.Scene { kind: free.scene.kind.clone(), width: free.scene.width, height: free.scene.height }
+        let inside = false
+        for item in free.scene.items {
+            if item is .Open(g) { inside = g.class == "goal" }
+            if inside && item is .Shape(shape) && shape.geom is .Box { rect, .. } {
+                let thin = if flat { scene.Rect { x: rect.x, y: rect.y + rect.h / 2.0, w: rect.w, h: 0.0 } } else { scene.Rect { x: rect.x + rect.w / 2.0, y: rect.y, w: 0.0, h: rect.h } }
+                s.shape(scene.Shape { geom: .Box { rect: thin, radius: 0.0 }, fill: shape.fill })
+            } else { s.items.push(item.clone()) }
+        }
+        assert caught(free, s, free.notes, .Goals)?
+    }
+}
+
+test "sideways types: the line of a stick has a pixel" {
+    let d = drawn(side_spec("Lollipop Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":\"a\",\"v\":5}"))?
+    let s = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height }
+    let inside = false
+    for item in d.scene.items {
+        if item is .Open(g) { inside = g.class == "stick" }
+        if inside && item is .Shape(shape) && shape.geom is .Path { .. } { s.shape(scene.Shape { geom: shape.geom.clone(), stroke: shape.stroke, width: 0.4 }) } else { s.items.push(item.clone()) }
+    }
+    assert check(d)?.is_empty() && caught(d, s, d.notes, .Sticks)?
+}
+
+test "sideways types: marks on both sides of zero do not hide each other" {
+    for kind in ["Grouped Bar Chart", "Lollipop Chart"] { for (x, y, hidden) in [(5i64, -5i64, 0u64), (-5, 5, 0), (5, 5, 55), (2, 5, 55), (5, 2, 0), (0, 5, 0)] {
+        let count = hidden
+        // Half of a dot of one pixel is not enough to see it by, where a bar at zero reaches a pixel to each side.
+        if kind == "Lollipop Chart" && x == 0 { count = 55 }
+        let rows = ""
+        // Sixty series, and two of them that are next to each other in each category.
+        for i in 0..55 { rows.push("${if i > 0 { "," } else { "" }}{\"n\":\"c$i\",\"s\":\"X\",\"v\":$x},{\"n\":\"c$i\",\"s\":\"Y\",\"v\":$y}") }
+        for i in 0..58 { rows.push(",{\"n\":\"c0\",\"s\":\"s$i\",\"v\":null}") }
+        let d = drawn(side_spec(kind, "\"x\":\"v\",\"y\":\"n\",\"${if kind == "Lollipop Chart" { "color" } else { "group" }}\":\"s\"", rows, ",\"canvasSize\":{\"height\":320}"))?
+        let said = for n in d.notes { if n.contains("cannot be seen") { break n.clone() } } else { "" }
+        let want = if count == 0 { "" } else { "$count of the ${if kind == "Lollipop Chart" { "dots" } else { "bars" }} cannot be seen, as there is less than a pixel for each. A larger baseSize or canvasSize would help." }
+        assert "$kind $x $y ${check(d)?} $said" == "$kind $x $y [] $want"
+    } }
+}
+
+test "sideways types: the name of a field is not taken for a note" {
+    for name in ["cannot be seen", "1 of the bars cannot be seen, as there is less than a pixel for each. A larger baseSize or canvasSize would help.", "1 goal is the sum of different goals in the same category."] {
+        let rows = TARGETED.replace("\"b\"", "\"$name\"")
+        let d = drawn(side_spec("Bullet Chart", TARGETS.replace("\"b\"", "\"$name\""), rows))?
+        assert "${check(d)?}" == "[]"
+    }
+    // Nor does one stand in for a note that is missing.
+    let rows = ""
+    for i in 0..300 { rows.push("${if i > 0 { "," } else { "" }}{\"n\":\"c$i\",\"leaves little room, 300 categories have no label\":${if i == 0 { "null" } else { "1" }}}") }
+    let d = drawn(side_spec("Bar Chart", "\"x\":{\"field\":\"leaves little room, 300 categories have no label\",\"type\":\"quantitative\"},\"y\":\"n\"", rows, ",\"canvasSize\":{\"height\":160}"))?
+    let notes: Vec<str> = []
+    for n in d.notes { if n.contains("without a value") { notes.push(n.clone()) } }
+    assert check(d)?.is_empty() && notes.len() == 1 && caught(d, d.scene, notes, .Names)?
+}
+priv const TARGETED: str = "{\"n\":\"A\",\"a\":4,\"b\":null},{\"n\":\"B\",\"a\":3,\"b\":12}"
+
+test "sideways types: a drawing is no higher than its marks need" {
+    let rows = ""
+    for i in 0..2000 { rows.push("${if i > 0 { "," } else { "" }}{\"n\":\"c$i\",\"a\":null,\"b\":null,\"v\":null,\"s\":\"s\"}") }
+    for (kind, way) in [("Bullet Chart", TARGETS), ("Gantt Chart", TASKS), ("Bar Chart", "\"x\":\"v\",\"y\":\"n\""), ("Lollipop Chart", "\"x\":\"v\",\"y\":\"n\"")] {
+        let d = drawn(side_spec(kind, way, rows))?
+        assert if check(d)?.is_empty() && d.scene.height <= 490.0 { "" } else { "$kind ${d.scene.height}" } == ""
+    }
+}
+
+test "sideways types: tasks that cover each other by next to nothing take no more room" {
+    // Bars that cover each other by next to nothing share their lanes, as those do that only touch.
+    let heights: Vec<f64> = []
+    for end in ["500", "500.0000001"] {
+        let bars = ""
+        for i in 0..10 { bars.push("${if i > 0 { "," } else { "" }}{\"n\":\"A\",\"a\":0,\"b\":$end},{\"n\":\"A\",\"a\":500,\"b\":1000}") }
+        for i in 0..5 { bars.push(",{\"n\":\"t$i\",\"a\":0,\"b\":9}") }
+        let d = drawn(side_spec("Gantt Chart", TASKS, bars))?
+        assert check(d)?.is_empty()
+        heights.push(d.scene.height)
+    }
+    assert heights[0] == heights[1]
 }
