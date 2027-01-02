@@ -29,11 +29,11 @@ fn stops_of(runs: Vec<Vec<u64>>, l: Trace) -> Vec<Stop> {
 /// In hundredths of a pixel, which is all that the SVG writes.
 priv fn is_by(a: f64, b: f64) -> bool { std.f64.abs(std.f64.round(a * 100.0) - std.f64.round(b * 100.0)) <= 50.0 }
 
-/// Whether a stop looks the same in both, and all that it is joined to is joined there too.
+/// Whether a stop looks the same in both, and is joined to the one before it there too.
 priv fn Stop.is_under(s: Stop, over: Stop) -> bool {
     let alone = s.before == .None && s.after == .None
     s.place == over.place && is_by(s.x, over.x) && is_by(s.top, over.top) && is_by(s.bottom, over.bottom)
-        && if alone { over.before == .None && over.after == .None } else { (s.before == .None || s.before == over.before) && (s.after == .None || s.after == over.after) }
+        && if alone { over.before == .None && over.after == .None } else { s.before == .None || s.before == over.before }
 }
 
 /// How many have all their stops in a row in one that comes later. If `whole`, that one has no more.

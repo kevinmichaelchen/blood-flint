@@ -39,7 +39,6 @@ MUTANTS = [
     ('cover.blood', ' && is_by(s.bottom, over.bottom)', ''),
     ('cover.blood', 'is_by(s.x, over.x) && ', ''),
     ('cover.blood', 'if alone { over.before == .None && over.after == .None }', 'if alone { true }'),
-    ('cover.blood', '(s.after == .None || s.after == over.after)', 'true'),
     ('cover.blood', '(whole && mine.len() != over.len())', 'false'),
     ('areas.blood', 'if is_unseen(seen_px(shape)) { thin += 1 }', ''),
     ('curves.blood', 'if is_unseen(seen_px(shape)) { thin += 1 }', ''),

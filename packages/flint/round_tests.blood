@@ -1265,6 +1265,8 @@ test "round: empty charts still show the legend title" {
         let d = layout(empty_json(form), .None, scene.TableMeasure {})?
         assert check(d)?.is_empty()
         assert scene_texts(d.scene, "legend-title") == ["Foo"]
+        let e = layout(empty_json(form).replace("Foo", "W".repeat(65)), .None, scene.TableMeasure {})?
+        assert check(e)?.is_empty() && note_has(e.notes, "The legend title was shortened to fit.")
     }
 }
 

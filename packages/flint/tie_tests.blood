@@ -50,8 +50,9 @@ test "curves: a line is hidden by one that runs along it from its first point to
         ("Line Chart", "0:1:a 1:2:a 0:3:b 1:4:b 10000:1:c", ""), ("Line Chart", "0:1:a 1:2:a 0:2:b 1:3:b 10000:1:c", ""), ("Bump Chart", "0:1:a 1:2:a 0:3:b 1:4:b 10000:1:c", ""),
         // Both ends of a band have to be the same, and it may go on.
         ("Range Area Chart", "0:1:a:2 1:1:a:2 0:1:b:2 1:1:b:2 2:1:b:5", "1 band lies"), ("Range Area Chart", "0:1:a:2 1:1:a:2 0:1:b:2 1:1:b:3", ""), ("Range Area Chart", "0:1:a:2 1:1:a:2 0:1:b:2 1:0:b:2", ""), ("Range Area Chart", "0:1:a:2 0:1:b:2 1:1:b:2", ""), ("Range Area Chart", "0:1:a:2 0:1:b:2 1:null:b:1 2:1:b:2", "1 band lies"),
+        ("Range Area Chart", "0:1:a:2 1:1:a:2 1.5:null:a:2 2:1:a:2 3:1:a:2 0:1:b:2 1:1:b:2 2:1:b:2 3:1:b:2", "1 band lies"), ("Range Area Chart", "0:1:a:2 1:1:a:2 2:1:a:2 3:1:a:2 0:1:b:2 1:1:b:2 1.5:null:b:2 2:1:b:2 3:1:b:2", ""),
         // Curves that run over the whole axis, or have their own, have to be the same from end to end.
-        ("ECDF Plot", "1:0:a 2:0:a 1:0:b 2:0:b 2:0:b 1:0:b", "1 line lies"), ("ECDF Plot", "1:0:a 2:0:a 0:0:b 1:0:b 2:0:b", ""), ("ECDF Plot", "2:0:a 1:0:b 2:0:b", ""),
+        ("ECDF Plot", "1:0:a 2:0:a 1:0:b 2:0:b 2:0:b 1:0:b", "1 line lies"), ("ECDF Plot", "1:0:a 2:0:a 0:0:b 1:0:b 2:0:b", ""), ("ECDF Plot", "2:0:a 1:0:b 2:0:b", ""), ("ECDF Plot", "1:0:a 2:0:a 0:0:b 1:0:b 2:0:b 2:0:b", ""),
         ("Density Plot", "1:0:a 2:0:a 1:0:b 2:0:b", "1 line lies"), ("Density Plot", "1:0:a 2:0:a 11:0:b 12:0:b", ""),
     ] {
         let d = drawn(curve_text(name, xy(rows)))?
