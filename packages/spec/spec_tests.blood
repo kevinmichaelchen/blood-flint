@@ -44,6 +44,8 @@ test "faults say what to change" {
     assert fault(with().replace("\"field\":\"v\"", "\"field\":\"w\"")).contains("No row has the field \"w\"")
     assert fault(with(rows: "[{\"d\":\"2026-01-01\",\"v\":[1],\"g\":\"a\"}]")) == "Row 1: v must be a single value."
     assert fault(with(rows: "[{\"d\":\"2026-01-01\",\"v\":1e999,\"g\":\"a\"}]")) == "Row 1: v is too large to draw."
+    for small in ["1e-201", "-5e-324", "9.99e-201", "1e-400"] { assert fault(with(rows: "[{\"d\":\"2026-01-01\",\"v\":$small,\"g\":\"a\"}]")) == "Row 1: v is $small, which is too small to draw." }
+    for fine in ["0", "-0.0", "0e5", "1e-200", "-1e200"] { assert fault(with(rows: "[{\"d\":\"2026-01-01\",\"v\":$fine,\"g\":\"a\"}]")) == "" }
     assert fault(with(rows: "[3]")) == "Row 1 of data.values must be an object."
     assert fault(with(chart: ",\"baseSize\":{\"width\":1e9}")).contains("baseSize.width must be a number from 160 to 4000")
 }

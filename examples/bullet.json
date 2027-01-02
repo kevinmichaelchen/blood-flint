@@ -1,0 +1,17 @@
+{
+  "data": {
+    "values": [
+      { "region": "North", "sales": 412, "target": 400 },
+      { "region": "South", "sales": 268, "target": 350 },
+      { "region": "East", "sales": 175, "target": 160 },
+      { "region": "West", "sales": 96, "target": 210 },
+      { "region": "Online", "sales": 330 }
+    ]
+  },
+  "semantic_types": { "region": "Category", "sales": "Amount", "target": "Amount" },
+  "chart_spec": {
+    "chartType": "Bullet Chart",
+    "title": "Sales against target",
+    "encodings": { "y": "region", "x": "sales", "goal": "target" }
+  }
+}

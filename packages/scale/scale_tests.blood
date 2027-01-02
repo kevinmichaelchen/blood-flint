@@ -117,3 +117,51 @@ test "a single number is written with the digits it needs" {
     assert short_number(0.1 + 0.2) == "0.3" && short_number(-41.0) == "−41" && short_number(3.0e-20) == "3e−20"
     assert short_number(1234.5) == "1,234.5" && short_number(0.0) == "0"
 }
+
+priv fn unless(ok: bool, note: str) -> str { if ok { "" } else { note.clone() } }
+
+/// Every power of ten that a number can hold, from the smallest number to the largest.
+priv fn powers() -> Vec<f64> {
+    let out = [5.0e-324f64]
+    for e in -323i64..=308 { out.push(std.num.parse_f64("1e$e") ?? 0.0) }
+    out.push(std.f64.MAX)
+    out
+}
+
+test "an axis can be made for any size, from any start" {
+    for size in powers() { for start in [0.0f64, -0.3, -1.0, 1.0, 7.0, 1.0e6] { for n in [1u64, 2, 5, 12] {
+        let lo = std.f64.clamp(size * start, -std.f64.MAX, std.f64.MAX)
+        let hi = std.f64.min(lo + size, std.f64.MAX)
+        let s = linear(lo, hi, n)
+        let note = "$size from $start in $n: ${s.ticks}"
+        assert unless(s.low <= lo + size * 1.0e-6 && s.high >= hi - size * 1.0e-6, note) == ""
+        assert unless(s.ticks.len() >= 2 && s.ticks.len() <= n + 3, note) == ""
+        for i in 0..s.ticks.len() {
+            assert unless(s.place(s.ticks[i]) >= -1.0e-9 && s.place(s.ticks[i]) <= 1.0 + 1.0e-9, note) == ""
+            if i > 0 { assert unless(s.ticks[i] > s.ticks[i - 1] && s.labels[i] != s.labels[i - 1], note) == "" }
+            // The label says where the tick is.
+            let said = std.num.parse_f64(s.labels[i].replace(",", "").replace("−", "-").replace("M", "e6").replace("B", "e9").replace("T", "e12")) ?? 0.5e300
+            assert unless(std.f64.abs(s.place(said) - s.place(s.ticks[i])) < 1.0e-5, "$note ${s.labels}") == ""
+        }
+    } } }
+}
+
+test "ticks along numbers can be made for any size, from any start" {
+    for size in powers() { for start in [0.0f64, -0.3, -1.0, 1.0, 7.0, 1.0e6] { for n in [2u64, 5, 12] {
+        let lo = std.f64.clamp(size * start, -std.f64.MAX, std.f64.MAX)
+        let hi = std.f64.min(lo + size, std.f64.MAX)
+        let along = Along { first: lo, last: hi, start: 0.0, width: 1.0 }
+        for ticks in number_ticks(lo, hi, n) {
+            assert unless(ticks.len() >= 2 && ticks.len() <= n, "$size from $start in $n") == ""
+            for (v, _) in ticks { assert unless(along.place(v) >= -1.0e-6 && along.place(v) <= 1.0 + 1.0e-6, "$size from $start in $n") == "" }
+        }
+        assert lo == hi || (along.place(lo) == 0.0 && along.place(hi) == 1.0)
+        assert short_number(hi).len() < 30
+    } } }
+    assert short_number(5.0e-324) == "5e−324" && short_number(1.0e-310) == "1e−310" && short_number(1.0e308) == "1e308"
+}
+
+test "a value of any size gets an axis of its own" {
+    assert linear(0.0, 1.0e-201, 1).labels == ["0", "1e−201"]
+    assert linear(0.0, 5.0e-324, 5).labels == ["0", "5e−324"]
+}

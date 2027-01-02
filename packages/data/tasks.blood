@@ -1,0 +1,78 @@
+/// The table of a Gantt chart.
+namespace data
+
+priv fn holds_dates(e: spec.Encoding) -> bool { e.kind == .Some(.Date) || (e.kind is .None && all_dates(e.cells)) }
+
+/// Where each row is along the axis, and the smallest part of a date that any of them names. Numbers have none.
+priv fn read_ends(e: spec.Encoding, dated: bool) -> (Vec<Option<f64>>, Unit) fails { spec.Error } {
+    let (ids, l) = if dated { number_dates(e.cells, e.field)? } else { number_numbers(e.cells, e.field)? }
+    let out: Vec<Option<f64>> = []
+    for i in ids { out.push(if i < l.placed() { .Some(l.position(i)) } else { .None }) }
+    (out, if l is .Dates { moments, .. } && !moments.is_empty() { moments[0].unit } else { .Year })
+}
+
+/// Each row with a start and an end is a value, which holds its end. Tasks come in the order they start, and
+/// those with neither come last.
+priv fn tasks(c: spec.Chart) -> Table fails { spec.Error } {
+    let .Some(x2) = c.other else { fail .Invalid { message: "A Gantt Chart needs the channel x2." } }
+    if c.y.kind == .Some(.Measure) { fail .Unsupported { names: ["a Gantt chart with a number on y (chart_spec.encodings.y must name the tasks)"] } }
+    // Tasks go by when they start, so a name that is a date would not be in its place.
+    if c.y.kind == .Some(.Date) { fail .Unsupported { names: ["a Gantt chart with dates on y (chart_spec.encodings.y.type temporal, or a semantic type for dates; y must name the tasks)"] } }
+    for (e, name) in [(c.x.kind, "x"), (x2.kind, "x2")] {
+        if e == .Some(.Name) { fail .Unsupported { names: ["a category on $name of a Gantt chart (chart_spec.encodings.$name must hold dates or numbers)"] } }
+    }
+    let dated = holds_dates(c.x) || holds_dates(x2)
+    if dated && (c.x.kind == .Some(.Measure) || x2.kind == .Some(.Measure)) { fail .Invalid { message: "${c.x.field} and ${x2.field} must both hold dates, or both numbers." } }
+    let (starts, u) = read_ends(c.x, dated)?
+    let (ends, w) = read_ends(x2, dated)?
+    let (of, names) = number_names(c.y.cells)
+    let series: Vec<str> = []
+    let group = Vec.filled<u64>(c.rows, 0)
+    if c.group is .Some(g) {
+        let (ids, found) = number_names(g.cells)
+        group = ids
+        series = found
+    }
+
+    let (lost, back): (u64, u64) = (0, 0)
+    let bars: Vec<(u64, f64, f64, u64)> = []
+    let first = Vec.filled<f64>(names.len(), std.f64.INFINITY)
+    for i in 0..c.rows {
+        let (.Some(a), .Some(b)) = (starts[i], ends[i]) else { lost += 1; continue }
+        if b < a { back += 1 }
+        bars.push((of[i], std.f64.min(a, b), std.f64.max(a, b), group[i]))
+        first[of[i]] = std.f64.min(first[of[i]], std.f64.min(a, b))
+    }
+    let order: Vec<u64> = []
+    for i in 0..names.len() { order.push(i) }
+    order.sort_by { (p: u64, q: u64) -> Ordering => by_size(first[p], first[q]) }
+    let rank = Vec.filled<u64>(names.len(), 0)
+    let sorted: Vec<str> = []
+    for k in 0..order.len() { rank[order[k]] = k; sorted.push(names[order[k]].clone()) }
+    bars.sort_by { (p: (u64, f64, f64, u64), q: (u64, f64, f64, u64)) -> Ordering =>
+        if p.0 != q.0 { rank[p.0].cmp(rank[q.0]) } else if p.1 != q.1 { by_size(p.1, q.1) } else { by_size(p.2, q.2) }
+    }
+
+    let t = Table { categories: .Names(sorted), series, values: [], gaps: [], notes: [], sideways: true }
+    let places: Vec<f64> = []
+    for (task, a, b, s) in bars {
+        t.values.push(Value { category: rank[task], series: s, value: b })
+        t.starts.push(a)
+        places.push(a)
+        places.push(b)
+    }
+    places.sort_by { (p: f64, q: f64) -> Ordering => by_size(p, q) }
+    let n: u64 = 0
+    for i in 0..places.len() { if i == 0 || places[i] != places[i - 1] { places[n] = places[i]; n += 1 } }
+    places.truncate(n)
+    t.times = .Some(if dated {
+        let moments: Vec<Moment> = []
+        for p in places { moments.push(Moment { seconds: p.to_i64(), unit: if u > w { u } else { w } }) }
+        Labels.Dates { moments, undated: false }
+    } else { Labels.Numbers { values: places, missing: false } })
+    if lost > 0 { t.notes.push("${rows_are(lost)} without a start or an end ${if lost == 1 { "is" } else { "are" }} left out.") }
+    if back > 0 { t.notes.push("${rows_are(back)} ${if back == 1 { "ends before it starts, and is" } else { "end before they start, and are" }} drawn the other way round.") }
+    t
+}
+
+priv fn by_size(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }

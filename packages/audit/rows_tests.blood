@@ -1,0 +1,84 @@
+namespace audit
+
+priv fn column(field: str, kind: Option<spec.Kind>, cells: Vec<spec.Cell>) -> spec.Encoding { spec.Encoding { field: field.clone(), title: field.clone(), kind, cells: cells.clone() } }
+
+priv fn faults(c: spec.Chart, t: data.Table) -> u64 {
+    let a = Auditor {}
+    if c.form == .Gantt { let _ = check_tasks(mut a, c, t, t.notes) } else { let _ = check_targets(mut a, c, t, t.notes) }
+    a.faults.len()
+}
+
+// The drawing is checked against the table, so a wrong table has to be found by itself.
+test "a table of tasks that is not what the rows say is caught" {
+    let c = spec.Chart { form: .Gantt, rows: 4,
+        x: column("a", .Some(.Measure), [.Number(1.0), .Number(4.0), .Number(1.0), .Number(2.0)]),
+        other: .Some(column("b", .Some(.Measure), [.Number(3.0), .Number(9.0), .Number(3.0), .Number(2.5)])),
+        y: column("n", .Some(.Name), [.Text("A"), .Text("B"), .Text("A"), .Missing]),
+        group: .Some(column("s", .Some(.Name), [.Text("p"), .Text("q"), .Text("p"), .Text("q")])),
+    }
+    assert faults(c, data.table(c)?) == 0
+    for wrong in 0u64..6 {
+        let t = data.table(c)?
+        match wrong {
+            0 => t.values[0].series = 1,
+            1 => t.values[3].value = t.starts[3],
+            2 => t.starts[2] = 0.0,
+            3 => t.values[0].category = 1,
+            // One of two equal rows is left out, and another is there twice.
+            4 => { t.values[0] = t.values[2]; t.starts[0] = t.starts[2] }
+            _ => { t.values.truncate(3); t.starts.truncate(3) }
+        }
+        assert if faults(c, t) > 0 { "" } else { "wrong table $wrong" } == ""
+    }
+}
+
+test "values and goals that are not what the rows say are caught" {
+    let c = spec.Chart { form: .Bullet, rows: 4,
+        x: column("a", .Some(.Measure), [.Number(1.0), .Number(4.0), .Number(2.0), .Number(5.0)]),
+        other: .Some(column("b", .Some(.Measure), [.Number(3.0), .Number(9.0), .Number(3.0), .Missing])),
+        y: column("n", .Some(.Name), [.Text("A"), .Text("B"), .Text("A"), .Text("C")]),
+    }
+    assert faults(c, data.table(c)?) == 0
+    for wrong in 0u64..5 {
+        let t = data.table(c)?
+        match wrong {
+            0 => { let g = t.goals[0]; t.goals[0] = t.goals[1]; t.goals[1] = g }
+            1 => t.goals[2] = .Some(5.0),
+            2 => t.goals[1] = .None,
+            3 => t.values[0].value = 1.0,
+            _ => t.values.truncate(2)
+        }
+        assert if faults(c, t) > 0 { "" } else { "wrong table $wrong" } == ""
+    }
+}
+
+priv fn mark(n: u32) -> Mark { Mark { at: scene.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, paint: .Series(n) } }
+
+// Large values that cancel out leave much room for error in their own sum, but none in that of the goals.
+test "the error of a bar does not excuse its goal" {
+    let c = spec.Chart { form: .Bullet, rows: 4,
+        x: column("a", .Some(.Measure), [.Number(1.0e12), .Number(-999999999997.0), .Number(1.0e12), .Number(-999999999997.0)]),
+        other: .Some(column("b", .Some(.Measure), [.Number(2.0), .Number(2.0), .Number(4.0), .Number(4.0)])),
+        y: column("n", .Some(.Name), [.Text("A"), .Text("A"), .Text("B"), .Text("B")]),
+    }
+    let t = data.table(c)?
+    assert faults(c, t) == 0
+    t.goals = [.Some(4.0), .Some(2.0)]
+    assert faults(c, t) > 0
+}
+
+test "a legend that says the opposite of the rows is caught" {
+    let c = spec.Chart { form: .Bullet, rows: 3,
+        x: column("a", .Some(.Measure), [.Number(1.0), .Number(4.0), .Number(4.0)]),
+        other: .Some(column("b", .Some(.Measure), [.Number(3.0), .Number(3.0), .Missing])),
+        y: column("n", .Some(.Name), [.Text("A"), .Text("B"), .Text("C")]),
+    }
+    let t = data.table(c)?
+    for (words, wrong) in [(["Meets b", "Below b", "No b"], false), (["Below b", "Meets b", "No b"], true), (["Meets b", "No b", "Below b"], true)] {
+        let keys: Vec<Words> = []
+        for w in words { keys.push(Words { text: w.clone(), at: scene.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }) }
+        let a = Auditor {}
+        check_verdicts(mut a, c, t, Seen { keys, swatches: [mark(0), mark(1), mark(2)], bars: [mark(1), mark(0), mark(2)] }, targets(mut a, c, t))
+        assert a.faults.is_empty() != wrong
+    }
+}

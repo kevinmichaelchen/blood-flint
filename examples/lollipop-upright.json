@@ -1,0 +1,22 @@
+{
+  "data": {
+    "values": [
+      { "month": "2026-01", "city": "Lisbon", "change": 1.2 },
+      { "month": "2026-02", "city": "Lisbon", "change": -0.4 },
+      { "month": "2026-03", "city": "Lisbon", "change": 0.8 },
+      { "month": "2026-04", "city": "Lisbon", "change": 2.1 },
+      { "month": "2026-05", "city": "Lisbon", "change": 1.6 },
+      { "month": "2026-01", "city": "Oslo", "change": -2.3 },
+      { "month": "2026-02", "city": "Oslo", "change": -1.1 },
+      { "month": "2026-03", "city": "Oslo", "change": 0.0 },
+      { "month": "2026-04", "city": "Oslo", "change": 1.9 },
+      { "month": "2026-05", "city": "Oslo", "change": 2.6 }
+    ]
+  },
+  "semantic_types": { "month": "YearMonth", "change": "Number", "city": "City" },
+  "chart_spec": {
+    "chartType": "Lollipop Chart",
+    "title": "Change in temperature",
+    "encodings": { "x": "month", "y": "change", "color": "city" }
+  }
+}

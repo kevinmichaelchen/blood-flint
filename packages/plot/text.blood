@@ -128,10 +128,15 @@ priv fn fit_from<M: scene.Measure>(raw: str, from: u64, font: scene.Font, room: 
 /// Fits names that must stay apart. Those cut to the same text show the part where they differ,
 /// and any that still look the same get a number.
 pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, lines: u64, m: M) -> Fitted {
+    fit_each(names, font, room, Vec.filled<u64>(names.len(), lines), m)
+}
+
+/// The same, with its own limit of lines for each name.
+priv fn fit_each<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, lines: Vec<u64>, m: M) -> Fitted {
     let out = Fitted {}
     let short: Vec<bool> = []
-    for n in names {
-        let (l, cut) = fit(n, font, room, lines, m)
+    for i in 0..names.len() {
+        let (l, cut) = fit(names[i], font, room, lines[i], m)
         out.labels.push(move l)
         short.push(cut)
     }
@@ -139,7 +144,7 @@ pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, l
         if !short[group[0]] { continue }
         let from = parting(names, group)
         if from == 0 { continue }
-        for i in group { if from < names[i].len() { out.labels[i] = fit_from(names[i], from, font, room, lines, m) } }
+        for i in group { if from < names[i].len() { out.labels[i] = fit_from(names[i], from, font, room, lines[i], m) } }
     }
     // No number is used twice, as two groups can be cut to the same text. A number can also match
     // a name that ends in one, which then gets its own.
@@ -149,7 +154,7 @@ pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, l
         let groups = clashes(out.labels)
         if groups.is_empty() { break }
         for group in groups { for i in group {
-            let (l, cut) = fit_with(names[i], " ($next)", font, room, lines, m)
+            let (l, cut) = fit_with(names[i], " ($next)", font, room, lines[i], m)
             out.labels[i] = move l
             short[i] = cut
             numbered[i] = true

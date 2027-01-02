@@ -8,11 +8,12 @@ priv const COLOURS: u64 = 8
 
 /// A request with everything that comes straight from the spec and the table.
 pub fn request(c: spec.Chart, t: data.Table, kind: str, low: f64, high: f64) -> Request {
+    let (names, up) = if t.sideways { (data.names_of(c).title.clone(), data.measure_title(c)) } else { (c.x.title.clone(), c.y.title.clone()) }
     Request {
-        kind: kind.clone(), title: c.title.clone(), x_title: c.x.title.clone(), y_title: c.y.title.clone(),
+        kind: kind.clone(), title: c.title.clone(), x_title: if t.sideways { up.clone() } else { names.clone() }, y_title: if t.sideways { names } else { up },
         key_title: if c.group is .Some(g) { g.title.clone() } else { "" },
         keys: t.series.clone(), categories: t.categories.clone(),
-        low, high, whole: c.y.aggregate == .Some(.Count),
+        low, high, sideways: t.sideways, whole: data.measure_of(c).aggregate == .Some(.Count),
         width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
     }
 }
@@ -29,6 +30,9 @@ pub fn describe(mut p: Plot, name: str, t: data.Table, low: f64, high: f64) {
     let (a, b) = ("", "")
     std.text.push_f64_trimmed(mut a, low, 6)
     std.text.push_f64_trimmed(mut b, high, 6)
+    // So small that six decimals say it is zero.
+    if low != 0.0 && std.f64.abs(low) < 1.0e-6 { a = scale.short_number(low) }
+    if high != 0.0 && std.f64.abs(high) < 1.0e-6 { b = scale.short_number(high) }
     p.scene.descr = .Some("$name. Categories: ${t.categories.len()}. Series: ${std.num.max(t.series.len(), 1)}. Values from $a to $b.")
 }
 

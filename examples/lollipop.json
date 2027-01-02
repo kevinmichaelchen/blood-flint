@@ -1,0 +1,18 @@
+{
+  "data": {
+    "values": [
+      { "city": "Bergen", "days": 239 },
+      { "city": "Glasgow", "days": 170 },
+      { "city": "Brest", "days": 159 },
+      { "city": "Hamburg", "days": 129 },
+      { "city": "Milan", "days": 83 },
+      { "city": "Athens", "days": 43 }
+    ]
+  },
+  "semantic_types": { "city": "City", "days": "Quantity", "season": "Category" },
+  "chart_spec": {
+    "chartType": "Lollipop Chart",
+    "title": "Days with rain in a year",
+    "encodings": { "x": "days", "y": "city" }
+  }
+}
