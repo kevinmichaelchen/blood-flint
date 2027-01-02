@@ -62,3 +62,7 @@ It differs from Flint in a few ways:
 - A radar chart has one scale for all its spokes, where Flint gives each its own, so spokes can be compared. Round charts refuse negative values.
 - Numbers other than zero must be between 1e-200 and 1e200 in size. They are added up in decimals, so 0.1 and 0.2 make 0.3. Digits after the 15th or so are not kept when a number is read, so two long IDs that differ only at the end can become one name: put those in quotes.
 - Dates must be in ISO form, in UTC or without a time zone.
+
+## License
+
+[MIT](LICENSE). The notice for the Unicode data is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
