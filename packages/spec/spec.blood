@@ -274,6 +274,14 @@ priv fn round_values(channel: str, form: Form, e: Encoding) fails { Error } {
     let _ = form
 }
 
+/// Each name once, as two channels can show one field.
+priv fn once(names: Vec<str>) -> Vec<str> {
+    let seen = std.Map.new<str, bool>()
+    let out: Vec<str> = []
+    for n in names { if seen.lookup(n) is .None { seen.insert(n.clone(), true); out.push(n.clone()) } }
+    out
+}
+
 pub fn parse(source: str) -> Chart fails { Error } {
     if source.len() > MAX_INPUT { fail .Limit { what: "bytes", max: MAX_INPUT } }
     let doc = std.json.Doc.parse(source) catch {
@@ -384,7 +392,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
 
     let .Some(data) = object(root, "data")? else { fail invalid("data is missing.") }
     note_unknown(data, "data.", ["values"], mut unsupported)
-    if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
+    if !unsupported.is_empty() { fail .Unsupported { names: once(unsupported) } }
 
     let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group, other, inner_radius, color_title }
     if object(cs, "baseSize")? is .Some(size) {
@@ -397,7 +405,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
         chart.max_width = side(size, "width", "chart_spec.canvasSize")?
         chart.max_height = side(size, "height", "chart_spec.canvasSize")?
     }
-    if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
+    if !unsupported.is_empty() { fail .Unsupported { names: once(unsupported) } }
 
     let .Some(rows) = data.get("values") else { fail invalid("data.values is missing.") }
     if !rows.is_array() { fail invalid("data.values must be a list of rows.") }

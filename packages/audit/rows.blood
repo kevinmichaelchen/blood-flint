@@ -1,11 +1,22 @@
 /// Reads the rows of a chart again, so that a fault in its table cannot hide behind the table.
 namespace audit
 
+/// Whether a name has only spaces and characters that draw nothing.
+fn is_blank(s: str) -> bool {
+    for c in s.chars() {
+        let n: u32 = c
+        // Control characters, the soft hyphen, and the joiners, marks of direction and other signs without a width.
+        let nothing = n < 32 || (n > 126 && n < 160) || n == 173 || (n > 8202 && n < 8208) || (n > 8231 && n < 8239) || (n > 8287 && n < 8304) || n == 65279
+        if !nothing && !std.text.is_whitespace(c) { return false }
+    }
+    true
+}
+
 /// The name a cell stands for.
 fn name_in(c: spec.Cell) -> str {
     match c {
         .Missing => MISSING.clone(),
-        .Text(s) => if s.trim().is_empty() { EMPTY.clone() } else { s.clone() },
+        .Text(s) => if is_blank(s) { EMPTY.clone() } else { s.clone() },
         .Flag(b) => if b { "true" } else { "false" },
         .Number(n) => {
             let s = ""

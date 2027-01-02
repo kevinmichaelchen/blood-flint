@@ -99,8 +99,8 @@ pub fn slice_extent(r0: f64, r1: f64, span: f64) -> f64 {
     std.f64.min(radial, span * r1)
 }
 
-/// A part thinner than this, give or take 0.02 px, gets a note.
-fn too_thin(extent: f64) -> bool { extent < 0.98 }
+/// A part thinner than a pixel gets a note.
+fn too_thin(extent: f64) -> bool { extent < 1.0 }
 /// A part this thin cannot be shown by the SVG at two decimal places.
 fn left_out(extent: f64) -> bool { extent < 0.02 }
 /// The least hole radius the SVG can show.

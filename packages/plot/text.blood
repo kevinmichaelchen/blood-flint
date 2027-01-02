@@ -125,6 +125,28 @@ priv fn fit_from<M: scene.Measure>(raw: str, from: u64, font: scene.Font, room: 
     l
 }
 
+/// The numbers for names that look the same, from 1. A name can end in a number as well, such as "a (5)", so those
+/// are left out.
+pub struct Numbers { taken: Vec<u64> = [], at: u64 = 0, next: u64 = 1 }
+
+pub fn numbers_for(names: Vec<str>) -> Numbers {
+    let out = Numbers {}
+    for name in names {
+        let end = name.trim_end()
+        if !end.ends_with(")") { continue }
+        let open = (end.rfind("(") ?? end.len()) + 1
+        if open < end.len() { out.taken.push(std.num.parse_u64(end[open..end.len() - 1].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => continue }) }
+    }
+    out.taken.sort_by { (a: u64, b: u64) -> Ordering => a.cmp(b) }
+    out
+}
+
+pub fn Numbers.take(mut n: Numbers) -> u64 {
+    while n.at < n.taken.len() && n.taken[n.at] <= n.next { if n.taken[n.at] == n.next { n.next += 1 }; n.at += 1 }
+    n.next += 1
+    n.next - 1
+}
+
 /// Fits names that must stay apart. Those cut to the same text show the part where they differ,
 /// and any that still look the same get a number.
 pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, lines: u64, m: M) -> Fitted {
@@ -146,21 +168,15 @@ priv fn fit_each<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64,
         if from == 0 { continue }
         for i in group { if from < names[i].len() { out.labels[i] = fit_from(names[i], from, font, room, lines[i], m) } }
     }
-    // No number is used twice, as two groups can be cut to the same text. A number can also match
-    // a name that ends in one, which then gets its own.
+    // No number is used twice, as two groups can be cut to the same text.
     let numbered = Vec.filled<bool>(names.len(), false)
-    let next: u64 = 1
-    for _ in 0..3 {
-        let groups = clashes(out.labels)
-        if groups.is_empty() { break }
-        for group in groups { for i in group {
-            let (l, cut) = fit_with(names[i], " ($next)", font, room, lines[i], m)
-            out.labels[i] = move l
-            short[i] = cut
-            numbered[i] = true
-            next += 1
-        } }
-    }
+    let numbers = numbers_for(names)
+    for group in clashes(out.labels) { for i in group {
+        let (l, cut) = fit_with(names[i], " (${numbers.take()})", font, room, lines[i], m)
+        out.labels[i] = move l
+        short[i] = cut
+        numbered[i] = true
+    } }
     for n in numbered { if n { out.numbered += 1 } }
     for s in short { if s { out.cut += 1 } }
     out

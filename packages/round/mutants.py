@@ -1,4 +1,4 @@
-TESTS = "round"
+TESTS = ["round", "names that draw", "a number for a name"]
 MUTANTS = [
     ("pie.blood", 'if v.value < 0.0 {', 'if v.value < -1.0e300 {'),
     ("pie.blood", 'let a1 = start + (done + v.value) / total * TAU', 'let a1 = start + (done + v.value) / (total + 1.0) * TAU'),
@@ -52,7 +52,7 @@ MUTANTS = [
     ("round.blood", 'segs.push(.Arc { rx: r, ry: r, large: false, sweep: clockwise, x, y })', 'segs.push(.Arc { rx: r, ry: r, large: true, sweep: clockwise, x, y })'),
     ("round.blood", 'segs.push(.Arc { rx: r, ry: r, large: false, sweep: clockwise, x, y })', 'segs.push(.Arc { rx: r, ry: r, large: false, sweep: !clockwise, x, y })'),
     ("round.blood", 'if a >= 1.0e6 {', 'if false {'),
-    ("round.blood", 'fn too_thin(extent: f64) -> bool { extent < 0.98 }', 'fn too_thin(extent: f64) -> bool { extent < -1.0 }'),
+    ("round.blood", 'fn too_thin(extent: f64) -> bool { extent < 1.0 }', 'fn too_thin(extent: f64) -> bool { extent < -1.0 }'),
     ("round.blood", 'fn left_out(extent: f64) -> bool { extent < 0.02 }', 'fn left_out(extent: f64) -> bool { extent < -1.0 }'),
     ("round.blood", 'fn hole_too_small(inner: f64) -> bool { inner > 0.0 && inner < 0.02 }', 'fn hole_too_small(inner: f64) -> bool { inner > 0.0 && inner < -1.0 }'),
     ("../plot/round.blood", 'let labels_cut = if n > 0 { n - 1 } else { 0 }', 'let labels_cut = n'),
@@ -63,4 +63,14 @@ MUTANTS = [
     ("../audit/round.blood", 'if std.f64.abs(arc.rx - radius) > TOL || std.f64.abs(arc.ry - radius) > TOL {', 'if std.f64.abs(arc.rx - radius) > 1.0e9 || std.f64.abs(arc.ry - radius) > 1.0e9 {'),
     ("../audit/round.blood", 'if std.f64.abs(dot.rx - DOT) > TOL || std.f64.abs(dot.ry - DOT) > TOL {', 'if std.f64.abs(dot.rx - DOT) > 1.0e9 || std.f64.abs(dot.ry - DOT) > 1.0e9 {'),
     ("../audit/round.blood", 'let drawn = actual_at[slot]\n        if drawn is .None {\n            if extent > MAY_OMIT {\n                a.add(.Round, "slice \\"${raw.names[slot]}\\" is missing although it is $extent px thick")', 'let drawn = actual_at[slot]\n        if drawn is .None {\n            if extent > 1.0e9 {\n                a.add(.Round, "slice \\"${raw.names[slot]}\\" is missing although it is $extent px thick")'),
+    ("round.blood", 'fn left_out(extent: f64) -> bool { extent < 0.02 }', 'fn left_out(extent: f64) -> bool { extent < 1.02 }'),
+    ("pie.blood", 'fill: .Series(k.to_u32()) })', 'fill: .Series(k.to_u32()) })\n            p.scene.shape(scene.Shape { geom: .Ellipse { cx: p.cx, cy: p.cy, rx: 200.0, ry: 200.0 }, fill: .Background })'),
+    ("radar.blood", 'p.scene.shape(scene.Shape { geom: .Path { segs }, stroke: paint, width: 2.0 })\n                }', 'p.scene.shape(scene.Shape { geom: .Path { segs }, stroke: if begin == 0 { paint } else { .None }, width: 2.0 })\n                }'),
+    ("radar.blood", 'ry: ring_radius * level }, stroke: .SurfaceAlt, width: 1.0', 'ry: ring_radius * level }, width: 1.0'),
+    ("radar.blood", 'if !same && !(r <= CENTRE && centred) { return false }', 'if !same { return false }'),
+    ("radar.blood", 'if same && same_far { continue }', 'continue'),
+    ("radar.blood", 'if lay.hidden <= half_lo.hidden { lo = mid }', 'if lay.hidden == 0 { lo = mid }'),
+    ("pie.blood", 'let notes = t.notes.clone()', 'let notes = t.notes.clone()\n    notes.push("3 slices are zero or too thin to see.")'),
+    ("../plot/text.blood", 'if n.taken[n.at] == n.next { n.next += 1 }; ', ''),
+    ("../data/data.blood", 'if is_blank(s) { EMPTY.clone()', 'if s.trim().is_empty() { EMPTY.clone()'),
 ]

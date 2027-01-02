@@ -1441,3 +1441,144 @@ test "round charts add up as on paper, in any order" {
     let d = drawn("{\"data\":{\"values\":[{\"k\":1e-14,\"v\":1},{\"k\":2e-14,\"v\":2}]},\"chart_spec\":{\"chartType\":\"Pie Chart\",\"encodings\":{\"size\":\"v\",\"color\":\"k\"}}}")?
     assert check(d)?.is_empty() && to_svg(d).contains("1e-14") && to_svg(d).contains("2e-14")
 }
+
+priv fn round_spec(kind: str, rows: str, more: str = "") -> str {
+    let channels = if kind is "Pie Chart" | "Donut Chart" { "\"size\":\"v\",\"color\":\"k\"" } else if rows.contains("\"g\"") { "\"x\":\"k\",\"y\":\"v\",\"color\":\"g\"" } else { "\"x\":\"k\",\"y\":\"v\"" }
+    "{\"data\":{\"values\":[$rows]},\"chart_spec\":{\"chartType\":\"$kind\",\"encodings\":{$channels}$more}}"
+}
+
+priv fn round_forms() -> Vec<str> { ["Pie Chart", "Donut Chart", "Rose Chart", "Radar Chart"] }
+
+/// Copies a scene with each item passed through `how`: 0 drops it, 1 keeps it, and the others break it.
+priv fn repainted(s: scene.Scene, class: str, nth: u64, how: str) -> scene.Scene {
+    let out = scene.Scene { kind: s.kind.clone(), width: s.width, height: if how == "taller" { s.height + 12.0 } else { s.height } }
+    let (open, hit): (Vec<str>, u64) = ([], 0)
+    for i in 0..s.items.len() {
+        match s.items[i] {
+            .Open(g) => { open.push(g.class.clone()); out.open(scene.Group { role: g.role, class: g.class.clone(), id: g.id.clone(), bounds: g.bounds }) }
+            .Close => { open.truncate(open.len() - 1); out.close() }
+            .Shape(sh) => {
+                let here = !open.is_empty() && open[open.len() - 1] == class
+                if here { hit += 1 }
+                if !here || hit != nth + 1 { out.shape(copy_of(sh)); continue }
+                let new = copy_of(sh)
+                match how {
+                    "thin" => new.width = 0.0,
+                    "bare" => { new.stroke = .None; new.fill = .None }
+                    "other" => if new.stroke == .None { new.fill = .Series(5) } else { new.stroke = .Series(5) },
+                    "dashed" => new.dash = .Dotted,
+                    _ => {}
+                }
+                out.shape(move new)
+                if how == "twice" { out.shape(copy_of(sh)) }
+                if how == "cover" { out.shape(scene.Shape { geom: .Ellipse { cx: s.width / 2.0, cy: s.height / 2.0, rx: 400.0, ry: 400.0 }, fill: .Background }) }
+            }
+            .Text(t) => out.items.push(.Text(t.clone())),
+            .Icon(k) => out.items.push(.Icon(k.clone())),
+        }
+    }
+    out
+}
+
+priv fn copy_of(s: scene.Shape) -> scene.Shape {
+    scene.Shape { geom: s.geom.clone(), fill: s.fill, stroke: s.stroke, width: s.width, dash: s.dash, flow: s.flow, backward: s.backward }
+}
+
+test "round: a mark that is hidden, doubled, bare or in another colour is caught" {
+    let pie = "{\"k\":\"a\",\"v\":3},{\"k\":\"b\",\"v\":2},{\"k\":\"c\",\"v\":1}"
+    // Two runs in the first series, so that a fault in one can hide behind the other.
+    let spokes = "{\"k\":\"a\",\"v\":null,\"g\":\"X\"},{\"k\":\"b\",\"v\":2,\"g\":\"X\"},{\"k\":\"c\",\"v\":3,\"g\":\"X\"},{\"k\":\"d\",\"v\":null,\"g\":\"X\"},{\"k\":\"e\",\"v\":5,\"g\":\"X\"},{\"k\":\"f\",\"v\":6,\"g\":\"X\"},{\"k\":\"a\",\"v\":1,\"g\":\"Y\"}"
+    for (kind, rows, classes) in [
+        ("Pie Chart", pie.clone(), ["slice", "legend"]), ("Donut Chart", pie.clone(), ["slice", "legend"]), ("Rose Chart", pie, ["slice", "legend"]),
+        ("Radar Chart", spokes, ["radar-line", "radar-grid"]),
+    ] {
+        let d = drawn(round_spec(kind, rows))?
+        assert check(d)?.is_empty() && audit.check(d.chart, repainted(d.scene, "slice", 99, ""), d.notes)?.is_empty()
+        for class in classes { for nth in 0..3 { for how in ["bare", "other", "twice", "cover"] {
+            assert !audit.check(d.chart, repainted(d.scene, class, nth, how), d.notes)?.is_empty()
+        } } }
+        if kind == "Radar Chart" { for nth in 0..2 { for how in ["thin", "dashed"] { assert !audit.check(d.chart, repainted(d.scene, "radar-line", nth, how), d.notes)?.is_empty() } } }
+    }
+}
+
+test "round: a note too many, and a size that is not true, are caught" {
+    for kind in round_forms() {
+        let d = drawn(round_spec(kind, "{\"k\":\"a\",\"v\":3},{\"k\":\"b\",\"v\":2},{\"k\":\"c\",\"v\":1}", ",\"title\":\"px allowed\",\"canvasSize\":{\"width\":400,\"height\":320}"))?
+        assert check(d)?.is_empty()
+        for extra in ["3 slices are zero or too thin to see.", "1 missing value is left out.", "px allowed", "The drawing is 332 px high, more than the 330 px allowed, as its text needs the room."] {
+            let notes = d.notes.clone()
+            notes.push(extra.clone())
+            assert !audit.check(d.chart, d.scene, notes)?.is_empty()
+        }
+        let notes = d.notes.clone()
+        notes.push("px allowed")
+        assert round_caught(d, repainted(d.scene, "", 0, "taller"), notes, .Size)?
+    }
+    // The size is checked in the same way for the other types.
+    let bar = drawn("{\"data\":{\"values\":[{\"k\":\"px allowed\",\"v\":1}]},\"chart_spec\":{\"chartType\":\"Bar Chart\",\"canvasSize\":{\"width\":400,\"height\":320},\"encodings\":{\"x\":\"k\",\"y\":\"v\"}}}")?
+    assert check(bar)?.is_empty() && round_caught(bar, repainted(bar.scene, "", 0, "taller"), ["px allowed"], .Size)?
+}
+
+test "round: a part under a pixel has a note, and one of more than 0.02 px is drawn" {
+    for (kind, big, small) in [("Pie Chart", 862u64, 1u64), ("Rose Chart", 18872, 1), ("Pie Chart", 830, 1), ("Rose Chart", 17000, 1), ("Donut Chart", 862, 1), ("Pie Chart", 40000, 1), ("Pie Chart", 60000, 1)] {
+        let d = drawn(round_spec(kind, "{\"k\":\"a\",\"v\":$big},{\"k\":\"b\",\"v\":$small}"))?
+        assert std.text.join(check(d)?, "; ") == ""
+        if big == 830 { assert !note_has(d.notes, "too thin to see") }
+        if big is 862 | 18872 | 40000 { assert note_has(d.notes, "1 slice is zero or too thin to see.") && scene_count(d.scene, "slice") == 2 }
+        // A slice that is left out at a fiftieth of a pixel more is caught.
+        if scene_count(d.scene, "slice") == 2 { assert !audit.check(d.chart, mutate(d, "slice", 1, .Drop), d.notes)?.is_empty() }
+    }
+}
+
+test "round: both the legend and the spokes can have numbered names" {
+    let d = drawn(round_spec("Radar Chart", "{\"k\":\"A B\",\"v\":1,\"g\":\"X Y\"},{\"k\":\"A  B\",\"v\":2,\"g\":\"X  Y\"}"))?
+    assert std.text.join(check(d)?, "; ") == "" && !audit.check(d.chart, d.scene, without_exact(d.notes, "2 labels are numbered, as the names would look the same."))?.is_empty()
+}
+
+test "round: a series under another at the centre has a note" {
+    for (rows, hidden) in [
+        ("{\"k\":\"a\",\"v\":0,\"g\":\"X\"},{\"k\":\"b\",\"v\":0,\"g\":\"Y\"}", 1u64),
+        ("{\"k\":\"a\",\"v\":0,\"g\":\"X\"},{\"k\":\"b\",\"v\":9,\"g\":\"Y\"}", 0),
+        ("{\"k\":\"a\",\"v\":0,\"g\":\"X\"},{\"k\":\"b\",\"v\":9,\"g\":\"Y\"},{\"k\":\"c\",\"v\":0,\"g\":\"Y\"}", 1),
+        // X goes from the centre to b, and so does Y, from the other side.
+        ("{\"k\":\"a\",\"v\":0,\"g\":\"X\"},{\"k\":\"b\",\"v\":9,\"g\":\"X\"},{\"k\":\"b\",\"v\":9,\"g\":\"Y\"},{\"k\":\"c\",\"v\":0,\"g\":\"Y\"},{\"k\":\"d\",\"v\":4,\"g\":\"Y\"}", 1),
+        // The dots are all there, but not the line.
+        ("{\"k\":\"a\",\"v\":0,\"g\":\"X\"},{\"k\":\"b\",\"v\":9,\"g\":\"X\"},{\"k\":\"b\",\"v\":9,\"g\":\"Y\"},{\"k\":\"c\",\"v\":null,\"g\":\"Y\"},{\"k\":\"d\",\"v\":0,\"g\":\"Y\"},{\"k\":\"e\",\"v\":1,\"g\":\"Y\"}", 0),
+    ] {
+        let d = drawn(round_spec("Radar Chart", rows))?
+        assert std.text.join(check(d)?, "; ") == "" && note_has(d.notes, "under another all the way") == (hidden > 0)
+    }
+}
+
+test "names that draw nothing are called empty, in every form" {
+    for blank in ["\\u0001", " \\u0002 ", "\\u200b", "\\ufeff", "\\u00ad", "\\u2060\\u200e"] {
+        for kind in ["Pie Chart", "Donut Chart", "Rose Chart", "Radar Chart", "Bar Chart", "Stacked Bar Chart", "Lollipop Chart"] {
+            let d = drawn(round_spec(kind, "{\"k\":\"$blank\",\"v\":1},{\"k\":\"b\",\"v\":2}"))?
+            assert std.text.join(check(d)?, "; ") == "" && to_svg(d).contains("(empty)")
+        }
+        let _ = drawn(round_spec("Pie Chart", "{\"k\":\"b\",\"v\":2}", ",\"title\":\"$blank\""))?
+    }
+}
+
+test "a number for a name is never one that another name ends with" {
+    let names = ["a", "a ", "a (1)", "a (3)", "a (5)", "a (2)", "a  (1)", "a   (1)", "a (4) "]
+    for count in 2..=names.len() { for kind in ["Pie Chart", "Radar Chart", "Bar Chart", "Lollipop Chart"] {
+        let rows: Vec<str> = []
+        for i in 0..count { rows.push("{\"k\":\"${names[i]}\",\"v\":${i + 1}}") }
+        for width in [160u64, 300, 900] {
+            let d = drawn(round_spec(kind, std.text.join(rows, ","), ",\"baseSize\":{\"width\":$width,\"height\":700}"))?
+            assert std.text.join(check(d)?, "; ") == ""
+        }
+    } }
+}
+
+test "round: names that have no room leave the circle its size" {
+    let rows: Vec<str> = []
+    for i in 0..4 { rows.push("{\"k\":\"$i${"w".repeat(900)}\",\"v\":${i + 1}}") }
+    let d = drawn(round_spec("Radar Chart", std.text.join(rows, ","), ",\"baseSize\":{\"width\":800,\"height\":800}"))?
+    assert check(d)?.is_empty() && note_has(d.notes, "4 axis labels have no room") && radar_frame(d.scene).2 > 300.0
+}
+
+test "an unknown type of a field on two channels is one error" {
+    assert parse_message(round_spec("Radar Chart", "{\"k\":\"a\",\"v\":1,\"g\":\"b\"}").replace("\"color\":\"g\"", "\"color\":\"k\"").replace("\"chart_spec\"", "\"semantic_types\":{\"k\":\"Bad\"},\"chart_spec\"")) == "Not supported: semantic type Bad (k)"
+}

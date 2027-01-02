@@ -105,7 +105,7 @@ Flint's 39 types, by the mark they seem to need. This is a guess until each is b
 | Span | Bar, Grouped Bar, Stacked Bar, Lollipop, Waterfall, Histogram, Bullet, Pyramid, Candlestick, Gantt, Bar Table | 9 of 11 |
 | Line and area | Line, Sparkline, Bump, Slope, Area, Streamgraph, Range Area, Density, Ridgeline, ECDF, Violin | 2 of 11 |
 | Point | Scatter, Regression, Connected Scatter, Ranged Dot, Strip, Boxplot, Marginal | 1 of 7 |
-| Slice and spoke | Pie, Donut, Rose, Radar | 0 of 4 |
+| Slice and spoke | Pie, Donut, Rose, Radar | 4 of 4 |
 | Cell | Heatmap, Calendar Heatmap, Table, KPI Card | 0 of 4 |
 | Map | Map, Choropleth | 0 of 2. They need outlines of countries, which no other type does |
 
@@ -124,6 +124,7 @@ Flint's 39 types, by the mark they seem to need. This is a guess until each is b
 | `bar` | Spans, and the chart types made of them: plain, grouped, stacked, histogram, waterfall, lollipop, pyramid, Gantt and bullet | First |
 | `line` | Lines through values in order, and areas under them | After bars |
 | `point` | A dot for each row | After lines |
+| `round` | Slices, wedges and spokes round a circle: pies, donuts, roses and radars | After dots |
 | `flint` | Picks the chart type, returns SVG | First |
 | `audit` | Checks a finished drawing against its data. Used by tests and `--check`, never to draw | With goal 1 |
 | `cli` | Command-line tool | First |

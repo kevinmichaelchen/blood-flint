@@ -76,6 +76,16 @@ pub fn measure_of(c: spec.Chart) -> view spec.Encoding { if is_on_x(c) { c.x } e
 /// The channel that holds the categories.
 pub fn names_of(c: spec.Chart) -> view spec.Encoding { if is_on_x(c) { c.y } else { c.x } }
 
+/// Whether nothing of a name can be seen: it has only spaces, control characters and characters without a width.
+fn is_blank(s: str) -> bool {
+    for c in s.trim().chars() {
+        let n: u32 = c
+        let hidden = n <= 32 || (n >= 127 && n < 160) || n == 0xAD || (n >= 0x200B && n <= 0x200F) || (n >= 0x2028 && n <= 0x202E) || (n >= 0x2060 && n <= 0x206F) || n == 0xFEFF
+        if !hidden { return false }
+    }
+    true
+}
+
 priv fn cell_text(c: spec.Cell) -> Option<str> {
     match c {
         .Missing => .None,
@@ -97,7 +107,7 @@ priv fn number_names(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
     let found: Vec<(str, u64)> = []
     let missing = false
     for i in 0..cells.len() {
-        if cell_text(cells[i]) is .Some(s) { found.push((if s.trim().is_empty() { EMPTY.clone() } else { s }, i)) } else { missing = true }
+        if cell_text(cells[i]) is .Some(s) { found.push((if is_blank(s) { EMPTY.clone() } else { s }, i)) } else { missing = true }
     }
     found.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
     // The sort is stable, so each run of equal names starts with the first row to use it.

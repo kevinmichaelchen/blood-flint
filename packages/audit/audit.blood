@@ -161,7 +161,8 @@ priv fn compare(shown: str, name: str) -> Shown {
     Shown { wrong: !kept, cut: kept, numbered }
 }
 
-struct Auditor { faults: Vec<Fault> = [] }
+/// `due` are the notes that a round chart has to have.
+struct Auditor { faults: Vec<Fault> = [], due: Vec<(Promise, str)> = [] }
 
 fn Auditor.add(mut a: Auditor, promise: Promise, what: str) {
     // Names come from the spec, and a fault can come up once for every mark.
@@ -213,9 +214,19 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
     a.faults
 }
 
+/// What a drawing says that is higher than it may be.
+fn size_note(c: spec.Chart, s: scene.Scene) -> Option<str> {
+    let .Some(h) = c.max_height else { return .None }
+    if s.height > h { .Some("The drawing is ${s.height.to_u64()} px high, more than the ${h.to_u64()} px allowed, as its text needs the room.") } else { .None }
+}
+
 priv fn check_size(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
     if c.max_width is .Some(w) && s.width > w { a.add(.Size, "${s.width} px wide, past the limit of $w") }
-    if c.max_height is .Some(h) && s.height > h && !noted(notes, "px allowed") { a.add(.Size, "${s.height} px high, past the limit of $h, with no note") }
+    let want = size_note(c, s)
+    let said = false
+    // Only the whole note counts, as a title can have any words in it.
+    for n in notes { if n.starts_with("The drawing is ") { if want == .Some(n.clone()) { said = true } else { a.add(.Size, "a note says \"$n\" of a drawing ${s.height} px high") } } }
+    if want is .Some(_) && !said { a.add(.Size, "${s.height} px high, past the limit of ${c.max_height ?? 0.0}, with no note") }
 }
 
 /// What the printed axis says: `span` is the distance between its ends in values, from `low` up. The value of one

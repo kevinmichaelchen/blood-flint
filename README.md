@@ -6,7 +6,7 @@ Draws charts as SVG from a small subset of [Flint](https://github.com/microsoft/
 
 **Goal:** a chart renderer that is never wrong, and fast enough to redraw on every keystroke. See [all six goals](docs/architecture.md#the-goals).
 
-**Status:** an experiment. 8 of Flint's 39 chart types work: lines, areas, scatter plots, histograms, waterfalls, and plain, grouped and stacked bars. Tests draw about 2.3 million small charts and check each against its data. See how it [compares with Flint](docs/comparison.md).
+**Status:** an experiment. 16 of Flint's 39 chart types work: lines, areas, scatter plots, histograms, waterfalls, lollipops, pyramids, Gantt and bullet charts, pies, donuts, roses, radars, and plain, grouped and stacked bars. Tests draw about 2.3 million small charts and check each against its data. See how it [compares with Flint](docs/comparison.md).
 
 ```sh
 blood build cli.main --release -o ./flint
