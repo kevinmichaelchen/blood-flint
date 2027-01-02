@@ -75,7 +75,7 @@ fn beside<M: scene.Measure>(l: data.Labels, room: f64, part: f64, k: Look, m: M)
         }
         .Numbers { .. } => {}
     }
-    for (l, _, _) in out.labels { out.deep = std.f64.max(out.deep, l.width) }
+    for (label, _, _) in out.labels { out.deep = std.f64.max(out.deep, label.width) }
     out
 }
 

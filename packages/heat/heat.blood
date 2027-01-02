@@ -14,7 +14,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
 }
 
 /// One way to draw the frame, and what it costs the reader.
-priv struct Plan { look: Look, head: Head, left: Strip, under: Strip, x: f64, w: f64, h: f64, gap: f64, width: f64, height: f64, cramped: bool, cost: f64 }
+priv struct Plan { look: Look, head: Head, left: Strip, under: Strip, x: f64, w: f64, h: f64, gap: f64, top: f64, width: f64, height: f64, cramped: bool, cost: f64 }
 
 /// The size of each of `n` cells in `room`. Whole pixels keep the edges sharp and the cells equal.
 priv fn size_in(room: f64, n: u64, most: f64) -> f64 {
@@ -72,14 +72,15 @@ priv fn plan<M: scene.Measure>(c: spec.Chart, x: Side, y: Side, colours: Option<
             let (w, wide) = across(c, nx, from, k.pad, width)
             let head = head_of(c, colours, empty, c.y.title, c.x.title, k, wide, m)
             let choices = below(x.labels, from, w, k.pad, wide - 2.0, k, m)
+            let top = head.top + over_gap(k, h, head.y_title)
             let (pick, low) = (0u64, std.f64.INFINITY)
             for i in 0..choices.len() {
-                let rest = head.top + k.gap + choices[i].deep + head.x_title.height + k.pad
+                let rest = top + k.gap + choices[i].deep + head.x_title.height + k.pad
                 let cost = choices[i].cost + cost_of_height(c, rest + down(c, ny, rest, k.line()) * ny.to_f64())
                 if cost < low { low = cost; pick = i }
             }
             let under = choices.swap_remove(pick) ?? Strip {}
-            let rest = head.top + k.gap + under.deep + head.x_title.height + k.pad
+            let rest = top + k.gap + under.deep + head.x_title.height + k.pad
             let next = down(c, ny, rest, k.line())
             if round < 2 && next != h { h = next; continue }
             drawn = wide
@@ -88,13 +89,16 @@ priv fn plan<M: scene.Measure>(c: spec.Chart, x: Side, y: Side, colours: Option<
             let cost = head.cost + left.cost + under.cost + cost_of_height(c, height) + 1.5 * (std.f64.max(NARROW - w, 0.0) + std.f64.max(NARROW - h, 0.0)) + if cramped { CRAMPED } else { 0.0 }
             if cost < least {
                 least = cost
-                out = .Some(Plan { look: k, head, left, under, x: from, w, h, gap: gap_of(w, h), width: drawn, height, cramped, cost })
+                out = .Some(Plan { look: k, head, left, under, x: from, w, h, gap: gap_of(w, h), top, width: drawn, height, cramped, cost })
             }
             break
         }
     }
     out
 }
+
+/// The label of a first row that is lower than a line reaches above it, to where the title of the axis is.
+priv fn over_gap(k: Look, h: f64, title: scene.Label) -> f64 { if title.height > 0.0 { std.f64.ceil(std.f64.max((k.line() - h) / 2.0, 0.0)) } else { 0.0 } }
 
 /// The label of a last row that is lower than a line reaches below it.
 priv fn under_gap(k: Look, h: f64) -> f64 { std.f64.max(k.gap, std.f64.ceil((k.line() - h) / 2.0) + 2.0) }
@@ -134,7 +138,7 @@ priv fn draw_grid<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
 
     let s = draw_head(c, p.head, colours, "heatmap", k, p.width, p.height)
     describe(mut s, "Heatmap", "Columns: $nx. Rows: $ny.", t)
-    let top = p.head.top
+    let top = p.top
     let (right, bottom) = (p.x + p.w * nx.to_f64(), top + p.h * std.num.max(ny, 1).to_f64())
     if colours is .Some(scale) {
         s.open(scene.Group { class: "cells" })

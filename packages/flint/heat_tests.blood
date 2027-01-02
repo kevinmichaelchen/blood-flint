@@ -1,0 +1,345 @@
+/// Sweeps and broken drawings for heatmaps and calendar heatmaps.
+namespace flint
+
+/// A heatmap with a row for each column, row and value. A calendar has no use for the second.
+priv fn heat_of(rows: Vec<(str, str, spec.Cell)>, days: bool, width: f64, x: spec.Kind = .Name, y: spec.Kind = .Name, how: Option<spec.Aggregate> = .None) -> spec.Chart {
+    let c = spec.Chart { title: "", form: if days { .CalendarHeatmap } else { .Heatmap }, rows: rows.len(), width, height: 320.0, max_width: .Some(width),
+        x: spec.Encoding { field: "c", title: "Column", kind: .Some(if days { .Date } else { x }) },
+        y: if days { spec.Encoding {} } else { spec.Encoding { field: "r", title: "Row", kind: .Some(y) } } }
+    let v = spec.Encoding { field: "v", title: "Value", kind: .Some(.Measure), aggregate: how }
+    for (a, b, n) in rows {
+        c.x.cells.push(words(a))
+        if !days { c.y.cells.push(words(b)) }
+        v.cells.push(n.clone())
+    }
+    c.other = .Some(v)
+    c
+}
+
+/// Missing, equal, zero, on both sides of it, and close to it.
+priv fn heat_value(n: u64) -> spec.Cell { if n == 0 { .Missing } else { .Number([5.0f64, 0.0, -2.0, 0.01][n - 1]) } }
+
+test "heat: every pattern of values in up to four cells" {
+    let t = tally()
+    for (nx, ny) in [(1u64, 1u64), (2, 1), (1, 2), (3, 1), (2, 2)] { for width in [160.0f64, 400.0] {
+        let all: u64 = 1
+        for _ in 0..nx * ny { all *= 6 }
+        for code in 0..all {
+            let rows: Vec<(str, str, spec.Cell)> = []
+            let left = code
+            for i in 0..nx * ny {
+                // One pattern in six has no row for the cell at all.
+                if left % 6 < 5 { rows.push((["a", "b", "c"][i % nx].clone(), ["p", "q"][i / nx].clone(), heat_value(left % 6))) }
+                left /= 6
+            }
+            t.try_chart(heat_of(rows, false, width))?
+        }
+    } }
+    assert t.broken(3000) == ""
+}
+
+test "heat: rows that share a cell are added up, counted or averaged" {
+    let t = tally()
+    for how in 0u64..4 { for days in [false, true] { for code in 0u64..625 {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        let left = code
+        for i in 0u64..4 {
+            let place = if days { ["2026-02-27", "2026-02-27", "-", "2026-03-01"][i].clone() } else { ["a", "a", "b", "-"][i].clone() }
+            rows.push((place, "p", heat_value(left % 5)))
+            left /= 5
+        }
+        t.try_chart(heat_of(rows, days, 320.0, .Name, .Name, if how == 0 { .None } else { .Some([spec.Aggregate.Sum, .Count, .Mean][how - 1]) }))?
+    } } }
+    assert t.broken(5000) == ""
+}
+
+test "heat: every choice of up to three names along either side" {
+    let t = tally()
+    for s in picks(NAMES.len(), 3) { for width in [160.0f64, 400.0] { for turned in [false, true] {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..s.len() {
+            let (a, b) = (NAMES[s[i]].clone(), if i % 2 == 0 { "p" } else { "q" })
+            rows.push(if turned { (b, a, .Number(i.to_f64())) } else { (a, b, .Number(i.to_f64())) })
+        }
+        t.try_chart(heat_of(rows, false, width))?
+    } } }
+    assert t.broken(3000) == ""
+}
+
+priv fn day_text(days: i64) -> str {
+    let d = std.time.civil_from_days(days)
+    let (m, n) = (d.month.to_i64(), d.day.to_i64())
+    "${d.year}-${if m < 10 { "0" } else { "" }}$m-${if n < 10 { "0" } else { "" }}$n"
+}
+
+test "heat: dates along either side, even or not" {
+    let t = tally()
+    let sets: Vec<Vec<str>> = []
+    for p in picks(UNEVEN.len(), 3) { let s: Vec<str> = []; for i in p { s.push(UNEVEN[i].clone()) }; sets.push(move s) }
+    sets.push(["2025-10-31", "2025-11-30", "2026-02-28", "2026-04-30"])
+    sets.push(["2024-01-15", "2024-02-15", "2025-01-15", "2026-07-15"])
+    sets.push(["2020-02-29", "2021-02-28", "2024-02-29"])
+    sets.push(["2026-01-01T00:00", "2026-01-01T06:00", "2026-01-02T00:00", "2026-01-01T12:00"])
+    sets.push(["2026-01-05", "2026-01-12", "2026-02-02", "-"])
+    for step in [1i64, 7, 365] { for n in [2i64, 30, 70] {
+        let s: Vec<str> = []
+        // Every third is left out, so that there are gaps to keep.
+        for i in 0..n { if i % 3 != 2 { s.push(day_text(20_000 + i * step)) } }
+        sets.push(move s)
+    } }
+    for s in sets { for width in [160.0f64, 320.0, 700.0] { for turned in [false, true] {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..s.len() { let b = if i % 2 == 0 { "p" } else { "q" }; rows.push(if turned { (b, s[i].clone(), .Number(i.to_f64())) } else { (s[i].clone(), b, .Number(i.to_f64())) }) }
+        t.try_chart(heat_of(rows, false, width, if turned { .Name } else { .Date }, if turned { .Date } else { .Name }))?
+    } } }
+    assert t.broken(500) == ""
+}
+
+test "heat: values of every size, close together or far apart" {
+    let t = tally()
+    for p in 0i64..40 { for shape in 0u64..6 { for days in [false, true] {
+        let by = std.f64.pow(10.0, (p * 10 - 195).to_f64())
+        let values: [f64; 3] = match shape { 0 => [by, by, by], 1 => [-by, 0.0, by], 2 => [0.0, 0.0, by], 3 => [by, by * 1.0001, by * 1.0002], 4 => [-by, -by * 3.0, -by * 2.5], _ => [-by, by * 0.001, by * 7.3] }
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0u64..3 { rows.push((if days { "2026-03-0${i + 1}" } else { "c$i" }, "p", .Number(values[i]))) }
+        t.try_chart(heat_of(rows, days, 320.0))?
+    } } }
+    assert t.broken(480) == ""
+}
+
+test "heat: sizes from one cell to thousands, at every width and height" {
+    let t = tally()
+    for (nx, ny) in [(1u64, 1u64), (1, 40), (40, 1), (12, 7), (150, 3), (3, 150), (90, 60)] { for width in [160.0f64, 231.0, 400.0, 900.0] { for height in [160.0f64, 320.0, 700.0] {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for y in 0..ny { for x in 0..nx { if (x + 2 * y) % 11 != 5 { rows.push(("c$x", "row $y", .Number((x * y % 17).to_f64() - 4.0))) } } }
+        let c = heat_of(rows, false, width)
+        c.title = "A title that is long enough to need two lines in a narrow drawing"
+        c.height = height
+        if height == 320.0 { c.max_height = .Some(height) }
+        t.try_chart(c)?
+    } } }
+    assert t.broken(80) == ""
+}
+
+test "heat: a calendar of any length, from any day" {
+    let t = tally()
+    // All starting days of the week, over leap years and turns of a year and of a century.
+    for start in [-25_600i64, -1, 0, 10_950, 19_722, 20_440, 20_446] { for shift in 0i64..7 { for length in [1i64, 2, 31, 200, 366, 800] { for width in [160.0f64, 420.0] {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        let day: i64 = 0
+        while day < length { rows.push((day_text(start + shift + day), "", .Number((day % 23).to_f64()))); day += if length > 31 { 5 } else { 1 } }
+        t.try_chart(heat_of(rows, true, width))?
+    } } } }
+    // Years far apart.
+    for width in [160.0f64, 400.0] { for s in picks(4, 3) {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in s { rows.push((["1999-12-31", "2000-01-01", "2004-02-29", "2026-07-15"][i].clone(), "", .Number(i.to_f64()))) }
+        t.try_chart(heat_of(rows, true, width))?
+    } }
+    assert t.broken(600) == ""
+}
+
+test "heat: any heatmap passes the checks" (seed: u64, mut random: std.Tape) {
+    for _ in 0..10 {
+        let names: Vec<str> = []
+        for _ in 0..random.pick(20) + 1 { names.push(random_label(mut random)) }
+        let days = random.pick(3) == 0
+        let (x_dated, y_dated) = (days || random.pick(2) == 0, random.pick(4) == 0)
+        let scale_by = std.f64.pow(10.0, random.pick(24).to_f64() - 12.0)
+        let sign = random.pick(3)
+        let years = random.pick(3) * 4 + 1
+        let rows: Vec<str> = []
+        for _ in 0..random.pick(160) {
+            let at: [str; 2] = ["", ""]
+            for k in 0u64..2 {
+                let dated = if k == 0 { x_dated } else { y_dated }
+                at[k] = if random.pick(15) == 0 { "null" } else if dated { "\"20${10 + random.pick(years)}-${10 + random.pick(3)}-${10 + random.pick(19)}\"" } else { std.json.encode(names[random.pick(names.len())]) }
+            }
+            let v = (random.pick(2001).to_f64() - if sign == 0 { 2000.0 } else if sign == 1 { 0.0 } else { 1000.0 }) * scale_by
+            let n = ""
+            std.text.push_f64_shortest(mut n, v)
+            rows.push("{\"c\":${at[0]},\"r\":${at[1]},\"v\":${if random.pick(12) == 0 { "null" } else { n }}}")
+        }
+        rows.push("{\"c\":null,\"r\":null,\"v\":0}")
+        let how = ["", ",\"aggregate\":\"sum\"", ",\"aggregate\":\"mean\"", ",\"aggregate\":\"count\""][random.pick(4)].clone()
+        let text = heat_text(std.text.join(rows, ","), days, ",\"title\":${std.json.encode(random_label(mut random))}", how)
+        if x_dated { text = text.replace("\"c\":\"Category\"", "\"c\":\"Date\"") }
+        if y_dated { text = text.replace("\"r\":\"Category\"", "\"r\":\"Date\"") }
+        let w = 160.0 + random.pick(700).to_f64()
+        let d = drawn(text, .Some(w))?
+        let faults = check(d)?
+        assert if faults.is_empty() { "" } else { "${faults[0]} | --width $w | $text" } == ""
+        assert d.scene.width <= w && to_svg(d).starts_with("<svg")
+    }
+    let _ = seed
+}
+
+priv fn heat_text(rows: str, days: bool = false, more: str = "", how: str = "") -> str {
+    "{\"data\":{\"values\":[$rows]},\"semantic_types\":{\"c\":\"${if days { "Date" } else { "Category" }}\",\"r\":\"Category\",\"v\":\"Profit\"},\"chart_spec\":{\"chartType\":\"${if days { "Calendar Heatmap" } else { "Heatmap" }}\",\"encodings\":{\"x\":\"c\",${if days { "" } else { "\"y\":\"r\"," }}\"color\":{\"field\":\"v\"$how}}$more}}"
+}
+
+// Cells in order: 10, −5, nothing and 0.
+priv const FOUR: str = "{\"c\":\"a\",\"r\":\"p\",\"v\":10},{\"c\":\"b\",\"r\":\"p\",\"v\":-5},{\"c\":\"b\",\"r\":\"q\",\"v\":0}"
+// From a Friday to the next Monday but one, over the turn of a month.
+priv const FIVE: str = "{\"c\":\"2026-02-27\",\"v\":1},{\"c\":\"2026-02-28\",\"v\":2},{\"c\":\"2026-03-01\",\"v\":3},{\"c\":\"2026-03-02\",\"v\":4},{\"c\":\"2026-03-09\",\"v\":0}"
+
+@derive(Copy)
+priv enum Harm { Lose, Twice, Move(f64, f64), Grow(f64), Colour(u32), Clear, Swap }
+
+/// Changes the `nth` shape in the groups of a class.
+priv fn harm(d: Drawing, class: str, nth: u64, how: Harm) -> scene.Scene {
+    let s = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height }
+    let fills: Vec<scene.Paint> = []
+    let inside = false
+    for item in d.scene.items { match item { .Open(g) => inside = g.class == class, .Close => inside = false, .Shape(p) => if inside { fills.push(p.fill) }, .Text(_) => {} } }
+    inside = false
+    let seen: u64 = 0
+    for item in d.scene.items { match item {
+        .Open(g) => { inside = g.class == class; s.open(g.clone()) }
+        .Close => { inside = false; s.close() }
+        .Text(t) => s.text(t.clone()),
+        .Shape(shape) => {
+            let hit = inside && seen == nth
+            if inside { seen += 1 }
+            if !hit { s.shape(copy_of(shape)); continue }
+            if how is .Lose { continue }
+            let (dx, dy) = if how is .Move(x, y) { (x, y) } else { (0.0f64, 0.0f64) }
+            let more = if how is .Grow(n) { n } else { 0.0 }
+            let out = copy_of(shape)
+            out.fill = match how { .Colour(n) => .Fixed(n), .Clear => .None, .Swap => fills[nth + 1], _ => shape.fill }
+            match shape.geom {
+                .Box { rect, radius } => out.geom = .Box { rect: scene.Rect { x: rect.x + dx, y: rect.y + dy, w: rect.w + more, h: rect.h }, radius },
+                .Path { segs } => out.geom = .Path { segs: shifted(segs, dx, dy, false) },
+                .Ellipse { .. } => {}
+            }
+            if how is .Twice { s.shape(copy_of(out)) }
+            s.shape(move out)
+        }
+    } }
+    s
+}
+
+priv fn harmed(d: Drawing, all: Vec<(str, u64, Harm, audit.Promise)>) -> str fails { spec.Error } {
+    let missed = std.text.join(check(d)?, "; ")
+    for (class, nth, how, by) in all { if !caught(d, harm(d, class, nth, how), d.notes, by)? { missed.push("$class $nth breaks $by but is not caught. ") } }
+    missed
+}
+
+test "heat: every kind of broken heatmap is caught" {
+    let d = drawn(heat_text(FOUR, false, ",\"title\":\"Title\""))?
+    assert harmed(d, [
+        ("cells", 0, .Lose, .Cells), ("cells", 2, .Lose, .Cells), ("cells", 1, .Twice, .Cells), ("cells", 0, .Move(1.0, 0.0), .Cells), ("cells", 2, .Move(0.0, 1.0), .Cells), ("cells", 0, .Grow(1.0), .Cells),
+        ("cells", 0, .Swap, .Colour), ("cells", 1, .Swap, .Colour), ("cells", 2, .Colour(0xffffffff), .Colour), ("cells", 0, .Colour(0x00000000), .Colour), ("cells", 0, .Clear, .Paint),
+        ("frame", 0, .Lose, .Cells), ("frame", 0, .Move(1.0, 0.0), .Cells), ("frame", 0, .Move(0.0, -1.0), .Cells),
+        ("ramp", 0, .Lose, .Axis), ("ramp", 3, .Lose, .Colour), ("ramp", 5, .Colour(0x103465ff), .Colour), ("ramp", 0, .Move(0.0, 2.0), .Colour), ("ramp", 9, .Clear, .Paint),
+        ("key-tick", 1, .Move(3.0, 0.0), .Axis), ("key-tick", 0, .Lose, .Colour), ("legend", 0, .Lose, .Cells), ("legend", 0, .Move(8.0, 0.0), .Cells), ("legend", 0, .Colour(0x103465ff), .Paint),
+    ])? == ""
+    all_caught(d, [
+        ("x-label", 0, .Say("b"), .Names), ("x-label", 1, .Drop, .Names), ("x-label", 0, .Shift(8.0, 0.0), .Names), ("x-label", 0, .Small, .Readable), ("x-label", 0, .Shift(0.0, -40.0), .Clear),
+        ("y-label", 0, .Say("q"), .Names), ("y-label", 1, .Drop, .Names), ("y-label", 0, .Shift(0.0, 5.0), .Names), ("y-label", 0, .Shift(40.0, 0.0), .Clear),
+        ("key-label", 0, .Say("-4"), .Axis), ("key-label", 1, .Drop, .Colour), ("key-label", 0, .Shift(30.0, 0.0), .Axis), ("legend-label", 0, .Say("Zero"), .Cells), ("legend-label", 0, .Drop, .Cells),
+        ("legend-title", 0, .Drop, .Names), ("legend-title", 0, .Say("c"), .Names), ("x-title", 0, .Drop, .Names), ("y-title", 0, .Say("c"), .Names), ("title", 0, .Drop, .Names),
+    ])?
+}
+
+test "heat: every kind of broken calendar is caught" {
+    let d = drawn(heat_text(FIVE, true, ",\"title\":\"Title\""))?
+    assert harmed(d, [
+        ("cells", 0, .Lose, .Cells), ("cells", 4, .Lose, .Cells), ("cells", 1, .Twice, .Cells), ("cells", 0, .Move(1.0, 0.0), .Cells), ("cells", 3, .Grow(1.0), .Cells), ("cells", 0, .Swap, .Colour), ("cells", 3, .Colour(0xd7d7d7ff), .Colour),
+        ("frame", 0, .Lose, .Cells), ("frame", 1, .Lose, .Cells), ("frame", 1, .Move(24.0, 0.0), .Cells), ("frame", 1, .Move(0.0, 3.0), .Cells), ("legend", 0, .Lose, .Cells),
+    ])? == ""
+    all_caught(d, [
+        ("y-label", 0, .Say("Sun"), .Names), ("y-label", 2, .Shift(0.0, 24.0), .Names), ("year", 0, .Say("2025"), .Names), ("year", 0, .Drop, .Names), ("month", 0, .Say("Jan"), .Names), ("month", 0, .Drop, .Names),
+        ("month", 1, .Shift(24.0, 0.0), .Names), ("month", 1, .Say("Apr"), .Names), ("key-label", 0, .Say("1"), .Axis), ("legend-title", 0, .Drop, .Names),
+    ])?
+}
+
+test "heat: a missing, changed or extra note is caught" {
+    let some: Vec<Drawing> = [
+        drawn(heat_text("$FOUR,{\"c\":\"a\",\"r\":\"p\",\"v\":1},{\"c\":\"a\",\"r\":\"p\",\"v\":null}"))?,
+        drawn(heat_text("$FIVE,{\"c\":\"2024-02-27\",\"v\":1},{\"c\":\"2026-03-02\",\"v\":1},{\"c\":null,\"v\":1},{\"c\":\"2026-03-02\",\"v\":null}", true))?,
+        drawn(heat_text("{\"c\":\"2026-01-01\",\"r\":\"p\",\"v\":1},{\"c\":\"2026-01-02\",\"r\":\"p\",\"v\":1},{\"c\":\"2027-06-04\",\"r\":\"p\",\"v\":1}").replace("\"c\":\"Category\"", "\"c\":\"Date\""))?,
+    ]
+    let total: u64 = 0
+    for d in some {
+        assert std.text.join(check(d)?, "; ") == ""
+        total += d.notes.len()
+        for i in 0..d.notes.len() {
+            let less: Vec<str> = []
+            for j in 0..d.notes.len() { if j != i { less.push(d.notes[j].clone()) } }
+            assert if audit.check(d.chart, d.scene, less)?.is_empty() { "missed: ${d.notes[i]}" } else { "" } == ""
+            less.push("${d.notes[i]} And more.")
+            assert if audit.check(d.chart, d.scene, less)?.is_empty() { "missed: ${d.notes[i]}" } else { "" } == ""
+        }
+        for extra in ["The legend title was shortened to fit.", "1 label below was shortened to fit.", "The cells are less than a pixel wide, so not all of them can be seen. A larger baseSize or canvasSize would help.", "The text leaves little room for the data. A larger baseSize or canvasSize would help.", "Hello."] {
+            let more = d.notes.clone()
+            more.push(extra.clone())
+            assert if audit.check(d.chart, d.scene, more)?.is_empty() { "missed: $extra" } else { "" } == ""
+        }
+    }
+    assert total >= 8
+}
+
+/// The colours of the cells, in the order that they are drawn.
+priv fn cell_colours(d: Drawing) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let inside = false
+    for item in d.scene.items { match item { .Open(g) => inside = g.class == "cells", .Close => inside = false, .Shape(p) => if inside && p.fill is .Fixed(n) { out.push(n) }, .Text(_) => {} } }
+    out
+}
+
+test "heat: colours, notes and labels of a small heatmap" {
+    let d = drawn(heat_text("$FOUR,{\"c\":\"a\",\"r\":\"p\",\"v\":-10}"))?
+    assert d.notes == ["1 of the cells adds up several rows with the same x and y. Set aggregate to choose how rows combine.", "1 of the 4 cells has no value, and is left empty."]
+    assert texts(d, "x-label") == ["a", "b"] && texts(d, "y-label") == ["p", "q"] && texts(d, "legend-title") == ["v"] && texts(d, "legend-label") == ["No value"]
+    // Ten and minus ten make zero, and then nothing is above it.
+    let shown = cell_colours(d)
+    assert shown.len() == 3 && shown[0] == shown[2] && shown[0] == 0xefd1c1ff && shown[1] == 0x562808ff
+    // The colour itself is in the SVG.
+    assert to_svg(d).contains("fill=\"#562808\"")
+    let both = cell_colours(drawn(heat_text(FOUR))?)
+    assert both[0] == 0x103465ff && both[2] == 0xd7d7d7ff
+}
+
+test "heat: a calendar starts its weeks on Monday and has a block for each year" {
+    let d = drawn(heat_text("{\"c\":\"2024-12-30\",\"v\":1},{\"c\":\"2025-01-06\",\"v\":2},{\"c\":\"2026-12-27\",\"v\":3}", true))?
+    assert texts(d, "year") == ["2024", "2025", "2026"] && texts(d, "y-label")[0] == "Mon" && texts(d, "month")[0] == "Dec"
+    assert d.notes[0] == "758 of the 761 days have no value, and are left empty."
+}
+
+test "heat: what is not supported is refused by name" {
+    for (from, to, says) in [
+        ("\"x\":\"c\"", "\"x\":\"v\"", "numbers on x"), ("\"y\":\"r\"", "\"y\":\"v\"", "numbers on y"), ("\"field\":\"v\"}", "\"field\":\"r\"}", "color"),
+        ("\"x\":\"c\"", "\"row\":\"r\",\"x\":\"c\"", "chart_spec.encodings.row"), ("\"x\":\"c\"", "\"column\":\"r\",\"x\":\"c\"", "chart_spec.encodings.column"), ("\"x\":\"c\"", "\"group\":\"r\",\"x\":\"c\"", "chart_spec.encodings.group"),
+        ("\"x\":\"c\"", "\"size\":\"v\",\"x\":\"c\"", "chart_spec.encodings.size"), (",\"color\":{\"field\":\"v\"}", "", "needs the channel color"), ("\"x\":\"c\",", "", "x"),
+    ] {
+        let text = heat_text(FOUR)
+        assert text.contains(from)
+        let said = refusal(text.replace(from, to))
+        assert if said.contains(says) && !said.starts_with("drew it") { "" } else { "$to: $said" } == ""
+    }
+    // Other types keep refusing a number as a colour.
+    for kind in ["Bar Chart", "Line Chart", "Scatter Plot", "Pie Chart"] { assert !refusal(side_spec(kind, "\"x\":\"n\",\"y\":\"v\",\"color\":{\"field\":\"v\",\"type\":\"quantitative\"}", NORTH)).starts_with("drew it") }
+    let calendar = heat_text(FIVE, true)
+    for (from, to) in [("2026-03-01", "soon"), ("2026-03-01", "2026-03"), ("\"color\"", "\"y\":\"c\",\"color\"")] { assert !refusal(calendar.replace(from, to)).starts_with("drew it") }
+}
+
+test "heat: too many cells or years are refused, with the limit" {
+    let (rows, years): (Vec<str>, Vec<str>) = ([], [])
+    for i in 0..150 { rows.push("{\"c\":\"a$i\",\"r\":\"b$i\",\"v\":$i}") }
+    for i in 0..60 { years.push("{\"c\":\"${1950 + i}-06-15\",\"v\":$i}") }
+    let (a, b) = (refusal(heat_text(std.text.join(rows, ","))), refusal(heat_text(std.text.join(years, ","), true)))
+    assert a.contains("cells") && (a.contains("20000") || a.contains("20,000")) && b.contains("years") && b.contains("50")
+}
+
+test "heat: a damaged heatmap never traps" {
+    let drew: u64 = 0
+    for good in [heat_text(FOUR, false, ",\"title\":\"T\",\"baseSize\":{\"width\":300}"), heat_text(FIVE, true)] { for i in 0..good.len() {
+        for bad in [good[0..i].clone(), "${good[0..i]}${good[i + 1..good.len()]}", "${good[0..i]}9${good[i + 1..good.len()]}", "${good[0..i]}é${good[i..good.len()]}"] {
+            let d = drawn(bad) catch { spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } | spec.Error.Limit { .. } => continue }
+            assert std.text.join(check(d)?, "; ") == ""
+            drew += 1
+        }
+    } }
+    assert drew > 100
+}

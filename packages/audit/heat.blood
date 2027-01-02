@@ -36,14 +36,20 @@ fn check_heat(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
     let rest: Vec<str> = []
     for i in want.notes.len()..notes.len() { rest.push(notes[i].clone()) }
 
-    let scale = check_scale(mut a, h, want, c)
+    let scale = check_scale(mut a, h, want)
     check_empty_key(mut a, read(s), h, want.wants.len() < want.all)
-    let gap = if sides is .Some((x, y)) { check_grid(mut a, h, want, x, y, s, rest) } else { check_days(mut a, h, want, years, s, rest) }
+    let gap = if sides is .Some((x, y)) { check_grid(mut a, h, x, y, s, rest) } else { check_days(mut a, h, years, s, rest) }
+    // Nothing of a calendar is shortened, and without a place there is nothing to shorten.
+    if h.frames.is_empty() || days { for n in rest { if n.contains(" on the left ") || n.contains(" below ") { a.add(.Names, "nothing calls for the note \"$n\"") } } }
     if gap is .Some((places, w, high)) { check_cells(mut a, h, want, places, w, high, scale) }
     if want.wants.is_empty() != (h.of("empty").len() == 1) { a.add(.Names, "\"No data\" is there, or is missing, wrongly") }
     // A title that only repeats the name of a field says nothing about a calendar.
     let (across, up) = if days { (if c.x.title_given || c.x.title != c.x.field { c.x.title.clone() } else { "" }, "") } else { (c.x.title.clone(), c.y.title.clone()) }
-    for (class, name) in [("title", c.title.clone()), ("x-title", across), ("y-title", up), ("legend-title", if c.other is .Some(e) { e.title.clone() } else { "" })] { check_title(mut a, read(s), class, name, rest) }
+    for (class, name) in [("title", c.title.clone()), ("x-title", across), ("y-title", up), ("legend-title", if c.other is .Some(e) { e.title.clone() } else { "" })] { check_title(mut a, read(s), class, name, rest)
+        let shown = h.of(class)
+        let what = match class { "title" => "title", "x-title" => "x-axis title", "y-title" => "y-axis title", _ => "legend title" }
+        if noted(rest, "The $what was shortened") != (!shown.is_empty() && compare(shown[0].text, name).cut) { a.add(.Names, "a note says the $what is cut when it is not, or does not say that it is") }
+    }
     for n in rest { if !is_known(n) { a.add(.Names, "nothing calls for the note \"$n\"") } }
 }
 
@@ -307,7 +313,7 @@ priv fn day_wants(c: spec.Chart, years: Vec<Year>) -> Heat {
 
 /// What the numbers of the legend say its ends are.
 @derive(Copy)
-struct Ends2 { low: f64, high: f64 }
+struct Reach { low: f64, high: f64 }
 
 /// Red, green and blue from 0 to 255.
 priv fn parts_of(p: scene.Paint) -> Option<(f64, f64, f64)> {
@@ -327,10 +333,10 @@ priv fn lightness(c: (f64, f64, f64)) -> f64 {
 }
 
 /// The value a part of the way from the low end to the high one. The ends can be further apart than any number.
-fn Ends2.value_at(e: Ends2, part: f64) -> f64 { e.low * (1.0 - part) + e.high * part }
+fn Reach.value_at(e: Reach, part: f64) -> f64 { e.low * (1.0 - part) + e.high * part }
 
 /// How far `v` is from the light end of the scale to the dark one.
-fn Ends2.depth(e: Ends2, v: f64) -> f64 {
+fn Reach.depth(e: Reach, v: f64) -> f64 {
     if e.low < 0.0 && e.high > 0.0 { return std.f64.abs(v) / std.f64.max(std.f64.abs(e.low), e.high) }
     let (light, dark) = if e.high <= 0.0 { (e.high, e.low) } else { (e.low, e.high) }
     (v - light) / (dark - light)
@@ -338,7 +344,7 @@ fn Ends2.depth(e: Ends2, v: f64) -> f64 {
 
 /// What is wrong with the colour of `v`, if anything: it has to be 86 light at the light end and 22 at the dark one, and blue
 /// above zero and orange below.
-priv fn colour_fault(e: Ends2, v: f64, p: scene.Paint) -> Option<str> {
+priv fn colour_fault(e: Reach, v: f64, p: scene.Paint) -> Option<str> {
     let .Some(c) = parts_of(p) else { return .Some("is $p") }
     let depth = e.depth(v)
     let (is, want) = (lightness(c), 86.0 - 64.0 * depth)
@@ -354,7 +360,7 @@ priv fn colour_fault(e: Ends2, v: f64, p: scene.Paint) -> Option<str> {
 }
 
 /// Checks the legend, and gives what it says about the scale.
-priv fn check_scale(mut a: Auditor, h: Sheet, want: Heat, c: spec.Chart) -> Option<Ends2> {
+priv fn check_scale(mut a: Auditor, h: Sheet, want: Heat) -> Option<Reach> {
     let labels = h.of("key-label")
     if want.wants.is_empty() {
         if !h.shades.is_empty() || !labels.is_empty() || !h.ticks.is_empty() { a.add(.Colour, "there is a scale, but no value") }
@@ -382,12 +388,12 @@ priv fn check_scale(mut a: Auditor, h: Sheet, want: Heat, c: spec.Chart) -> Opti
     if last == 0 {
         // One number says it all only if there is no other.
         if values[0] != 0.0 || low != 0.0 || high != 0.0 { a.add(.Axis, "the legend has one number, but there are other values"); return .None }
-        for m in h.shades { if colour_fault(Ends2 { low: 0.0, high: 1.0 }, 0.0, m.paint) is .Some(what) { a.add(.Colour, "the only shade $what") } }
-        return .Some(Ends2 { low: 0.0, high: 1.0 })
+        for m in h.shades { if colour_fault(Reach { low: 0.0, high: 1.0 }, 0.0, m.paint) is .Some(what) { a.add(.Colour, "the only shade $what") } }
+        return .Some(Reach { low: 0.0, high: 1.0 })
     }
     let (v0, v1, x0, x1) = (values[0], values[last], h.ticks[0], h.ticks[last])
-    let line = Ends2 { low: v0, high: v1 }
-    let e = Ends2 { low: line.value_at((from - x0) / (x1 - x0)), high: line.value_at((to - x0) / (x1 - x0)) }
+    let line = Reach { low: v0, high: v1 }
+    let e = Reach { low: line.value_at((from - x0) / (x1 - x0)), high: line.value_at((to - x0) / (x1 - x0)) }
     let span = e.high - e.low
     // An end that is zero but for rounding is zero.
     if std.f64.abs(e.low) < span * 1.0e-9 { e.low = 0.0 }
@@ -406,7 +412,6 @@ priv fn check_scale(mut a: Auditor, h: Sheet, want: Heat, c: spec.Chart) -> Opti
         let m = h.shades[i]
         if colour_fault(e, line.value_at((m.at.x + m.at.w / 2.0 - x0) / (x1 - x0)), m.paint) is .Some(what) { a.add(.Colour, "shade $i of the legend $what"); break }
     }
-    let _ = c
     .Some(e)
 }
 
@@ -428,7 +433,7 @@ priv const ONE_STEP: f64 = 0.15
 
 /// Checks each cell against its value. `places` has the corner of each block and how far apart its cells are, and `w` and
 /// `high` the size of a cell.
-priv fn check_cells(mut a: Auditor, h: Sheet, want: Heat, places: Vec<(f64, f64, f64, f64)>, w: f64, high: f64, scale: Option<Ends2>) {
+priv fn check_cells(mut a: Auditor, h: Sheet, want: Heat, places: Vec<(f64, f64, f64, f64)>, w: f64, high: f64, scale: Option<Reach>) {
     if h.cells.len() != want.wants.len() { a.add(.Cells, "${want.wants.len()} values but ${h.cells.len()} cells") }
     // Where each drawn cell is. Two in one place are a fault, and so is one that is in none.
     let drawn = std.BTreeMap.new<(u64, u64, u64), u64>()
@@ -470,14 +475,15 @@ priv fn check_cells(mut a: Auditor, h: Sheet, want: Heat, places: Vec<(f64, f64,
 /// Checks that the cells have a fair share of the drawing, or that a note says not, and never says so wrongly.
 priv fn check_share(mut a: Auditor, high: f64, s: scene.Scene, wide: f64, any: bool, notes: Vec<str>) {
     let cramped = any && (high < s.height * 0.25 - 0.5 || wide < s.width * 0.25 - 0.5)
-    let roomy = !any || (high > s.height * 0.25 + 0.5 && wide > s.width * 0.25 + 0.5)
+    // `wide` goes up to the smallest margin that there is.
+    let roomy = !any || (high > s.height * 0.25 + 0.5 && wide - 4.0 > s.width * 0.25 + 0.5)
     let said = noted(notes, "leaves little room")
     if cramped && !said { a.add(.Readable, "the cells take $high px of ${s.height}, and have $wide of ${s.width}, with no note") }
     if roomy && said { a.add(.Readable, "a note says there is little room, but the cells take $high px of ${s.height}") }
 }
 
 /// Checks the outline and the labels of a grid. Gives its place and the size of its cells.
-priv fn check_grid(mut a: Auditor, h: Sheet, want: Heat, x: Line, y: Line, s: scene.Scene, notes: Vec<str>) -> Option<(Vec<(f64, f64, f64, f64)>, f64, f64)> {
+priv fn check_grid(mut a: Auditor, h: Sheet, x: Line, y: Line, s: scene.Scene, notes: Vec<str>) -> Option<(Vec<(f64, f64, f64, f64)>, f64, f64)> {
     let (nx, ny) = (x.len(), y.len())
     if nx == 0 || ny == 0 {
         if !h.frames.is_empty() || !h.of("x-label").is_empty() || !h.of("y-label").is_empty() { a.add(.Cells, "there is no place on x or y, but a frame or a label") }
@@ -493,9 +499,9 @@ priv fn check_grid(mut a: Auditor, h: Sheet, want: Heat, x: Line, y: Line, s: sc
     let (across, down) = ((wide + gap) / nx.to_f64(), (high + gap) / ny.to_f64())
     if nx * ny == 1 && !h.cells.is_empty() && h.cells[0].at.w == wide { gap = 0.0; across = wide; down = high }
     let unseen = !h.cells.is_empty() && std.f64.min(written(across), written(down)) < 1.0
-    if unseen != noted(notes, "less than a pixel ${if across < 1.0 { "wide" } else { "high" }}") { a.add(.Cells, "the cells are $across by $down px, and the notes do not fit that") }
+    if unseen != noted(notes, "less than a pixel") || (unseen && !noted(notes, "less than a pixel ${if across < 1.0 { "wide" } else { "high" }}")) { a.add(.Cells, "the cells are $across by $down px, and the notes do not fit that") }
     if gap > 0.0 && std.f64.min(across, down) < 4.0 { a.add(.Cells, "the gaps take much of the cells") }
-    check_share(mut a, down * ny.to_f64(), s, s.width - left - 12.0, true, notes)
+    check_share(mut a, down * ny.to_f64(), s, s.width - left - 8.0, true, notes)
     check_labels(mut a, h.of("x-label"), x, left, across, "below", s, notes)
     check_labels(mut a, h.of("y-label"), y, top, down, "on the left", s, notes)
     for w in h.of("x-label") { if w.at.y < f.bottom() || w.at.y > f.bottom() + 30.0 { a.add(.Names, "\"${w.text}\" is not right below the cells") } }
@@ -567,7 +573,7 @@ priv fn is_inside(at: Vec<(f64, f64)>, x: f64, y: f64) -> bool {
 }
 
 /// Checks the outlines and the labels of a calendar. Gives the place of each year and the size of a day.
-priv fn check_days(mut a: Auditor, h: Sheet, want: Heat, years: Vec<Year>, s: scene.Scene, notes: Vec<str>) -> Option<(Vec<(f64, f64, f64, f64)>, f64, f64)> {
+priv fn check_days(mut a: Auditor, h: Sheet, years: Vec<Year>, s: scene.Scene, notes: Vec<str>) -> Option<(Vec<(f64, f64, f64, f64)>, f64, f64)> {
     let (names, days, months) = (h.of("year"), h.of("y-label"), h.of("month"))
     if names.len() != years.len() { a.add(.Names, "${years.len()} years but ${names.len()} labels for them"); return .None }
     if years.is_empty() {
@@ -647,6 +653,6 @@ priv fn check_days(mut a: Auditor, h: Sheet, want: Heat, years: Vec<Year>, s: sc
     if label != months.len() || at != days.len() { a.add(.Names, "some labels for months or days are in no year") }
     check_share(mut a, total, s, s.width, true, notes)
     let side = places[0].2
-    let _ = want
+    if side < 1.0 || noted(notes, "less than a pixel") { a.add(.Cells, "a day is $side px wide, or a note is wrong about it") }
     .Some((places, side - gap, side - gap))
 }
