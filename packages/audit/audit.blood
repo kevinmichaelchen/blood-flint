@@ -82,16 +82,31 @@ fn claimed(notes: Vec<str>, rest: str) -> Option<u64> {
     .None
 }
 
+/// Flag tags, and the selectors that pick a form of a letter or emoji, as first and last of each run.
+priv const PICKS: [u32; 10] = [0x180B, 0x180D, 0x180F, 0x180F, 0xFE00, 0xFE0F, 0xE0020, 0xE007F, 0xE0100, 0xE01EF]
+
+priv fn picks_form(n: u32) -> bool {
+    for k in 0..5 { if n >= PICKS[2 * k] && n <= PICKS[2 * k + 1] { return true } }
+    false
+}
+
 /// What can be seen of a text, with `gap` between the words. Without one, lines can break anywhere in a long word.
+/// A selector is a part of the character before it, and means nothing without one.
 priv fn words_of(s: str, gap: str) -> str {
     let out = ""
     let apart = false
+    let on = false
     for c in s.chars() {
         let n: u32 = c
-        if n <= 32 || n == 127 || std.text.is_whitespace(c) { apart = true; continue }
-        if n > 126 && draws_nothing(c) { continue }
+        if n <= 32 || n == 127 || std.text.is_whitespace(c) { apart = true; on = false; continue }
+        if n > 126 && draws_nothing(c) {
+            if n != 173 && std.text.char_width(c) > 0 { on = false }
+            if on && picks_form(n) { std.text.push_char(mut out, c) }
+            continue
+        }
         if apart && !out.is_empty() { out.push(gap) }
         apart = false
+        on = true
         std.text.push_char(mut out, c)
     }
     out
@@ -100,6 +115,33 @@ priv fn words_of(s: str, gap: str) -> str {
 priv fn solid(s: str) -> str { words_of(s, "") }
 
 priv fn spaced(s: str) -> str { words_of(s, " ") }
+
+/// A text that is the same for all that look the same. Unicode writes some letters in several ways, so each is taken
+/// apart as far as it goes, and the marks of a letter are put in order.
+fn look_of(s: str) -> str {
+    let letters: Vec<u32> = []
+    for c in spaced(s).chars() { if !picks_form(c) { take_apart(mut letters, c) } }
+    let out = ""
+    let at: u64 = 0
+    while at < letters.len() {
+        let end = at
+        while end < letters.len() && unicode.is_mark(letters[end]) { end += 1 }
+        if end == at { end += 1 }
+        let run: Vec<u32> = []
+        for i in at..end { run.push(letters[i]) }
+        run.sort()
+        for n in run { std.text.push_char(mut out, std.text.Char(n)) }
+        at = end
+    }
+    out
+}
+
+/// No character has more than four steps to its last parts.
+priv fn take_apart(mut out: Vec<u32>, n: u32) {
+    let .Some(p) = unicode.parts(n) else { out.push(n); return }
+    take_apart(mut out, p.0)
+    if p.1 > 0 { take_apart(mut out, p.1) }
+}
 
 priv fn is_word(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
 
@@ -476,7 +518,7 @@ priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<s
                     }
                 }
             }
-            if hit { found.push((spaced(w.text), i)) }
+            if hit { found.push((look_of(w.text), i)) }
         }
         if !hit { a.add(.Names, "\"${w.text}\" is not below what it names"); return }
     }
@@ -503,7 +545,7 @@ priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
         if c.wrong { a.add(.Names, "legend entry $i says \"${w.text}\"") }
         if c.cut && !noted(notes, "legend label") { a.add(.Names, "\"${w.text}\" is cut, with no note") }
         if c.numbered && !noted(notes, "numbered") { a.add(.Names, "\"${w.text}\" is numbered, with no note") }
-        found.push((spaced(w.text), i))
+        found.push((look_of(w.text), i))
         let sw = seen.swatches[i].at
         if sw.w < 8.0 || sw.h < 8.0 { a.add(.Colour, "the colour of legend entry $i is ${sw.w} by ${sw.h} px") }
         if sw.right() > w.at.x || w.at.x - sw.right() > 12.0 || sw.y < w.at.y || sw.bottom() > w.at.bottom() { a.add(.Colour, "legend entry $i is not beside its colour") }

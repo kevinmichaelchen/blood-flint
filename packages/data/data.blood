@@ -89,6 +89,12 @@ pub fn is_seen(c: std.text.Char) -> bool {
     true
 }
 
+/// Whether a character draws nothing itself but chooses how the one before it looks.
+pub fn is_selector(c: std.text.Char) -> bool {
+    let n: u32 = c
+    (n >= 0xFE00 && n <= 0xFE0F) || (n >= 0xE0100 && n <= 0xE01EF) || (n >= 0xE0020 && n <= 0xE007F) || (n >= 0x180B && n <= 0x180F && n != 0x180E)
+}
+
 priv fn is_blank(s: str) -> bool {
     for c in s.chars() { if is_seen(c) { return false } }
     true

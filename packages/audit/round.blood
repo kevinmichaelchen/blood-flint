@@ -470,7 +470,7 @@ priv fn check_legend(mut a: Auditor, names: Vec<str>, seen: Seen, notes: Vec<str
         if c.wrong { a.add(.Names, "legend entry $i says \"${w.text}\"") }
         if c.cut { cut += 1 }
         if c.numbered { numbered += 1 }
-        found.push((spaced(w.text), i))
+        found.push((look_of(w.text), i))
         let sw = seen.swatches[i].at
         if sw.right() > w.at.x || w.at.x - sw.right() > 12.0 || sw.y < w.at.y || sw.bottom() > w.at.bottom() {
             a.add(.Colour, "legend entry $i is not beside its colour")
@@ -1249,7 +1249,7 @@ priv fn check_radar(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, n
         if cmp.wrong { a.add(.Names, "\"${w.text}\" is beside the spoke of \"${raw.names[slot]}\""); return }
         if cmp.cut { cut += 1 }
         if cmp.numbered { numbered += 1 }
-        found.push((spaced(w.text), slot))
+        found.push((look_of(w.text), slot))
     }
     if visible > n { a.add(.Names, "more axis labels than axes"); return }
     check_distinct(mut a, mut found)

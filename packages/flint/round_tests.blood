@@ -1660,6 +1660,33 @@ test "accents without a letter stand on a circle, and stay apart from a name tha
     }
 }
 
+test "names that only differ in how Unicode writes them get numbers" {
+    for (a, b) in [
+        ("Caf\\u00e9", "Cafe\\u0301"), ("\\u0622\\u0628", "\\u0627\\u0653\\u0628"), ("\\u0929", "\\u0928\\u093c"), ("\\uac01", "\\u1100\\u1161\\u11a8"),
+        ("\\u1ec7", "e\\u0302\\u0323"), ("e\\u0323\\u0302", "e\\u0302\\u0323"), ("\\u212b", "A\\u030a"), ("\\uf900", "\\u8c48"),
+    ] { for kind in ["Pie Chart", "Rose Chart", "Radar Chart", "Bar Chart", "Lollipop Chart"] {
+        let rows = "{\"k\":\"$a\",\"v\":1},{\"k\":\"$b\",\"v\":2}"
+        let d = drawn(round_spec(kind, rows))?
+        assert std.text.join(check(d)?, "; ") == "" && to_svg(d).contains("(1)") && to_svg(d).contains("(2)")
+        // The check has to see it without the help of the drawing.
+        let broken = drawn(round_spec(kind, rows))?
+        for i in 0..broken.scene.items.len() { if broken.scene.items[i] is .Text(t) { if t.text.ends_with(" (1)") || t.text.ends_with(" (2)") { broken.scene.items[i] = .Text(scene.Text { text: t.text[0..t.text.len() - 4].clone(), x: t.x, y: t.y, width: t.width, font: t.font, anchor: t.anchor, paint: t.paint, turn: t.turn }) } } }
+        assert std.text.join(check(broken)?, "; ").contains("stands for two names")
+    } }
+}
+
+test "flags and forms of letters stay as they are" {
+    for (name, shown) in [
+        ("\\ud83c\\udff4\\udb40\\udc67\\udb40\\udc62\\udb40\\udc65\\udb40\\udc6e\\udb40\\udc67\\udb40\\udc7f", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"),
+        ("\\u1820\\u180b", "\u{1820}\u{180B}"), ("\\u845b\\udb40\\udd00", "\u{845B}\u{E0100}"), ("\\u2764\\ufe0f", "\u{2764}\u{FE0F}"),
+    ] { for kind in ["Pie Chart", "Rose Chart", "Radar Chart", "Bar Chart"] {
+        let d = drawn(round_spec(kind, "{\"k\":\"$name\",\"v\":1},{\"k\":\"b\",\"v\":2}"))?
+        assert std.text.join(check(d)?, "; ") == "" && to_svg(d).contains(shown)
+        for i in 0..d.scene.items.len() { if d.scene.items[i] is .Text(t) { if t.text == shown { let c = t.text.floor_char_boundary(t.text.len() - 1); d.scene.items[i] = .Text(scene.Text { text: t.text[0..c].clone(), x: t.x, y: t.y, width: t.width, font: t.font, anchor: t.anchor, paint: t.paint }) } } }
+        assert !check(d)?.is_empty()
+    } }
+}
+
 test "a number for a long name is never cut" {
     for length in [590u64, 594, 596, 597, 599, 600, 601, 603, 700] { for kind in ["Pie Chart", "Radar Chart", "Bar Chart"] { for width in [300u64, 4000] {
         // Accents have no width, so all of it fits in a little room.
@@ -1681,7 +1708,7 @@ test "a number for an accent with a long tail of spaces" {
 
 /// Names made of parts that are hard to draw: accents, spaces, joiners, numbers and dots, often very long.
 priv fn odd_name(next: u64) -> str {
-    let parts = ["\\u0301", "\\u0302", " ", "  ", "\\u00a0", "\\u200b", "\\u0001", "\\u25cc", "…", "(1)", " (2)", "a", "b", "e\\u0301", "漢", "\\u3164", "\\ufe0f", "\\u1161", "👩\\u200d👩", "-", "wwwwwwwwww"]
+    let parts = ["\\u0301", "\\u0302", " ", "  ", "\\u00a0", "\\u200b", "\\u0001", "\\u25cc", "…", "(1)", " (2)", "a", "b", "e\\u0301", "漢", "\\u3164", "\\ufe0f", "\\u1161", "\\u00e9", "\\u0323", "\\u1ec7", "가", "\\u1100", "\\u212b", "🏴\\udb40\\udc67\\udb40\\udc7f", "\\u1820\\u180b", "\\ue000", "👩\\u200d👩", "-", "wwwwwwwwww"]
     let out = ""
     let seed = next
     for k in 0..6 {

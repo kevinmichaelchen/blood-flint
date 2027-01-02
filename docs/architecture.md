@@ -17,7 +17,7 @@ It is for static charts in reports, docs and CI. It is not a full Flint replacem
 | 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Done for bars: the data gets 152 px of height there, and 151 in Flint |
 | 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 16 of 39. The first eight: five bar types in 123 lines together, lines in 80, scatter plots in 36, and areas in 147, well past the target |
 | 5 | **A million rows in under 100 ms** | Measured from spec to SVG | The limit is 100,000 rows |
-| 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | [Works](../README.md#in-the-browser). A first visit is 173 KB with Brotli, over the aim of 150. How fast it redraws is not measured yet |
+| 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | [Works](../README.md#in-the-browser). A first visit is 207 KB with Brotli, over the aim of 150. How fast it redraws is not measured yet |
 
 These are targets, not claims, and goal 4 is the least certain. "No broken charts" means checked for every case up to a stated size, not a mathematical proof.
 
@@ -41,7 +41,7 @@ These are targets, not claims, and goal 4 is the least certain. "No broken chart
 | `Round` | Every slice, wedge and spoke is at its share of the circle, in order and in its colour, and as large as its value: pies by angle, roses by area, radars by distance on one scale. The outline of a radar breaks only at a spoke without a value. Notes count slices under 1 px and outlines that others hide |
 | `Order` | A larger value never has a shorter bar, among those that can be seen |
 | `Names` | Every name is shown in full beside what it names, or a note says it was not. Dates may be thinned to two or more without a note. On a time scale the labels are read back as dates, and every point has to agree with them |
-| `Distinct` | Different names never look the same |
+| `Distinct` | Different names never look the same, nor do those that only differ in how Unicode writes a letter, such as "é" as one character or as two. Letters of two scripts that happen to look alike, such as a Latin and a Cyrillic "a", are not found |
 | `Colour` | A bar has its legend entry's colour. Two entries share one only if a note says so |
 | `Readable` | The data fills at least a quarter of the drawing's height, or of its width if it is sideways, or a note says it does not. No text is under 10 px |
 
@@ -121,6 +121,7 @@ Flint's 39 types, by the mark they seem to need. This is a guess until each is b
 | `data` | Rows, field types, dates, grouping, aggregation | First |
 | `scale` | Linear and category scales; ticks; number and date formats; a time scale | First |
 | `plot` | Axes, legend, titles, label fitting, plot area, and the check for overlapping text | First |
+| `unicode` | Which characters are the same as others: a table from Unicode, written by `tests/compare/unicode.py` | With round charts |
 | `bar` | Spans, and the chart types made of them: plain, grouped, stacked, histogram, waterfall, lollipop, pyramid, Gantt and bullet | First |
 | `line` | Lines through values in order, and areas under them | After bars |
 | `point` | A dot for each row | After lines |
