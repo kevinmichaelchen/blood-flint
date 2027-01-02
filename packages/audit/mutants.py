@@ -21,5 +21,5 @@ MUTANTS = [
     ("cover.blood", "if !right { a.add(by,", "if false { a.add(by,"),
     ("cover.blood", "priv const TOUCH: f64 = 0.505", "priv const TOUCH: f64 = 2.0"),
     ("areas.blood", "if is_thin(shape) { thin += 1 }", ""),
-    ("raw.blood", "if found.is_empty() { t.gaps.push((code / width, code % width)); continue }", "if found.is_empty() { continue }"),
+    ("raw_curves.blood", "if found.is_empty() { t.gaps.push((code / width, code % width)); continue }", "if found.is_empty() { continue }"),
 ]
