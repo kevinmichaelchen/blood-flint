@@ -1,0 +1,48 @@
+/// Checks for bullet charts.
+namespace audit
+
+/// Checks the mark at each goal, the shaded quarters, and that the legend's colours say which goals are met.
+fn check_goals(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+    let count = t.categories.len()
+    let (marks, zones): (u64, u64) = (0, 0)
+    let all = check_targets(mut a, c, t, notes)
+    check_verdicts(mut a, c, t, seen, all)
+    let boxes: Vec<(u64, scene.Rect)> = []
+    for i in 0..count {
+        let .Some(g) = t.goals[i] else { continue }
+        if marks >= seen.goals.len() { a.add(.Goals, "category $i has no mark for its goal"); return }
+        let m = seen.goals[marks].at
+        marks += 1
+        boxes.push((i, m))
+        if std.f64.abs(m.x + m.w / 2.0 - middle(seen, count, i)) > SLACK { a.add(.Goals, "the goal of $i is not beside its category") }
+        if std.f64.abs(m.y + m.h / 2.0 - axis.y_of(g)) > SLACK { a.add(.Goals, "the goal of $i is at ${m.y + m.h / 2.0}, not ${axis.y_of(g)}") }
+        if m.y + m.h / 2.0 < axis.top - SLACK || m.bottom() - m.h / 2.0 > axis.bottom + SLACK { a.add(.Goals, "the goal of $i leaves the plot") }
+        // Three pixels along the axis: thick enough to see, and too thin to hide a bar that no note counts.
+        if m.h < 2.0 || m.h > 3.0 + SLACK { a.add(.Goals, "the goal of $i is ${m.h} px thick") }
+        if seen.goals[marks - 1].paint != .Ink { a.add(.Goals, "the goal of $i is not in the colour of text") }
+        if g <= 0.0 { continue }
+        for k in 0..3 {
+            if zones >= seen.zones.len() { a.add(.Goals, "the goal of $i has no quarters"); return }
+            let z = seen.zones[zones]
+            zones += 1
+            let (low, high) = (axis.zero - axis.long(g) * k.to_f64() / 4.0, axis.zero - axis.long(g) * (k + 1).to_f64() / 4.0)
+            if std.f64.abs(z.at.bottom() - low) > SLACK || std.f64.abs(z.at.y - high) > SLACK || std.f64.abs(z.at.x + z.at.w / 2.0 - m.x - m.w / 2.0) > SLACK { a.add(.Goals, "quarter $k of $i is in the wrong place") }
+            if k > 0 && z.paint == seen.zones[zones - 2].paint { a.add(.Goals, "the quarters of $i look the same") }
+        }
+    }
+    if marks != seen.goals.len() || zones != seen.zones.len() { a.add(.Goals, "there are marks for goals that the data does not have") }
+    check_thickness(mut a, .Goals, "goals", boxes, false, 1.0, rows_of(seen, count), axis.zero, notes)
+    // The mark is higher than the bar, so that it shows behind a longer one as well.
+    let hidden: u64 = 0
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        if i >= seen.bars.len() { return }
+        let b = seen.bars[i].at
+        if t.goals[v.category] is .Some(g) {
+            let y = axis.y_of(g)
+            if b.y > y - 2.5 && b.bottom() < y + 2.5 { hidden += 1 }
+            for m in seen.goals { if std.f64.abs(m.at.x + m.at.w / 2.0 - b.x - b.w / 2.0) < SLACK && m.at.w < b.w * 1.2 { a.add(.Goals, "the goal beside bar $i is no higher than the bar"); break } }
+        }
+    }
+    if hidden > 0 && !noted(notes, "$hidden bar${if hidden == 1 { "" } else { "s" }} ${if hidden == 1 { "is" } else { "are" }} too short to be seen") { a.add(.Goals, "$hidden bars are hidden by their goals, with no note") }
+}

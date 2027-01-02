@@ -11,7 +11,12 @@ pub struct Linear {
 }
 
 /// Where `v` is between the ends, from 0 to 1.
-pub fn Linear.place(s: Linear, v: f64) -> f64 { (v - s.low) / (s.high - s.low) }
+pub fn Linear.place(s: Linear, v: f64) -> f64 { share(s.low, s.high, v) }
+
+/// How far `v` is on the way from `low` to `high`, which may be further apart than any number.
+priv fn share(low: f64, high: f64, v: f64) -> f64 {
+    if high - low < std.f64.INFINITY { (v - low) / (high - low) } else { (v / 2.0 - low / 2.0) / (high / 2.0 - low / 2.0) }
+}
 
 /// Whether two values are too close to tell apart by labels of a sane length.
 pub fn is_flat(a: f64, b: f64) -> bool { std.f64.abs(b - a) <= 1.0e-9 * std.f64.max(std.f64.abs(a), std.f64.abs(b)) }
@@ -28,19 +33,20 @@ pub fn range(low: f64, high: f64) -> (f64, f64) {
 pub fn linear(min: f64, max: f64, intervals: u64, whole: bool = false) -> Linear {
     let (low, high) = range(min, max)
     // With nothing to show but zero, any other tick would suggest a range the data does not have.
-    if high - low < 1.0e-200 { return Linear { low: 0.0, high: 1.0, ticks: [0.0], labels: ["0"] } }
-    let step = data.step_for(high - low, intervals)
+    if low == high { return Linear { low: 0.0, high: 1.0, ticks: [0.0], labels: ["0"] } }
+    let step = data.step_between(low, high, intervals)
     if whole && step.exponent < 0 { step = data.Step { digit: 1, exponent: 0 } }
-    let size = step.times(1)
     // A bound that is a whole number of steps must not gain one from rounding error.
-    let from = std.f64.floor(low / size + 1.0e-9).to_i64()
-    let to = std.f64.ceil(high / size - 1.0e-9).to_i64()
+    let from = std.f64.floor(step.count(low) + 1.0e-9).to_i64()
+    let to = std.f64.ceil(step.count(high) - 1.0e-9).to_i64()
     let ticks: Vec<f64> = []
-    for i in from..=to { ticks.push(step.times(i)) }
+    // Past the largest number there can be no tick, and the axis ends there.
+    for i in from..=to { if std.f64.abs(step.times(i)) <= std.f64.MAX { ticks.push(step.times(i)) } }
+    if ticks.len() < 2 && intervals < 8 { return linear(min, max, intervals + 1, whole) }
     let top = std.f64.max(std.f64.abs(step.times(from)), std.f64.abs(step.times(to)))
     let labels: Vec<str> = []
     for t in ticks { labels.push(number(t, step, top)) }
-    Linear { low: step.times(from), high: step.times(to), ticks, labels }
+    Linear { low: std.f64.max(step.times(from), -std.f64.MAX), high: std.f64.min(step.times(to), std.f64.MAX), ticks, labels }
 }
 
 /// Writes `v` with every digit that `step` needs. `top` is the largest size on the axis: all

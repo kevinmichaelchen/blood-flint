@@ -1,0 +1,20 @@
+{
+  "data": {
+    "values": [
+      { "month": "2026-01-31", "kind": "Planned", "hours": 41 },
+      { "month": "2026-01-31", "kind": "Unplanned", "hours": 22 },
+      { "month": "2026-02-28", "kind": "Planned", "hours": 38 },
+      { "month": "2026-02-28", "kind": "Unplanned", "hours": -6 },
+      { "month": "2026-03-31", "kind": "Planned", "hours": 55 },
+      { "month": "2026-03-31", "kind": "Unplanned", "hours": 19 },
+      { "month": "2026-04-30", "kind": "Planned", "hours": 60 },
+      { "month": "2026-04-30", "kind": "Unplanned", "hours": 31 }
+    ]
+  },
+  "semantic_types": { "month": "Date", "hours": "Quantity", "kind": "Category" },
+  "chart_spec": {
+    "chartType": "Grouped Bar Chart",
+    "title": "Hours by month",
+    "encodings": { "x": "hours", "y": "month", "group": "kind" }
+  }
+}

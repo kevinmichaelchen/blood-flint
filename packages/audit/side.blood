@@ -1,0 +1,163 @@
+/// Reads charts that lie on their side.
+namespace audit
+
+/// The drawing stood up, so that the checks for upright charts can read it: what goes right goes up, and what
+/// goes down goes right. The legend stays as it is.
+priv fn upright(s: scene.Scene) -> scene.Scene {
+    let out = scene.Scene { kind: s.kind.clone(), width: s.height, height: s.width }
+    let open: Vec<bool> = []
+    for item in s.items {
+        let still = !open.is_empty() && open[open.len() - 1]
+        match item {
+            .Open(g) => {
+                still = still || g.class.starts_with("legend")
+                open.push(still)
+                let class = if g.class == "x-label" { "y-label" } else if g.class == "y-label" { "x-label" } else { g.class.clone() }
+                out.open(scene.Group { role: g.role, class, id: g.id.clone(), bounds: if g.bounds is .Some(b) { .Some(if still { b } else { up(b) }) } else { .None } })
+            }
+            .Close => { let _ = open.pop() ?? false; out.close() }
+            .Text(t) => out.text(scene.Text { text: t.text.clone(), x: t.x, y: t.y, width: t.width, font: t.font, anchor: t.anchor, paint: t.paint, turn: t.turn }),
+            .Icon(_) => {}
+            .Shape(shape) => {
+                let geom = if still { shape.geom.clone() } else {
+                    match shape.geom {
+                        .Box { rect, radius } => scene.Geom.Box { rect: up(rect), radius },
+                        .Ellipse { cx, cy, rx, ry } => scene.Geom.Ellipse { cx: cy, cy: -cx, rx: ry, ry: rx },
+                        .Path { segs } => {
+                            let turned: Vec<scene.Seg> = []
+                            for g in segs { match g { .Move { x, y } => turned.push(.Move { x: y, y: -x }), .Line { x, y } => turned.push(.Line { x: y, y: -x }), _ => turned.push(g) } }
+                            scene.Geom.Path { segs: turned }
+                        }
+                    }
+                }
+                out.shape(scene.Shape { geom, fill: shape.fill, stroke: shape.stroke, width: shape.width })
+            }
+        }
+    }
+    out
+}
+
+priv fn up(r: scene.Rect) -> scene.Rect { scene.Rect { x: r.y, y: -r.right(), w: r.h, h: r.w } }
+
+/// What is in the drawing, as if the chart stood upright.
+fn see(t: data.Table, s: scene.Scene) -> Seen { if t.sideways { read(upright(s)) } else { read(s) } }
+
+/// What a chart on its side has to keep to besides: names on the left of the plot, numbers below it,
+/// and a plot that is not squashed from above either.
+fn check_side(mut a: Auditor, s: scene.Scene, notes: Vec<str>) {
+    let seen = read(s)
+    // Each line of the grid runs from the top of the plot to its bottom.
+    let (top, bottom, left) = (std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.INFINITY)
+    for item in upright(s).items { if item is .Shape(shape) && shape.geom is .Path { segs } && shape.stroke == .SurfaceAlt { for g in segs { match g { .Move { x, y } | .Line { x, y } => { top = std.f64.min(top, x); bottom = std.f64.max(bottom, x); left = std.f64.min(left, -y) }, _ => {} } } } }
+    for w in seen.ticks { if w.at.right() > left { a.add(.Names, "\"${w.text}\" is not on the left of the plot") } }
+    for w in seen.names { if w.at.y < bottom { a.add(.Axis, "\"${w.text}\" is not below the plot") } }
+    if bottom - top < s.height / 4.0 && !noted(notes, "leaves little room") { a.add(.Readable, "the plot is ${bottom - top} px high of ${s.height}, with no note") }
+}
+
+/// The ticks before zero count up as well, so what they say is how far they are on the other side.
+fn count_both_ways(mut seen: Seen) {
+    for w in mut seen.ticks {
+        if w.text == "0" { break }
+        w.text = "−${w.text}"
+    }
+}
+
+/// Checks each bar of a pyramid: the first group on one side of zero and the second on the other.
+fn check_halves(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+    if seen.bars.len() != t.values.len() { a.add(.Bars, "${t.values.len()} values but ${seen.bars.len()} bars"); return }
+    let count = t.categories.len()
+    let (_, x0, x1) = seen.grid[0]
+    let boxes: Vec<(u64, scene.Rect)> = []
+    for i in 0..t.values.len() { boxes.push((t.values[i].category, seen.bars[i].at)) }
+    check_thickness(mut a, .Bars, "bars", boxes, false, 1.0, rows_of(seen, count), axis.zero, notes)
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        let b = seen.bars[i].at
+        if std.f64.abs(b.x + b.w / 2.0 - middle(seen, count, v.category)) > SLACK || b.w > (x1 - x0) / count.to_f64() + SLACK { a.add(.Bars, "bar $i is not in its own category") }
+        if std.f64.abs(b.w - seen.bars[0].at.w) > SLACK { a.add(.Bars, "bar $i is not as wide as the others") }
+        let (up, down) = reach(seen.bars[i], axis.zero)
+        let (far, back) = if v.series == 0 { (down, up) } else { (up, down) }
+        let want = std.f64.max(axis.long(v.value), LEAST)
+        if std.f64.abs(far - want) > SLACK || std.f64.abs(back) > SLACK { a.add(.Bars, "bar $i reaches $far px from zero, not $want") }
+    }
+}
+
+/// A size as the SVG writes it.
+fn written(v: f64) -> f64 { std.f64.round(v * 100.0) / 100.0 }
+
+/// The middle of each category and half of its room.
+fn rows_of(seen: Seen, count: u64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let (_, x0, x1) = seen.grid[0]
+    for i in 0..count { out.push((middle(seen, count, i), (x1 - x0) / count.to_f64() / 2.0)) }
+    out
+}
+
+/// How far apart two slots side by side are, from the first bar that is not in the middle.
+fn lane_of(t: data.Table, slots: u64, rows: Vec<(f64, f64)>, boxes: Vec<(u64, scene.Rect)>) -> Option<f64> {
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        let place = v.series.to_f64() - (slots - 1).to_f64() / 2.0
+        if place != 0.0 { return .Some((boxes[i].1.x + boxes[i].1.w / 2.0 - rows[v.category].0) / place) }
+    }
+    .None
+}
+
+/// What a note says after the number of marks that cannot be seen.
+priv fn unseen_words(what: str) -> str { " of the $what cannot be seen, as there is less than a pixel for each. A larger baseSize or canvasSize would help." }
+
+/// Checks the note on the marks that cannot be seen against their number.
+fn check_unseen(mut a: Auditor, by: Promise, what: str, unseen: u64, notes: Vec<str>) {
+    let said = claimed(notes, unseen_words(what))
+    if (said ?? 0) != unseen || (unseen == 0 && said is .Some(_)) { a.add(by, "$unseen of the $what cannot be seen, but the note says ${said}") }
+}
+
+/// Checks that each mark shows a whole pixel, or that a note counts those that do not. Marks come by category, and
+/// then from left to right if they are side by side, where each lies over those before it. Of two that are less than
+/// a pixel apart, the first still shows where it is longer, or on the other side of `zero`. `room` is the height of
+/// a row that is enough for all it can hold.
+fn check_thickness(mut a: Auditor, by: Promise, what: str, boxes: Vec<(u64, scene.Rect)>, side: bool, room: f64, rows: Vec<(f64, f64)>, zero: f64, notes: Vec<str>) {
+    let unseen: u64 = 0
+    for i in 0..boxes.len() {
+        let (row, b) = boxes[i]
+        let shows = written(b.w) >= 1.0
+        if shows && side {
+            let (top, bottom, covered) = (zero, zero, false)
+            for j in i + 1..boxes.len() {
+                let (other, o) = boxes[j]
+                if other != row || written(o.x - b.x) >= 1.0 { break }
+                covered = true
+                top = std.f64.min(top, o.y)
+                bottom = std.f64.max(bottom, o.bottom())
+            }
+            shows = !covered || written(top - b.y) >= 1.0 || written(b.bottom() - bottom) >= 1.0
+        }
+        if shows { continue }
+        unseen += 1
+        if row < rows.len() && 2.0 * rows[row].1 >= room { a.add(by, "$i of the $what shows less than a pixel, though its row has room for all"); return }
+    }
+    check_unseen(mut a, by, what, unseen, notes)
+}
+
+/// A chart on its side without a limit grows until each mark has a pixel, up to the highest a spec can ask for.
+/// `need` is how high the rows have to be for that.
+fn check_grown(mut a: Auditor, by: Promise, c: spec.Chart, s: scene.Scene, seen: Seen, need: f64, notes: Vec<str>) {
+    let (_, x0, x1) = seen.grid[0]
+    let any = for what in ["bars", "dots", "goals"] { if claimed(notes, unseen_words(what)) is .Some(_) { break true } } else { false }
+    if any && s.height + 1.0 - (x1 - x0) + need <= (c.max_height ?? spec.MAX_SIDE) { a.add(by, "marks cannot be seen in a drawing ${s.height} px high, which could be higher") }
+}
+
+/// The mark of a goal has to be longer than a bar of one pixel.
+priv const SLIM: f64 = 1.6
+
+/// The height of all rows in which each mark has a pixel, with the slots of a row as close as that allows.
+fn least_rows(form: spec.Form, t: data.Table) -> f64 {
+    let each = if form == .Bullet { SLIM } else { 1.0 }
+    if form is .GroupedBar | .Lollipop {
+        for i in 1..std.num.max(t.values.len(), 1) {
+            let (p, q) = (t.values[i - 1], t.values[i])
+            if p.category == q.category { each = std.f64.max(each, 1.0 + (t.series.len() - 1).to_f64() / (q.series - p.series).to_f64()) }
+        }
+    }
+    each * t.categories.len().to_f64()
+}

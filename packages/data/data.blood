@@ -42,7 +42,39 @@ pub struct Table {
     pub gaps: Vec<(u64, u64)>
     /// What a reader of the chart should know about rows that were changed or left out.
     pub notes: Vec<str>
+    /// The values run along x, and the categories down y.
+    pub sideways: bool = false
+    /// For a Gantt chart: where each value starts, as the value itself is where it ends, and every start and end.
+    pub starts: Vec<f64> = []
+    pub times: Option<Labels> = .None
+    /// For a bullet chart: the goal of each category, where it has one.
+    pub goals: Vec<Option<f64>> = []
 }
+
+priv fn is_measure(e: spec.Encoding) -> bool { e.aggregate != .None || e.kind == .Some(.Measure) }
+
+/// Whether x holds the values of a chart that can have them on either axis. Where the spec does not
+/// say what x and y hold, numbers are values.
+priv fn is_on_x(c: spec.Chart) -> bool {
+    if c.form == .Gantt { return true }
+    if c.form == .Bullet { return !is_measure(c.y) && !(c.x.kind is .Some(.Name) | .Some(.Date)) && !(c.x.kind is .None && c.y.kind is .None && any_number(c.y.cells) && any_text(c.x.cells)) }
+    if !c.form.turns() || is_measure(c.y) { return false }
+    is_measure(c.x) || (c.x.kind is .None && any_number(c.x.cells) && !(c.y.kind is .None && any_number(c.y.cells)))
+}
+
+/// What the axis of the values is called. In a Gantt chart it shows the starts and the ends.
+pub fn measure_title(c: spec.Chart) -> str {
+    let title = measure_of(c).title
+    if c.form != .Gantt { return title.clone() }
+    let (from, to) = (c.x.title.trim(), if c.other is .Some(e) { e.title.trim() } else { "" })
+    if from.is_empty() || to.is_empty() || from == to { "$from${if from == to { "" } else { to }}" } else { "$from to $to" }
+}
+
+/// The channel that holds the values.
+pub fn measure_of(c: spec.Chart) -> view spec.Encoding { if is_on_x(c) { c.x } else { c.y } }
+
+/// The channel that holds the categories.
+pub fn names_of(c: spec.Chart) -> view spec.Encoding { if is_on_x(c) { c.y } else { c.x } }
 
 priv fn cell_text(c: spec.Cell) -> Option<str> {
     match c {
@@ -52,6 +84,8 @@ priv fn cell_text(c: spec.Cell) -> Option<str> {
         .Number(n) => {
             let s = ""
             std.text.push_f64_trimmed(mut s, n, 12)
+            // Numbers that need more places than that keep them all, as two names must not become one.
+            if (std.num.parse_f64(s) ?? 0.0) != n { s = "$n" }
             .Some(if s == "-0" { "0" } else { s })
         }
     }
@@ -154,28 +188,37 @@ priv fn any_number(cells: Vec<spec.Cell>) -> bool {
     false
 }
 
+priv fn any_text(cells: Vec<spec.Cell>) -> bool {
+    for c in cells { if c is .Text(_) { return true } }
+    false
+}
+
 priv fn rows_are(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
 
 pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     let along = chart.form is .Line | .Area | .Scatter
-    if chart.x.kind == .Some(.Measure) && !along {
-        fail .Unsupported { names: ["horizontal bars, or a number on both axes (chart_spec.encodings.x is a measure)"] }
+    // A pyramid lies on its side whichever channel holds its values.
+    let sideways = is_on_x(chart) || chart.form == .Pyramid
+    let across = names_of(chart)
+    let up = measure_of(chart)
+    if is_measure(across) && !along {
+        fail .Unsupported { names: ["a number on both axes (chart_spec.encodings.x and y are both measures)"] }
     }
-    let counting = chart.y.aggregate == .Some(.Count)
-    if !counting && (chart.y.kind is .Some(.Name) | .Some(.Date)) {
+    let counting = up.aggregate == .Some(.Count)
+    if !counting && (up.kind is .Some(.Name) | .Some(.Date)) {
         fail .Unsupported { names: ["a category or date on y (chart_spec.encodings.y must be a measure)"] }
     }
-    let numbers = chart.x.kind == .Some(.Measure) || (chart.x.kind is .None && any_number(chart.x.cells))
+    let numbers = across.kind == .Some(.Measure) || (across.kind is .None && any_number(across.cells))
     if numbers && !along {
-        fail .Invalid { message: "${chart.x.field} holds numbers. Give it a semantic type such as Year or Category to use it as a category." }
+        fail .Invalid { message: "${across.field} holds numbers. Give it a semantic type such as Year or Category to use it as a category." }
     }
-    let dated = chart.x.kind == .Some(.Date) || (chart.x.kind is .None && all_dates(chart.x.cells))
+    let dated = holds_dates(across)
     let (at, categories) = if numbers {
-        number_numbers(chart.x.cells, chart.x.field)?
+        number_numbers(across.cells, across.field)?
     } else if dated {
-        number_dates(chart.x.cells, chart.x.field)?
+        number_dates(across.cells, across.field)?
     } else {
-        let (ids, names) = number_names(chart.x.cells)
+        let (ids, names) = number_names(across.cells)
         (ids, Labels.Names(names))
     }
     let series: Vec<str> = []
@@ -194,26 +237,28 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     for i in 0..chart.rows {
         let v = 1.0
         if !counting {
-            match chart.y.cells[i] {
+            match up.cells[i] {
                 .Number(n) => v = n,
                 .Missing => { holes.push(at[i] * width + of[i]); continue }
-                .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${chart.y.field} is not a number." },
+                .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${up.field} is not a number." },
             }
         }
         found.push((at[i] * width + of[i], v))
     }
     found.sort_by { (a: (u64, f64), b: (u64, f64)) -> Ordering => a.0.cmp(b.0) }
-    let apart = chart.form == .Scatter && chart.y.aggregate is .None
+    let apart = chart.form == .Scatter && up.aggregate is .None
     let values: Vec<Value> = []
     let repeated: u64 = 0
     let i: u64 = 0
     while i < found.len() {
         let code = found[i].0
-        let total = 0.0
+        let sum = Sum {}
         let n: u64 = 0
-        while i < found.len() && found[i].0 == code && !(apart && n > 0) { total += found[i].1; n += 1; i += 1 }
+        while i < found.len() && found[i].0 == code && !(apart && n > 0) { sum.add(found[i].1); n += 1; i += 1 }
         if n > 1 { repeated += 1 }
-        if chart.y.aggregate == .Some(.Mean) { total = total / n.to_f64() }
+        // A value by itself is not a sum, and stays as it is.
+        let total = if n == 1 { found[i - 1].1 + 0.0 } else { sum.value() }
+        if up.aggregate == .Some(.Mean) { total = total / n.to_f64() }
         values.push(Value { category: code / width, series: code % width, value: total })
     }
 
@@ -228,9 +273,12 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     }
 
     let notes: Vec<str> = []
-    if empty > 0 { notes.push("${rows_are(empty)} without a value for ${chart.y.field} ${if chart.form != .Scatter { "left a gap" } else if empty == 1 { "is left out" } else { "are left out" }}.") }
-    if repeated > 0 && chart.y.aggregate is .None {
+    if empty > 0 { notes.push("${rows_are(empty)} without a value for ${up.field} ${if chart.form != .Scatter { "left a gap" } else if empty == 1 { "is left out" } else { "are left out" }}.") }
+    // A bullet chart takes no aggregate.
+    if repeated > 0 && chart.form == .Bullet {
+        notes.push("$repeated of the bars ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category.")
+    } else if repeated > 0 && up.aggregate is .None {
         notes.push("$repeated of the ${if chart.form is .Line | .Area { "points" } else { "bars" }} ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
     }
-    Table { categories, series, values, gaps, notes }
+    Table { categories, series, values, gaps, notes, sideways }
 }

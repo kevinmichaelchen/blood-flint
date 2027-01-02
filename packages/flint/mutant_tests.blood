@@ -1,7 +1,7 @@
 /// Breaks good drawings on purpose. A check that misses one of these proves nothing.
 namespace flint
 
-priv enum Edit { Shift(f64, f64), Taller(f64), Paint(u32), Say(str), Small, Drop, Join }
+priv enum Edit { Shift(f64, f64), Taller(f64), Wider(f64), Paint(u32), Say(str), Small, Hide, Drop, Join }
 
 /// Changes the `nth` group of a class, with everything in it.
 priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
@@ -25,7 +25,7 @@ priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
             }
             .Shape(shape) => {
                 if inside && how is .Drop { continue }
-                let fill = if inside && how is .Paint(n) && shape.fill != .None { scene.Paint.Series(n) } else { shape.fill }
+                let fill = if inside && how is .Hide { scene.Paint.None } else if inside && how is .Paint(n) && shape.fill != .None { scene.Paint.Series(n) } else { shape.fill }
                 let stroke = if inside && how is .Paint(n) && shape.stroke != .None { scene.Paint.Series(n) } else { shape.stroke }
                 let (dx, dy) = if inside && how is .Shift(dx, dy) { (dx, dy) } else { (0.0f64, 0.0f64) }
                 match shape.geom {
@@ -63,6 +63,7 @@ priv fn moved(r: scene.Rect, how: Edit) -> scene.Rect {
     match how {
         .Shift(dx, dy) => scene.Rect { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h },
         .Taller(by) => scene.Rect { x: r.x, y: r.y - by, w: r.w, h: r.h + by },
+        .Wider(by) => scene.Rect { x: r.x, y: r.y, w: r.w + by, h: r.h },
         _ => r,
     }
 }

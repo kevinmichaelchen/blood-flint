@@ -7,15 +7,47 @@ pub struct Step { pub digit: i64, pub exponent: i64 }
 
 priv fn power(n: i64) -> f64 { std.f64.pow(10.0, n.to_f64()) }
 
+/// The largest power of ten that a number can hold. Numbers go on to become smaller than one over it.
+priv const MOST: i64 = 308
+/// Below this size a number has fewer digits than usual, and a part of it may be nothing at all.
+priv const TINY: f64 = 1.0e-290
+/// The smallest number above zero is nearly 5e-324, so no step can be smaller.
+priv const SMALLEST: Step = Step { digit: 5, exponent: -324 }
+
 /// `count` steps, without the rounding error of adding them up. Dividing by a whole power of
 /// ten is exact where multiplying by 0.1 is not.
 pub fn Step.times(s: Step, count: i64) -> f64 {
     let n = (count * s.digit).to_f64()
-    if s.exponent >= 0 { n * power(s.exponent) } else { n / power(-s.exponent) }
+    if s.exponent >= 0 { n * power(s.exponent) }
+    else if s.exponent < -MOST { n / power(-s.exponent - MOST) / power(MOST) }
+    else { n / power(-s.exponent) }
 }
 
-/// The smallest step of 1, 2 or 5 that covers `span` in no more than `intervals` parts.
-pub fn step_for(span: f64, intervals: u64) -> Step {
+/// How many steps `v` is. The size of a very small step is itself too rough to divide by.
+pub fn Step.count(s: Step, v: f64) -> f64 {
+    if s.exponent < -MOST {
+        let n = v * power(MOST) * power(-s.exponent - MOST) / s.digit.to_f64()
+        // The smallest numbers are some way off what they are written as, such as 5e-324.
+        return if s.times(std.f64.round(n).to_i64()) == v { std.f64.round(n) } else { n }
+    }
+    let size = s.times(1)
+    if size < TINY { v * power(-s.exponent) / s.digit.to_f64() }
+    else if size == std.f64.INFINITY { v / power(s.exponent) / s.digit.to_f64() }
+    else { v / size }
+}
+
+/// The smallest step of 1, 2 or 5 that gets from `low` to `high` in no more than `intervals` parts.
+pub fn step_between(low: f64, high: f64, intervals: u64) -> Step {
+    let span = high - low
+    // Worked out for numbers of a usual size, as the span or a part of it may be past what a number can hold.
+    let shift: i64 = if span < TINY { 40 } else if span > 1.0e300 { -40 } else { 0 }
+    if shift == 0 { return step_for(span, intervals) }
+    let s = step_for(high * power(shift) - low * power(shift), intervals)
+    s.exponent -= shift
+    if s.exponent < SMALLEST.exponent || (s.exponent == SMALLEST.exponent && s.digit < SMALLEST.digit) { SMALLEST } else { s }
+}
+
+priv fn step_for(span: f64, intervals: u64) -> Step {
     let least = span / std.num.max(intervals, 1).to_f64()
     let exponent = std.f64.floor(std.f64.log10(least)).to_i64()
     for e in [exponent - 1, exponent, exponent + 1] {

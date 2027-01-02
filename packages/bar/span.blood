@@ -5,8 +5,12 @@ namespace bar
 pub const MAX_BARS: u64 = 5_000
 /// Wider than this, a few bars look like blocks.
 priv const WIDEST: f64 = 56.0
+/// Sticks side by side look like a group only if they are closer than this.
+priv const LANE: f64 = 20.0
 /// The least a bar reaches from zero, so that it can be seen.
 priv const LEAST: f64 = 1.0
+/// An SVG holds two decimals, in which this much is a whole pixel.
+priv const PIXEL: f64 = 0.995
 
 /// A bar from one value to another.
 @derive(Copy, Eq, Show)
@@ -19,6 +23,14 @@ pub struct Span {
     pub to: f64
     /// Rests on other bars or carries them, so it cannot be made larger than it is.
     pub stacked: bool = false
+}
+
+/// How a span is drawn.
+@derive(Copy, Eq, Show)
+pub enum Mark {
+    Bar
+    /// A thin line with a dot at the value.
+    Stick
 }
 
 /// What sets one chart type apart.
@@ -36,6 +48,12 @@ pub struct Form {
     /// What a bar that cannot be made larger is called, and what it is part of.
     pub part: str = "part"
     pub whole: str = "stacks"
+    pub mark: Mark = .Bar
+    /// The first series is on the other side of zero than the second, though its values are not negative.
+    pub mirrored: bool = false
+    /// For a bullet chart: the goal of each category.
+    pub goals: Vec<Option<f64>> = []
+    pub marks: str = "bars"
 }
 
 priv fn category_name(l: data.Labels, i: u64) -> str {
@@ -51,14 +69,89 @@ priv fn category_name(l: data.Labels, i: u64) -> str {
     }
 }
 
-priv fn place(p: plot.Plot, s: Span, x: f64, width: f64) -> scene.Rect {
-    let (a, b) = (p.y_at(s.from), p.y_at(s.to))
+/// What marks a bar in the SVG. Only the places of its category and series, from 1, as the names of both can be
+/// long and are in the drawing already. Upright bars keep the names they always had.
+priv fn mark_id(t: data.Table, form: spec.Form, category: u64, series: u64) -> str {
+    if !t.sideways && form != .Lollipop {
+        let name = category_name(t.categories, category)
+        return if t.series.is_empty() { name } else { "$name, ${t.series[series]}" }
+    }
+    if t.series.is_empty() { "${category + 1}" } else { "${category + 1}, ${series + 1}" }
+}
+
+/// Where the bar would be if the chart stood upright.
+priv fn place(p: plot.Plot, s: Span, x: f64, width: f64, mirrored: bool) -> scene.Rect {
+    let (a, b) = (p.level(s.from), p.level(s.to))
     if s.stacked { return scene.Rect { x, y: std.f64.min(a, b), w: width, h: std.f64.abs(a - b) } }
+    // Two zeros back to back share the line.
+    if mirrored && s.from == s.to { return scene.Rect { x, y: if s.series == 0 { a } else { a - LEAST }, w: width, h: LEAST } }
     // A zero gets a mark across the line, so that it looks neither missing nor larger than the
     // smallest bar.
     if s.from == s.to { return scene.Rect { x, y: a - LEAST, w: width, h: 2.0 * LEAST } }
     let h = std.f64.max(std.f64.abs(a - b), LEAST)
     scene.Rect { x, y: if s.to < s.from { a } else { a - h }, w: width, h }
+}
+
+/// The most a dot reaches from its value. No more than the smallest gap between the plot and its labels.
+priv const DOT: f64 = 4.0
+
+/// The space that a stick and its dot take in an upright chart.
+priv fn stick_box(p: plot.Plot, s: Span, middle: f64, width: f64) -> scene.Rect {
+    let r = std.f64.min(width / 2.0, DOT)
+    let (a, b) = (p.level(s.from), p.level(s.to))
+    scene.Rect { x: middle - r, y: std.f64.min(a, b - r), w: 2.0 * r, h: std.f64.max(a, b + r) - std.f64.min(a, b - r) }
+}
+
+priv fn draw_stick(mut p: plot.Plot, s: Span, name: str, all: scene.Rect, seen: bool) {
+    let (middle, r) = (all.x + all.w / 2.0, all.w / 2.0)
+    let (a, b) = (p.level(s.from), p.level(s.to))
+    let paint = scene.Paint.Series(s.series.to_u32())
+    p.scene.open(scene.Group { role: if seen { .Node } else { .Plain }, class: "stick", id: name.clone(), bounds: .Some(p.lay(all)) })
+    let (x0, y0) = p.spot(middle, a)
+    let (x1, y1) = p.spot(middle, b)
+    // A line of a pixel at least, unless there is no room for one.
+    if a != b { p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: paint, width: std.f64.min(std.f64.max(r, std.f64.min(all.w, 1.0)), 2.0) }) }
+    p.scene.shape(scene.Shape { geom: .Ellipse { cx: x1, cy: y1, rx: r, ry: r }, fill: paint })
+    p.scene.close()
+}
+
+priv fn too_thin(marks: str) -> str { "The $marks are thinner than a pixel. A larger baseSize or canvasSize would help." }
+
+/// The same with a count, for the types that keep a pixel for each bar where they can.
+priv fn unseen_note(n: u64, marks: str) -> str { "$n of the $marks cannot be seen, as there is less than a pixel for each. A larger baseSize or canvasSize would help." }
+
+priv fn has_goal(f: Form) -> bool {
+    for g in f.goals { if g is .Some(_) { return true } }
+    false
+}
+
+/// What the marks drawn after one do to it: whether any is less than a pixel beside it, and whether they leave no
+/// whole pixel of it free. Marks on the other side of zero, or shorter ones, leave its end free. `zero` is where the
+/// axis is, and the boxes stand upright.
+priv fn covered_by_next(f: Form, boxes: Vec<scene.Rect>, i: u64, lane: f64, zero: f64) -> (bool, bool) {
+    let s = f.spans[i]
+    let (top, bottom) = (zero, zero)
+    let beside = false
+    for j in i + 1..f.spans.len() {
+        let o = f.spans[j]
+        if o.category != s.category || o.slot <= s.slot || (o.slot - s.slot).to_f64() * lane >= PIXEL { break }
+        beside = true
+        top = std.f64.min(top, boxes[j].y)
+        bottom = std.f64.max(bottom, boxes[j].bottom())
+    }
+    (beside, beside && top - boxes[i].y < PIXEL && boxes[i].bottom() - bottom < PIXEL)
+}
+
+/// How high the row of a category must be to give each of its bars a pixel, however close their slots are.
+priv fn least_part(f: Form) -> f64 {
+    // Without marks there is nothing to see.
+    if f.spans.is_empty() && !has_goal(f) { return 0.0 }
+    let least = 1.0
+    for i in 1..std.num.max(f.spans.len(), 1) {
+        let (a, b) = (f.spans[i - 1], f.spans[i])
+        if a.category == b.category && b.slot > a.slot { least = std.f64.max(least, 1.0 + (f.slots - 1).to_f64() / (b.slot - a.slot).to_f64()) }
+    }
+    if f.goals.is_empty() { least } else { SLIM }
 }
 
 /// Draws the spans that `form` makes of the chart's data, with everything around them.
@@ -69,43 +162,82 @@ pub fn draw_spans<M: scene.Measure>(c: spec.Chart, form: data.Table -> Form, m: 
     let f = form(t)
     let (low, high) = (0.0f64, 0.0f64)
     for s in f.spans { low = std.f64.min(low, std.f64.min(s.from, s.to)); high = std.f64.max(high, std.f64.max(s.from, s.to)) }
+    for g in f.goals { if g is .Some(v) { low = std.f64.min(low, v); high = std.f64.max(high, v) } }
     let r = plot.request(c, t, f.kind, low, high)
     r.lanes = f.slots
+    r.mirrored = f.mirrored
     r.spaced = f.bins
     r.edges = f.bins
+    r.least = least_part(f)
     let p = plot.frame(r, m)
-    plot.describe(mut p, f.name, t, low, high)
+    if f.mirrored { plot.describe(mut p, f.name, t, 0.0, std.f64.max(-low, high)) } else { plot.describe(mut p, f.name, t, low, high) }
 
     // Bins touch but for a thin gap. Other bars stand apart.
     let bin = if f.bins && t.categories.len() > 1 { p.x_at(t.categories, 1) - p.x_at(t.categories, 0) } else { 0.0 }
-    let width = if f.bins { std.f64.max(bin - 1.0, bin * 0.9) } else { std.f64.min(p.band.part() * 0.8 / f.slots.to_f64(), WIDEST) }
+    let width = if f.bins { std.f64.max(bin - 1.0, bin * 0.9) } else { std.f64.min(p.band.part() * 0.8 / f.slots.to_f64(), if f.mark == .Stick { LANE } else { WIDEST }) }
+    let row = std.f64.min(p.band.part(), WIDEST)
+    // From one slot to the next. Bars without room for a pixel each get one anyway, over the slots beside them, as
+    // those are often empty.
+    let lane = width
+    let kept = p.sideways || f.mark == .Stick
+    if kept && width < 1.0 {
+        width = std.f64.min(p.band.part(), 1.0)
+        lane = if f.slots > 1 { std.f64.min((p.band.part() - width) / (f.slots - 1).to_f64(), 1.0) } else { width }
+    }
+    if !f.goals.is_empty() {
+        width = std.f64.max(row * THICK, std.f64.min(row / SLIM, 1.0))
+        draw_zones(mut p, f.goals, row)
+    }
+    let unseen: u64 = 0
     let thin: u64 = 0
+    // Under the dots, as it would cut those at zero in half.
+    if f.mark == .Stick { plot.baseline(mut p) }
     p.scene.open(scene.Group { class: "bars" })
+    let boxes: Vec<scene.Rect> = []
     for s in f.spans {
         let middle = if f.bins { p.x_at(t.categories, s.category) + bin / 2.0 } else { p.band.middle(s.category) }
-        let rect = place(p, s, middle + (s.slot.to_f64() - f.slots.to_f64() / 2.0) * width, width)
-        let name = category_name(t.categories, s.category)
-        if !t.series.is_empty() { name = "$name, ${t.series[s.series]}" }
+        let centre = middle + (s.slot.to_f64() - (f.slots - 1).to_f64() / 2.0) * lane
+        boxes.push(if f.mark == .Stick { stick_box(p, s, centre, width) } else { place(p, s, if width == lane { middle + (s.slot.to_f64() - f.slots.to_f64() / 2.0) * width } else { centre - width / 2.0 }, width, f.mirrored) })
+    }
+    for i in 0..f.spans.len() {
+        let s = f.spans[i]
+        let (beside, covered) = if kept { covered_by_next(f, boxes, i, lane, p.level(0.0)) } else { (false, false) }
+        if kept && (covered || width < PIXEL) { unseen += 1 }
+        let free = !beside && !(kept && width < PIXEL)
+        let name = mark_id(t, c.form, s.category, s.series)
+        let rect = boxes[i]
+        if f.mark == .Stick { draw_stick(mut p, s, name, rect, free); continue }
         let seen = rect.h >= LEAST
         if !seen { thin += 1 }
-        p.scene.open(scene.Group { role: if seen { .Node } else { .Plain }, class: "bar", id: name, bounds: .Some(rect) })
+        rect = p.lay(rect)
+        p.scene.open(scene.Group { role: if seen && free { .Node } else { .Plain }, class: "bar", id: name, bounds: .Some(rect) })
         p.scene.shape(scene.Shape { geom: .Box { rect, radius: 0.0 }, fill: .Series(s.series.to_u32()) })
         p.scene.close()
     }
     p.scene.close()
+    // The mark of a goal reaches past its bar on both sides.
+    let tall = std.f64.max(std.f64.max(row * TALL, 1.5 * width), std.f64.min(p.band.part(), 1.0))
+    draw_goals(mut p, f.goals, tall)
     if f.levels.len() > 1 {
         p.scene.open(scene.Group { class: "links" })
         for i in 1..f.levels.len() {
-            let y = p.y_at(f.levels[i - 1])
-            p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: p.band.middle(f.spans[i - 1].category) + width / 2.0, y }, .Line { x: p.band.middle(f.spans[i].category) - width / 2.0, y }] }, stroke: .Muted })
+            let y = p.level(f.levels[i - 1])
+            let (x0, y0) = p.spot(p.band.middle(f.spans[i - 1].category) + width / 2.0, y)
+            let (x1, y1) = p.spot(p.band.middle(f.spans[i].category) - width / 2.0, y)
+            p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: .Muted })
         }
         p.scene.close()
     }
-    plot.baseline(mut p)
-    if f.spans.is_empty() { plot.no_data(mut p, m) }
+    if f.mark == .Bar { plot.baseline(mut p) }
+    if f.spans.is_empty() && !has_goal(f) { plot.no_data(mut p, m) }
 
     let notes = plot.all_notes(t, p)
-    if width < 1.0 && !f.spans.is_empty() { notes.push("The bars are thinner than a pixel. A larger baseSize or canvasSize would help.") }
+    if kept { if unseen > 0 { notes.push(unseen_note(unseen, f.marks)) } } else if width < 1.0 && !f.spans.is_empty() { notes.push(too_thin(f.marks)) }
+    let goals: u64 = 0
+    for g in f.goals { if g is .Some(_) { goals += 1 } }
+    if goals > 0 && tall < PIXEL { notes.push(unseen_note(goals, "goals")) }
     if thin > 0 { notes.push("$thin ${f.part}${if thin == 1 { "" } else { "s" }} of the ${f.whole} ${if thin == 1 { "is" } else { "are" }} zero or too thin to see.") }
+    let hidden = if f.goals.is_empty() { 0u64 } else { covered(p, f) }
+    if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "bar is" } else { "bars are" }} too short to be seen beside ${if hidden == 1 { "its goal" } else { "their goals" }}.") }
     (p.scene, notes)
 }

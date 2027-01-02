@@ -7,6 +7,10 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
         .Bar => draw_spans(c, plain, m)?,
         .Histogram => draw_spans(c, histogram, m)?,
         .Waterfall => draw_spans(c, waterfall, m)?,
+        .Bullet => draw_spans(c, bullet, m)?,
+        .Gantt => draw_gantt(c, m)?,
+        .Pyramid => draw_spans(c, pyramid, m)?,
+        .Lollipop => draw_spans(c, lollipop, m)?,
         // `flint` sends no other form here.
         _ => draw_spans(c, stacked, m)?,
     }
@@ -25,6 +29,21 @@ priv fn stacked(t: data.Table) -> Form { Form { kind: "stacked-bar", name: "Stac
 
 /// The table already holds bins and their counts.
 priv fn histogram(t: data.Table) -> Form { Form { kind: "histogram", name: "Histogram", slots: 1, spans: stack(t.values), bins: true } }
+
+/// The first group counts to the left, and the second to the right.
+priv fn pyramid(t: data.Table) -> Form {
+    let spans: Vec<Span> = []
+    for v in t.values { spans.push(Span { category: v.category, series: v.series, slot: 0, from: 0.0, to: if v.series == 0 { -v.value } else { v.value } }) }
+    Form { kind: "pyramid", name: "Pyramid chart", slots: 1, spans, mirrored: true }
+}
+
+/// Side by side only if some category has several, as a colour often only repeats the category.
+priv fn lollipop(t: data.Table) -> Form {
+    let several = for i in 1..std.num.max(t.values.len(), 1) { if t.values[i].category == t.values[i - 1].category { break true } } else { false }
+    let spans: Vec<Span> = []
+    for v in t.values { spans.push(Span { category: v.category, series: v.series, slot: if several { v.series } else { 0 }, from: 0.0, to: v.value }) }
+    Form { kind: "lollipop", name: "Lollipop chart", slots: if several { t.series.len() } else { 1 }, spans, mark: .Stick, marks: "dots" }
+}
 
 /// Each change starts where the one before ended, and a total starts from zero.
 priv fn waterfall(t: data.Table) -> Form {

@@ -21,7 +21,8 @@ export function dice(seed) {
 
 const NAMES = ["a", "b", "North", "South east", "A rather long name that will not fit under one bar", "", " ", "é 漢字 😀", "<script>alert(1)</script>",
   "\"'&<>", "&amp;", "a\\nb", "a\nb", "\u0000\u0001\u001f", "\u202eabc", "\ufeffx", "]]>", "<b>x</b>", "0", "true"];
-const TYPES = ["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Histogram", "Waterfall Chart", "Line Chart", "Area Chart", "Scatter Plot"];
+const TYPES = ["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Histogram", "Waterfall Chart", "Line Chart", "Area Chart", "Scatter Plot", "Lollipop Chart",
+  "Pyramid Chart", "Gantt Chart", "Bullet Chart"];
 
 export function randomSpec(d) {
   const type = d.pick(TYPES);
@@ -41,10 +42,18 @@ export function randomSpec(d) {
   const chart = { chartType: type, encodings: { x: "x" } };
   if (type !== "Histogram") chart.encodings.y = d.chance(0.3) ? { field: "y", aggregate: d.pick(["sum", "mean", "count"]), title: d.pick(NAMES) } : "y";
   if (series && type !== "Waterfall Chart") chart.encodings.color = "s";
+  const other = { "Gantt Chart": "x2", "Bullet Chart": "goal" }[type];
+  if (other) {
+    for (const row of values) row.z = amount();
+    chart.encodings = { x: "y", [other]: "z", y: "x", ...(series && other === "x2" && { color: "s" }) };
+  } else if (["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Waterfall Chart", "Lollipop Chart", "Pyramid Chart"].includes(type) && d.chance(0.4)) {
+    const { x, y } = chart.encodings;
+    Object.assign(chart.encodings, { x: y, y: x });
+  }
   if (d.chance(0.6)) chart.title = d.pick(NAMES);
   if (d.chance(0.5)) chart.baseSize = { width: side(), height: side() };
   if (d.chance(0.3)) chart.canvasSize = { width: side(), height: side() };
-  return JSON.stringify({ data: { values }, semantic_types: { x: numbers ? "Number" : dates ? "Date" : "Category", y: "Number", s: "Category" }, chart_spec: chart });
+  return JSON.stringify({ data: { values }, semantic_types: { x: numbers ? "Number" : dates ? "Date" : "Category", y: "Number", z: "Number", s: "Category" }, chart_spec: chart });
 }
 
 const ODD = [null, true, "", "x", -1, 0, 1e308, -1e200, 1e-320, 9007199254740993, 1.5, [], {}, [[]], "9999-12-31", "0001-01-01", "2026-02-30", "\ud800", "sum", "temporal",

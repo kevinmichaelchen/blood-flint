@@ -1,0 +1,52 @@
+/// The table of a bullet chart.
+namespace data
+
+pub const MET: u64 = 0
+pub const BELOW: u64 = 1
+pub const NO_GOAL: u64 = 2
+
+/// What a category adds up.
+priv struct Sums { value: Sum = Sum {}, goal: Sum = Sum {}, several: bool = false }
+
+priv fn is_met(s: Sums, goal: f64) -> bool {
+    if s.several { return s.value.reaches(s.goal) }
+    let once = Sum {}
+    once.add(goal)
+    s.value.reaches(once)
+}
+
+/// One value and one goal for each category. The series say whether the goal is met.
+priv fn goals(c: spec.Chart) -> Table fails { spec.Error } {
+    let .Some(goal) = c.other else { fail .Invalid { message: "A Bullet Chart needs the channel goal." } }
+    if !is_on_x(c) { fail .Unsupported { names: ["an upright bullet chart (chart_spec.encodings.x must be a measure, and y a category)"] } }
+    if goal.kind is .Some(.Name) | .Some(.Date) { fail .Unsupported { names: ["a category or date on goal (chart_spec.encodings.goal must be a measure)"] } }
+    let t = group(c)?
+    // The same numbers that `group` gives the categories.
+    let (of, _) = if holds_dates(c.y) { number_dates(c.y.cells, c.y.field)? } else { let (ids, names) = number_names(c.y.cells); (ids, Labels.Names(names)) }
+    t.goals = Vec.filled<Option<f64>>(t.categories.len(), .None)
+    let sums = Vec.filled<Sums>(t.categories.len(), Sums {})
+    let lost: u64 = 0
+    for i in 0..c.rows {
+        let k = of[i]
+        if c.x.cells[i] is .Number(n) { sums[k].value.add(n) }
+        match goal.cells[i] {
+            .Number(n) => {
+                if t.goals[k] is .Some(first) { if n != first { sums[k].several = true } } else { t.goals[k] = .Some(n + 0.0) }
+                sums[k].goal.add(n)
+            }
+            .Missing => lost += 1,
+            .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${goal.field} is not a number." },
+        }
+    }
+    if lost > 0 { t.notes.push("${rows_are(lost)} without a value for ${goal.field} left a gap.") }
+    let several: u64 = 0
+    for i in 0..sums.len() { if sums[i].several { several += 1; t.goals[i] = .Some(sums[i].goal.value()) } }
+    if several > 0 { t.notes.push("$several ${if several == 1 { "goal is" } else { "goals are" }} the sum of different goals in the same category.") }
+    let name = if goal.title.trim().is_empty() { "goal" } else { goal.title }
+    t.series = ["Meets $name", "Below $name"]
+    for v in mut t.values {
+        v.series = if t.goals[v.category] is .Some(at) { if is_met(sums[v.category], at) { MET } else { BELOW } } else { NO_GOAL }
+        if v.series == NO_GOAL && t.series.len() == 2 { t.series.push("No $name") }
+    }
+    t
+}

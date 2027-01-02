@@ -1,0 +1,17 @@
+{
+  "data": {
+    "values": [
+      { "job": "parse", "begin": 0, "finish": 120 },
+      { "job": "layout", "begin": 118, "finish": 410 },
+      { "job": "layout", "begin": 300, "finish": 520 },
+      { "job": "draw", "begin": 520, "finish": 690 },
+      { "job": "write", "begin": 690, "finish": 705 }
+    ]
+  },
+  "semantic_types": { "job": "Category", "begin": "Number", "finish": "Number" },
+  "chart_spec": {
+    "chartType": "Gantt Chart",
+    "encodings": { "y": "job", "x": "begin", "x2": "finish" },
+    "baseSize": { "width": 480, "height": 240 }
+  }
+}

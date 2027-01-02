@@ -29,8 +29,16 @@ pub struct Request {
     pub spaced: bool = false
     /// For bins: labels along x are no closer together than the edges are.
     pub edges: bool = false
+    /// Categories go down the left, and values along the bottom.
+    pub sideways: bool = false
+    /// For a sideways chart whose values are on both sides of zero, and count up from it on both.
+    pub mirrored: bool = false
+    /// For a sideways chart along time or numbers, which then need not show zero.
+    pub timeline: Option<data.Labels> = .None
     /// How many bars stand side by side in each category.
     pub lanes: u64 = 1
+    /// For a sideways chart: the least height of a category in which every bar can be seen.
+    pub least: f64 = 1.0
     pub width: f64
     pub height: f64
     pub max_width: Option<f64> = .None
@@ -40,14 +48,28 @@ pub struct Request {
 pub struct Plot {
     pub scene: scene.Scene
     pub area: scene.Rect
+    /// Where the categories are: along x, or down y in a sideways chart.
     pub band: scale.Band
     /// Set when the chart asked for it and has dates or numbers.
     pub along: Option<scale.Along>
+    /// The axis of the values, which a sideways chart has along the bottom.
     pub y: scale.Linear
     pub notes: Vec<str>
+    pub sideways: bool = false
 }
 
 pub fn Plot.y_at(p: Plot, v: f64) -> f64 { p.area.bottom() - p.y.place(v) * p.area.h }
+
+/// Where a sideways chart has the value `v`.
+pub fn Plot.across(p: Plot, v: f64) -> f64 { if p.along is .Some(a) { a.place(v) } else { p.area.x + p.y.place(v) * p.area.w } }
+
+/// The height of `v` in a chart that stands upright. A chart is worked out as if it did, and
+/// `spot` and `lay` then turn each place: what would be up goes right, and what would be right goes down.
+pub fn Plot.level(p: Plot, v: f64) -> f64 { if p.sideways { -p.across(v) } else { p.y_at(v) } }
+
+pub fn Plot.spot(p: Plot, x: f64, y: f64) -> (f64, f64) { if p.sideways { (-y, x) } else { (x, y) } }
+
+pub fn Plot.lay(p: Plot, r: scene.Rect) -> scene.Rect { if p.sideways { scene.Rect { x: -r.bottom(), y: r.x, w: r.h, h: r.w } } else { r } }
 
 priv fn rule(mut s: scene.Scene, x0: f64, y0: f64, x1: f64, y1: f64, paint: scene.Paint) {
     s.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: paint })
@@ -61,16 +83,17 @@ priv fn backdrop(w: f64, h: f64) -> scene.Item {
 /// Keeps points at the ends off the edge of the plot.
 priv const INSET: f64 = 8.0
 
-priv fn along_of(r: Request, band: scale.Band) -> Option<scale.Along> {
-    if !r.spaced { return .None }
-    let n = r.categories.placed()
-    let (first, last) = match r.categories {
+priv fn along_of(l: data.Labels, band: scale.Band) -> Option<scale.Along> {
+    let n = l.placed()
+    let (first, last) = match l {
         .Names(_) => return .None,
         .Dates { moments, .. } => if n == 0 { (0.0f64, 0.0f64) } else { (moments[0].seconds.to_f64(), moments[n - 1].seconds.to_f64()) },
         .Numbers { values, .. } => if n == 0 { (0.0f64, 0.0f64) } else { (values[0], values[n - 1]) },
     }
     .Some(scale.Along { first, last, start: band.start + INSET, width: band.width - 2.0 * INSET })
 }
+
+priv fn spaced_of(r: Request, band: scale.Band) -> Option<scale.Along> { if r.spaced { along_of(r.categories, band) } else { .None } }
 
 /// Where category `i` of `l` is.
 pub fn Plot.x_at(p: Plot, l: data.Labels, i: u64) -> f64 { p.x_of(l.position(i)) }
@@ -161,14 +184,10 @@ priv fn widest<M: scene.Measure>(labels: Vec<str>, font: scene.Font, m: M) -> f6
 /// One way to draw the frame, with everything in its place, and what it costs the reader.
 priv struct Plan {
     look: Look
-    title: scene.Label
-    key: Key
-    y_title: scene.Label
-    x_title: scene.Label
+    head: Head
     y: scale.Linear
     band: scale.Band
     below: Below
-    top: f64
     /// Height of the plot, and of the drawing.
     plot: f64
     height: f64
@@ -176,8 +195,26 @@ priv struct Plan {
     cost: f64
 }
 
-/// The best plan with this look, or none if it cannot cost less than `beat`.
-priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M) -> Option<Plan> {
+/// The titles and the legend, which no later choice changes.
+struct Head {
+    title: scene.Label
+    key: Key
+    y_title: scene.Label
+    x_title: scene.Label
+    /// Where the plot can start.
+    top: f64
+    notes: Vec<str>
+    /// With the cost of the look.
+    cost: f64
+}
+
+fn Head.duplicate(h: Head) -> Head {
+    let key = Key { title: scene.copy_label(h.key.title), height: h.key.height }
+    for (l, x, y) in h.key.entries { key.entries.push((scene.copy_label(l), x, y)) }
+    Head { title: scene.copy_label(h.title), key, y_title: scene.copy_label(h.y_title), x_title: scene.copy_label(h.x_title), top: h.top, notes: h.notes.clone(), cost: h.cost }
+}
+
+priv fn head_of<M: scene.Measure>(r: Request, k: Look, width: f64, m: M) -> Head {
     let room = width - 2.0 * k.pad
     let notes: Vec<str> = []
     let fixed = k.cost
@@ -191,26 +228,49 @@ priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M)
     let (x_title, xt) = k.fit(r.x_title, k.label, room, 2, m)
     if xt { notes.push("The x-axis title was shortened to fit."); fixed += CUT }
 
-    if fixed >= beat { return .None }
-
     let top = k.pad + k.line() / 2.0 + y_title.height
     if title.height > 0.0 { top += title.height + k.gap }
     if key.height > 0.0 { top += key.height + k.gap }
+    Head { title, key, y_title, x_title, top, notes, cost: fixed }
+}
+
+priv fn draw_head(r: Request, p: Head, k: Look, width: f64, height: f64) -> scene.Scene {
+    let s = scene.Scene { kind: r.kind.clone(), width, height, title: if r.title.is_empty() { .None } else { .Some(r.title.clone()) } }
+    s.items.push(backdrop(width, height))
+    let y = k.pad
+    put(mut s, p.title, k.pad, y + p.title.height / 2.0, .Start, .Ink, "title")
+    if p.title.height > 0.0 { y += p.title.height + k.gap }
+    draw_key(mut s, p.key, k, y)
+    if p.key.height > 0.0 { y += p.key.height + k.gap }
+    put(mut s, p.y_title, k.pad, y + p.y_title.height / 2.0, .Start, .Muted, "y-title")
+    s
+}
+
+priv fn too_high(height: f64, limit: f64) -> str { "The drawing is ${height.to_u64()} px high, more than the ${limit.to_u64()} px allowed, as its text needs the room." }
+
+/// The best plan with this look, or none if it cannot cost less than `beat`.
+priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M) -> Option<Plan> {
+    let head = head_of(r, k, width, m)
+    let fixed = head.cost
+    if fixed >= beat { return .None }
+    let top = head.top
+    let x_title = head.x_title.height
+    let notes = head.notes.clone()
 
     // The ticks need the plot's height, which depends on the labels below, which depend on the
     // width that the tick labels leave. So the ticks are chosen twice, first with a guess.
-    let guess = k.gap + 2.0 * k.line() + x_title.height + k.pad
+    let guess = k.gap + 2.0 * k.line() + x_title + k.pad
     let fair = std.f64.min(r.height * 0.55, cap(r) - top - guess)
     let (guessed, _) = best_ticks(r, k, std.f64.max(std.f64.max(goal(r) - top - guess, fair), LEAST))
     let left = k.pad + widest(guessed.labels, k.label, m) + 8.0
     let band = scale.Band { start: left, width: width - left - k.pad, count: r.categories.len() }
 
-    let choices = label_choices(r.categories, along_of(r, band), r.edges, band, width, k, m)
+    let choices = label_choices(r.categories, spaced_of(r, band), r.edges, band, width, k, m)
     let pick: u64 = 0
     let least = std.f64.INFINITY
     let (y, plot, height) = (copy_linear(guessed), 0.0f64, 0.0f64)
     for c in 0..choices.len() {
-        let under = k.gap + choices[c].height + x_title.height + k.pad
+        let under = k.gap + choices[c].height + x_title + k.pad
         // Labels must not squeeze the plot away. It keeps a fair share of the height by growing
         // the drawing, if that is allowed, and at least enough to set the tick labels apart.
         let share = std.f64.min(r.height * 0.55, cap(r) - top - under)
@@ -231,7 +291,7 @@ priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M)
     if least >= beat { return .None }
     if is_cramped(r, y, plot, height) { notes.push("The text leaves little room for the data. A larger baseSize or canvasSize would help.") }
     let below = choices.swap_remove(pick) ?? Below {}
-    .Some(Plan { look: k, title, key, y_title, x_title, y, band, below, top, plot, height, notes, cost: least })
+    .Some(Plan { look: k, head, y, band, below, plot, height, notes, cost: least })
 }
 
 priv fn is_cramped(r: Request, y: scale.Linear, plot: f64, height: f64) -> bool { plot * used(y, r.low, r.high) < height * LEAST_SHARE }
@@ -240,6 +300,7 @@ priv fn copy_linear(y: scale.Linear) -> scale.Linear { scale.Linear { low: y.low
 
 /// Draws everything but the data, in the way that costs the reader least of all those tried.
 pub fn frame<M: scene.Measure>(r: Request, m: M) -> Plot {
+    if r.sideways { return side_frame(r, m) }
     let guess = scale.linear(r.low, r.high, 6, r.whole)
     let width = choose_width(r, widest(guess.labels, LABEL, m) + LOOKS[0].pad + 8.0, m)
     // Each plan costs less than the one before. The first look always gives one.
@@ -257,23 +318,14 @@ pub fn frame<M: scene.Measure>(r: Request, m: M) -> Plot {
 
 priv fn draw_frame<M: scene.Measure>(r: Request, p: Plan, width: f64, m: M) -> Plot {
     let k = p.look
-    let s = scene.Scene { kind: r.kind.clone(), width, height: p.height, title: if r.title.is_empty() { .None } else { .Some(r.title.clone()) } }
-    s.items.push(backdrop(width, p.height))
-    let y = k.pad
-    put(mut s, p.title, k.pad, y + p.title.height / 2.0, .Start, .Ink, "title")
-    if p.title.height > 0.0 { y += p.title.height + k.gap }
-    draw_key(mut s, p.key, k, y)
-    if p.key.height > 0.0 { y += p.key.height + k.gap }
-    put(mut s, p.y_title, k.pad, y + p.y_title.height / 2.0, .Start, .Muted, "y-title")
-
     let left = p.band.start
-    let area = scene.Rect { x: left, y: p.top, w: p.band.width, h: p.plot }
+    let area = scene.Rect { x: left, y: p.head.top, w: p.band.width, h: p.plot }
     let notes = p.notes.clone()
     if r.max_height is .Some(limit) && p.height > limit {
-        notes.push("The drawing is ${p.height.to_u64()} px high, more than the ${limit.to_u64()} px allowed, as its text needs the room.")
+        notes.push(too_high(p.height, limit))
     }
     for n in p.below.notes { notes.push(n.clone()) }
-    let out = Plot { scene: s, area, band: p.band, along: along_of(r, p.band), y: copy_linear(p.y), notes }
+    let out = Plot { scene: draw_head(r, p.head, k, width, p.height), area, band: p.band, along: spaced_of(r, p.band), y: copy_linear(p.y), notes }
     out.scene.open(scene.Group { class: "grid" })
     for t in out.y.ticks { let at = out.y_at(t); rule(mut out.scene, left, at, area.right(), at, .SurfaceAlt) }
     out.scene.close()
@@ -292,14 +344,19 @@ priv fn draw_frame<M: scene.Measure>(r: Request, p: Plan, width: f64, m: M) -> P
         else { put(mut out.scene, l.label, l.x, under + l.label.height / 2.0, .Middle, .Ink, "x-label") }
     }
     // Under the middle of the plot, unless it would leave the drawing on the right.
-    let half = p.x_title.width / 2.0
-    put(mut out.scene, p.x_title, std.f64.min(left + area.w / 2.0, width - k.pad - half), under + p.below.height + p.x_title.height / 2.0, .Middle, .Muted, "x-title")
+    let half = p.head.x_title.width / 2.0
+    put(mut out.scene, p.head.x_title, std.f64.min(left + area.w / 2.0, width - k.pad - half), under + p.below.height + p.head.x_title.height / 2.0, .Middle, .Muted, "x-title")
     out
 }
 
 /// The line for zero, if it is on the axis. Drawn after bars, so that it is not broken up.
 pub fn baseline(mut p: Plot) {
     if p.y.low > 0.0 || p.y.high < 0.0 { return }
+    if p.sideways {
+        let at = p.across(0.0)
+        rule(mut p.scene, at, p.area.y, at, p.area.bottom(), .Ink)
+        return
+    }
     let at = p.y_at(0.0)
     rule(mut p.scene, p.area.x, at, p.area.right(), at, .Ink)
 }

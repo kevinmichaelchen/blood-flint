@@ -1,0 +1,58 @@
+/// Adds up as on paper, one decimal digit in each column. Slower and simpler than `data`, so that the two can be compared.
+namespace audit
+
+/// From 10^-240 to 10^219, which has room for every number in a spec and a hundred thousand of the largest.
+priv const COLUMNS: u64 = 460
+priv const POINT: i64 = 240
+
+struct Exact { columns: Vec<i64> = [] }
+
+fn Exact.add(mut e: Exact, n: f64) {
+    if e.columns.is_empty() { e.columns = Vec.filled<i64>(COLUMNS, 0) }
+    let text = "${std.f64.abs(n)}".lower()
+    let end = text.find("e") ?? text.len()
+    let after = if end < text.len() { text[end + 1..text.len()].clone() } else { "0" }
+    let power = std.num.parse_i64(after.replace("+", "")) ?? 0
+    let dot = text.find(".") ?? end
+    for i in 0..end {
+        if i == dot { continue }
+        // The digit just before the dot counts ones.
+        let place = dot.to_i64() - i.to_i64() - (if i < dot { 1 } else { 0 }) + power
+        let digit = (text.byte(i) - '0').to_i64()
+        if digit > 0 { e.columns[(place + POINT).to_u64()] += if n < 0.0 { -digit } else { digit } }
+    }
+}
+
+/// -1, 0 or 1, and the columns of the sum without its sign, each from 0 to 9.
+fn Exact.signed(e: Exact) -> (i64, Vec<i64>) {
+    let c = e.columns.clone()
+    // The top column that is not zero decides the sign once no column can be outweighed by those below.
+    for sign in [1i64, -1] {
+        let d = c.clone()
+        let carry: i64 = 0
+        for k in 0..d.len() {
+            let all = d[k] * sign + carry
+            d[k] = (all % 10 + 10) % 10
+            carry = (all - d[k]) / 10
+        }
+        if carry < 0 { continue }
+        for digit in d { if digit != 0 { return (sign, d) } }
+        return (0, d)
+    }
+    (0, c)
+}
+
+fn Exact.value(e: Exact) -> f64 {
+    let (sign, d) = e.signed()
+    if sign == 0 { return 0.0 }
+    let text = if sign < 0 { "-" } else { "" }
+    for i in 0..d.len() { text.push("${d[d.len() - 1 - i]}") }
+    std.num.parse_f64("${text}e-$POINT") ?? std.f64.NAN
+}
+
+/// This sum without the other.
+fn Exact.less(e: Exact, other: Exact) -> Exact {
+    let out = Exact { columns: if e.columns.is_empty() { Vec.filled<i64>(COLUMNS, 0) } else { e.columns.clone() } }
+    for k in 0..other.columns.len() { out.columns[k] -= other.columns[k] }
+    out
+}

@@ -1,0 +1,97 @@
+/// Adding up as on paper: in decimals, from the digits that the spec has, so that 0.1 + 0.2 is 0.3.
+namespace data
+
+priv const BASE: i64 = 1_000_000_000
+/// Each holds 9 decimal places. The first is 10^-225, and with 54 of them the last is far above 1e200 times the rows.
+priv const LIMBS: u64 = 54
+priv const LOWEST: i64 = -225
+/// Whole numbers below 2^53 are exact in a float, and so are their sums.
+priv const WHOLE: f64 = 9007199254740992.0
+
+/// A running sum without any rounding, so the order of the numbers does not matter.
+struct Sum { whole: f64 = 0.0, limbs: Vec<i64> = [] }
+
+/// The digits of a number as a whole number, and the power of ten it is multiplied by. Every finite float can be written
+/// in 17 digits or fewer.
+priv fn digits_of(n: f64) -> (i64, i64) {
+    let text = "$n"
+    let (m, power): (i64, i64) = (0, 0)
+    let fraction = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '.' { fraction = true }
+        else if b == 'e' || b == 'E' { let after = text[i + 1..text.len()].clone(); power += std.num.parse_i64(after.replace("+", "")) ?? 0; break }
+        // Zeros at the end of a large number are left to the power.
+        else if b >= '0' && b <= '9' { if m < 100_000_000_000_000_000 { m = m * 10 + (b - '0').to_i64(); if fraction { power -= 1 } } else if !fraction { power += 1 } }
+    }
+    (if n < 0.0 { -m } else { m }, power)
+}
+
+fn Sum.add(mut s: Sum, n: f64) {
+    if s.limbs.is_empty() {
+        if std.f64.floor(n) == n && std.f64.abs(s.whole + n) < WHOLE && std.f64.abs(n) < WHOLE { s.whole += n; return }
+        s.limbs = Vec.filled<i64>(LIMBS, 0)
+        s.put(s.whole)
+    }
+    s.put(n)
+}
+
+priv fn Sum.put(mut s: Sum, n: f64) {
+    let (m, power) = digits_of(n)
+    let at = (power - LOWEST).to_u64()
+    let (k, shift) = (at / 9, at % 9)
+    let times: i64 = 1
+    for _ in 0..shift { times *= 10 }
+    let (low, high) = (m % BASE * times, m / BASE * times)
+    s.limbs[k] += low % BASE
+    s.limbs[k + 1] += low / BASE + high % BASE
+    s.limbs[k + 2] += high / BASE
+}
+
+/// The limbs from 0 up to `BASE`, and whether the sum is below zero.
+priv fn Sum.tidy(s: Sum) -> (Vec<i64>, bool) {
+    let d = s.limbs.clone()
+    for below in [false, true] {
+        let carry: i64 = 0
+        for k in 0..d.len() {
+            let all = d[k] + carry
+            d[k] = (all % BASE + BASE) % BASE
+            carry = (all - d[k]) / BASE
+        }
+        if carry >= 0 { return (d, below) }
+        // What is left over stands for the whole below zero, so turn it all round.
+        for k in 0..d.len() { d[k] = -d[k] }
+        d[d.len() - 1] -= carry * BASE
+    }
+    (d, true)
+}
+
+/// The sum, rounded once.
+fn Sum.value(s: Sum) -> f64 {
+    if s.limbs.is_empty() { return s.whole + 0.0 }
+    let (d, below) = s.tidy()
+    let text = if below { "-" } else { "" }
+    let any = false
+    for i in 0..d.len() {
+        let limb = d[d.len() - 1 - i]
+        if !any && limb == 0 { continue }
+        let part = "$limb"
+        if any { text.push("0".repeat(9 - part.len())) }
+        text.push(part)
+        any = true
+    }
+    if any { std.num.parse_f64("${text}e$LOWEST") ?? 0.0 } else { 0.0 }
+}
+
+/// What is not in the limbs.
+priv fn Sum.whole_part(s: Sum) -> f64 { if s.limbs.is_empty() { s.whole } else { 0.0 } }
+
+/// Whether the sum is at least `other`.
+fn Sum.reaches(s: Sum, other: Sum) -> bool {
+    let gap = Sum { limbs: Vec.filled<i64>(LIMBS, 0) }
+    gap.put(s.whole_part())
+    gap.put(-other.whole_part())
+    for k in 0..s.limbs.len() { gap.limbs[k] += s.limbs[k] }
+    for k in 0..other.limbs.len() { gap.limbs[k] -= other.limbs[k] }
+    !gap.tidy().1
+}
