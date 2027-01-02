@@ -1,0 +1,21 @@
+{
+  "data": {
+    "values": [
+      { "city": "Oslo", "season": "Winter", "temp": -5 },
+      { "city": "Oslo", "season": "Summer", "temp": 18 },
+      { "city": "Lisbon", "season": "Winter", "temp": 11 },
+      { "city": "Lisbon", "season": "Summer", "temp": 26 },
+      { "city": "Cairo", "season": "Winter", "temp": 15 },
+      { "city": "Cairo", "season": "Summer", "temp": 35 },
+      { "city": "Sydney", "season": "Winter", "temp": 13 },
+      { "city": "Sydney", "season": "Summer", "temp": 23 }
+    ]
+  },
+  "semantic_types": { "city": "City", "season": "Category", "temp": "Number" },
+  "field_display_names": { "city": "City", "season": "Season", "temp": "Temperature (°C)" },
+  "chart_spec": {
+    "chartType": "Ranged Dot Plot",
+    "title": "Winter and summer temperatures",
+    "encodings": { "x": "temp", "y": "city", "color": "season" }
+  }
+}

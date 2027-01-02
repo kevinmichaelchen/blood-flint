@@ -56,5 +56,16 @@ MUTANTS = [
     ("span.blood", "top - boxes[i].y < PIXEL && ", ""),
     ("span.blood", "if goals > 0 && tall < PIXEL {", "if goals > 0 && tall < 0.0 {"),
     ("span.blood", "if f.spans.is_empty() && !has_goal(f) { return 0.0 }", ""),
-    ("gantt.blood", "(b.most < r.lanes && !added)", "false"),
+    ("ranged.blood", "if v.value < lo { lo = v.value; first = v.series }", "if v.value < lo { lo = v.value }"),
+    ("ranged.blood", "if v.value > hi { hi = v.value }", "if v.value < hi { hi = v.value }"),
+    ("ranged.blood", "if spots.len() >= 2 {", "if spots.len() >= 3 {"),
+    ("ranged.blood", "p.spot(p.band.middle(cat), p.level(lo))", "p.spot(p.band.middle(cat), p.level(hi))"),
+    ("ranged.blood", "stroke: scene.Paint.Series(first.to_u32())", "stroke: scene.Paint.Series(0)"),
+    ("ranged.blood", "width: RLINE", "width: 0.5"),
+    ("ranged.blood", "if (k > 0 && spots[k] - spots[k - 1] < size) || (k + 1 < spots.len() && spots[k + 1] - spots[k] < size) { covered += 1 }", "if false { covered += 1 }"),
+    ("ranged.blood", "p.spot(p.band.middle(v.category), p.level(v.value))", "p.spot(p.band.middle(v.category), p.level(v.value) + 1.0)"),
+    ("ranged.blood", "fill: scene.Paint.Series(v.series.to_u32())", "fill: scene.Paint.Series(0)"),
+    ("ranged.blood", "rx: radius, ry: radius", "rx: radius, ry: radius / 2.0"),
+    ("ranged.blood", "let radius = std.f64.min(std.f64.max(p.band.part() * 0.4, 0.5), RDOT)", "let radius = 0.1"),
 ]
+

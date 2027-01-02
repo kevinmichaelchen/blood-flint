@@ -1,0 +1,21 @@
+{
+  "data": {
+    "values": [
+      { "date": "2026-06-01", "city": "Lisbon", "temp": 21 },
+      { "date": "2026-06-01", "city": "Oslo", "temp": 12 },
+      { "date": "2026-06-15", "city": "Lisbon", "temp": 24 },
+      { "date": "2026-06-15", "city": "Oslo", "temp": 16 },
+      { "date": "2026-07-01", "city": "Lisbon", "temp": 27 },
+      { "date": "2026-07-01", "city": "Oslo", "temp": 19 },
+      { "date": "2026-07-15", "city": "Lisbon", "temp": 29 },
+      { "date": "2026-07-15", "city": "Oslo", "temp": 18 }
+    ]
+  },
+  "semantic_types": { "date": "Date", "city": "City", "temp": "Number" },
+  "field_display_names": { "date": "Day", "city": "City", "temp": "High (°C)" },
+  "chart_spec": {
+    "chartType": "Ranged Dot Plot",
+    "title": "Daily high temperatures by city",
+    "encodings": { "x": "temp", "y": "date", "color": "city" }
+  }
+}

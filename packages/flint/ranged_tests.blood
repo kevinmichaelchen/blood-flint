@@ -1,0 +1,157 @@
+/// Draws ranged dot plots from every small case there is, and checks them and broken drawings.
+namespace flint
+
+priv fn swapped_ranged(move c: spec.Chart) -> spec.Chart {
+    let spec.Chart { title, x, y, group, rows, width, height, max_width, max_height, .. } = move c
+    spec.Chart { form: .RangedDot, title, x: y, y: x, group, rows, width, height, max_width, max_height }
+}
+
+priv fn ranged_chart(rows: Vec<(str, str, spec.Cell)>, grouped: bool, dated: bool, width: f64, sideways: bool) -> spec.Chart {
+    let c = chart(rows, grouped, dated, width)
+    c.form = .RangedDot
+    if sideways { swapped_ranged(move c) } else { move c }
+}
+
+priv fn ranged_values(sideways: bool, dated: bool) -> Tally fails { spec.Error } {
+    let t = tally()
+    let values: [spec.Cell; 5] = [.Missing, .Number(0.0), .Number(-4.0), .Number(4.0), .Number(4.02)]
+    let days = ["2025-12-30", "2026-01-02", "2026-02-28"]
+    for (cats, keys) in [(1u64, 1u64), (1, 2), (1, 3), (2, 1), (2, 2), (3, 1)] {
+        let total: u64 = 1
+        for _ in 0..cats * keys { total *= 5 }
+        for code in 0..total {
+            let rows: Vec<(str, str, spec.Cell)> = []
+            let rest = code
+            for i in 0..cats * keys {
+                let k = rest % 5
+                rest /= 5
+                rows.push((if dated { days[i / keys].clone() } else { "c${i / keys}" }, "s${i % keys}", values[k].clone()))
+            }
+            t.try_chart(ranged_chart(rows, keys > 1, dated, 320.0, sideways))?
+        }
+    }
+    t
+}
+
+test "sideways types: ranged dots: every pattern of values in small charts" {
+    for sideways in [false, true] { assert ranged_values(sideways, false)?.broken(900) == "" }
+}
+
+test "sideways types: ranged dots: every pattern of values over dates" {
+    for sideways in [false, true] { assert ranged_values(sideways, true)?.broken(900) == "" }
+}
+
+priv fn ranged_refusal(text: str) -> str {
+    let d = drawn(text) catch { e => return e.message() }
+    "drew it, with ${d.notes.len()} notes"
+}
+
+test "sideways types: ranged dots: one dot, ties, missing rows and repeated rows" {
+    let one = drawn(side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", "{\"n\":\"N\",\"s\":\"a\",\"v\":5}"))?
+    assert check(one)?.is_empty() && one.notes.is_empty()
+    let sticks = audit.read(one.scene).sticks
+    assert sticks.len() == 1 && sticks[0].dot is .Some(_) && sticks[0].from is .None
+
+    let tie = drawn(side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", "{\"n\":\"N\",\"s\":\"a\",\"v\":5},{\"n\":\"N\",\"s\":\"b\",\"v\":5}"))?
+    assert check(tie)?.is_empty() && tie.notes == ["2 dots cover each other with the same name."]
+    let tied = audit.read(tie.scene).sticks
+    assert tied.len() == 3
+    let lines: u64 = 0
+    for s in tied { if s.from is .Some(_) { lines += 1 } }
+    assert lines == 1
+
+    let gaps = drawn(side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", "{\"n\":\"N\",\"s\":\"a\",\"v\":5},{\"n\":\"S\",\"s\":\"a\",\"v\":null},{\"s\":\"b\",\"v\":3}"))?
+    assert check(gaps)?.is_empty()
+    assert gaps.notes == ["1 row without a value for v is left out."]
+    assert texts(gaps, "y-label") == ["N", "S", "(missing)"]
+
+    let twice = drawn(side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", "{\"n\":\"N\",\"s\":\"a\",\"v\":2},{\"n\":\"N\",\"s\":\"a\",\"v\":3},{\"n\":\"N\",\"s\":\"b\",\"v\":7}"))?
+    assert check(twice)?.is_empty()
+    assert twice.notes == ["1 of the bars adds up several rows with the same category and series. Set aggregate to choose how rows combine."]
+    let mean = drawn(side_spec("Ranged Dot Plot", "\"x\":{\"field\":\"v\",\"aggregate\":\"mean\"},\"y\":\"n\",\"color\":\"s\"", "{\"n\":\"N\",\"s\":\"a\",\"v\":2},{\"n\":\"N\",\"s\":\"a\",\"v\":4},{\"n\":\"N\",\"s\":\"b\",\"v\":7}"))?
+    assert check(mean)?.is_empty() && mean.notes.is_empty()
+    let count = drawn(side_spec("Ranged Dot Plot", "\"x\":{\"aggregate\":\"count\"},\"y\":\"n\",\"color\":\"s\"", "{\"n\":\"N\",\"s\":\"a\"},{\"n\":\"N\",\"s\":\"a\"},{\"n\":\"N\",\"s\":\"b\"}"))?
+    assert check(count)?.is_empty() && count.notes.is_empty()
+}
+
+test "sideways types: ranged dots: zeros, huge and tiny numbers, and both ways" {
+    for rows in [
+        "{\"n\":\"N\",\"s\":\"a\",\"v\":0},{\"n\":\"N\",\"s\":\"b\",\"v\":0}",
+        "{\"n\":\"N\",\"s\":\"a\",\"v\":3},{\"n\":\"N\",\"s\":\"b\",\"v\":1},{\"n\":\"N\",\"s\":\"c\",\"v\":5},{\"n\":\"S\",\"s\":\"a\",\"v\":-1},{\"n\":\"S\",\"s\":\"b\",\"v\":2}",
+        "{\"n\":\"N\",\"s\":\"a\",\"v\":1e200},{\"n\":\"N\",\"s\":\"b\",\"v\":-1e200}",
+        "{\"n\":\"N\",\"s\":\"a\",\"v\":1e-200},{\"n\":\"N\",\"s\":\"b\",\"v\":-1e-200}",
+        "{\"n\":\"N\",\"s\":\"a\",\"v\":1e-200},{\"n\":\"N\",\"s\":\"b\",\"v\":3e-200}"
+    ] {
+        for way in ["\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", "\"x\":\"n\",\"y\":\"v\",\"color\":\"s\""] {
+            let d = drawn(side_spec("Ranged Dot Plot", way, rows))?
+            assert check(d)?.is_empty() && to_svg(d).starts_with("<svg")
+        }
+    }
+    let dates = drawn(side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"d\",\"color\":\"s\"", "{\"d\":\"2026-01-01\",\"s\":\"a\",\"v\":1},{\"d\":\"2026-01-01\",\"s\":\"b\",\"v\":4},{\"d\":\"2026-02-01\",\"s\":\"a\",\"v\":2}").replace("\"n\":\"Category\"", "\"d\":\"Date\""))?
+    assert check(dates)?.is_empty()
+}
+
+test "sideways types: ranged dots: unsupported parts are refused by name" {
+    let size = side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\",\"size\":\"v\"", NORTH)
+    assert ranged_refusal(size).contains("chart_spec.encodings.size")
+    let facet = side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", NORTH, ",\"facets\":{\"column\":\"s\"}")
+    assert ranged_refusal(facet).contains("chart_spec.facets")
+    let props = side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", NORTH, ",\"chartProperties\":{\"showValueLabels\":true}")
+    assert ranged_refusal(props).contains("chart_spec.chartProperties.showValueLabels")
+}
+
+test "sideways types: ranged dots: every kind of broken drawing is caught" {
+    let d = drawn(side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", NORTH, ",\"title\":\"Title\""))?
+    assert std.text.join(check(d)?, "; ") == ""
+    all_caught(d, [
+        ("stick", 2u64, .Drop, .Ranged), ("stick", 2, .Shift(0.0, 1.0), .Ranged), ("stick", 2, .Shift(1.0, 0.0), .Ranged),
+        ("stick", 2, .Paint(1), .Colour), ("stick", 2, .Size(1.0), .Ranged),
+        ("stick", 0, .Drop, .Ranged), ("stick", 0, .Shift(0.0, 1.0), .Ranged), ("stick", 0, .Shift(1.0, 0.0), .Ranged),
+        ("stick", 1, .Paint(1), .Colour), ("stick", 0, .Stroke(0.4), .Ranged),
+        ("y-label", 0, .Say("South"), .Names), ("x-label", 0, .Say("−4"), .Axis),
+        ("x-title", 0, .Say("n"), .Names), ("y-title", 0, .Drop, .Names),
+        ("legend-label", 0, .Say("b"), .Names), ("legend-label", 1, .Drop, .Names),
+    ])?
+}
+
+priv fn drop_note(d: Drawing, part: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in d.notes { if !n.contains(part) { out.push(n.clone()) } }
+    out
+}
+
+test "sideways types: ranged dots: a missing note is caught" {
+    let d = drawn(side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", "{\"n\":\"N\",\"s\":\"a\",\"v\":5},{\"n\":\"N\",\"s\":\"b\",\"v\":5},{\"n\":\"N\",\"s\":\"c\",\"v\":5},{\"n\":\"S\",\"s\":\"a\",\"v\":null},{\"n\":\"S\",\"s\":\"b\",\"v\":9}"))?
+    assert check(d)?.is_empty() && d.notes.len() == 2
+    assert caught(d, d.scene, drop_note(d, "cover each other"), .Ranged)?
+    assert caught(d, d.scene, drop_note(d, "without a value"), .Names)?
+    let r = drawn(side_spec("Ranged Dot Plot", "\"x\":\"v\",\"y\":\"n\",\"color\":\"s\"", "{\"n\":\"N\",\"s\":\"a\",\"v\":2},{\"n\":\"N\",\"s\":\"a\",\"v\":3}"))?
+    assert check(r)?.is_empty() && r.notes.len() == 1
+    assert caught(r, r.scene, drop_note(r, "adds up"), .Ranged)?
+}
+
+test "sideways types: ranged dots: random specs keep every promise" (seed: u64, mut random: std.Tape) {
+    let names = ["a", "", "-", "Telecommunications and media in the whole of North America", "日本語の長い名前です、とても長い", "é"]
+    let keys = ["s0", "s1", "", "a much longer series name"]
+    let days = ["2025-12-30", "2026-01-02", "2026-01-03", "2026-02-28", "2027-01-01"]
+    for _ in 0..10 {
+        let series = random.pick(4)
+        let dated = random.pick(2) == 0
+        let sideways = random.pick(2) == 0
+        let power = random.pick(60).to_i64() - 30
+        let base = std.f64.pow(10.0, power.to_f64())
+        let rows: Vec<(str, str, spec.Cell)> = []
+        let row_count = random.pick(18)
+        for _ in 0..row_count {
+            let c = if dated { days[random.pick(days.len())].clone() } else { names[random.pick(names.len())].clone() }
+            let s = if series == 0 { "" } else { keys[random.pick(series)].clone() }
+            let v: spec.Cell = if random.pick(9) == 0 { .Missing } else if random.pick(7) == 0 { .Number(0.0) } else { .Number((random.pick(201).to_f64() - 100.0) * base) }
+            rows.push((c, s, v))
+        }
+        let c = ranged_chart(rows, series > 0, dated, 160.0 + random.pick(500).to_f64(), sideways)
+        let (s, notes) = draw(c, scene.TableMeasure {})?
+        let faults = audit.check(c, s, notes)?
+        assert if faults.is_empty() { "" } else { "${faults[0].what} | seed $seed | ${c.rows} rows" } == ""
+        assert to_svg(Drawing { scene: s, notes, chart: c }).starts_with("<svg")
+    }
+}
