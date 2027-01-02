@@ -1,0 +1,69 @@
+/// Adds up exactly, in another way than `data` does, so that the two can be compared.
+namespace audit
+
+/// Digits of 32 bits, from 2^-736 up to 2^736. Numbers in a spec are between 1e-200 and 1e200, or about 2^-665 and 2^665,
+/// with 52 more bits below.
+priv const DIGITS: u64 = 46
+priv const LOWEST: f64 = -736.0
+priv const BASE: i64 = 4_294_967_296
+
+struct Exact {
+    digits: Vec<i64> = []
+    /// How far off it can be, as most fractions are not held exactly.
+    slack: f64 = 0.0
+}
+
+priv fn unit(k: u64) -> f64 { std.f64.pow(2.0, LOWEST + 32.0 * k.to_f64()) }
+
+fn Exact.add(mut e: Exact, n: f64) {
+    if std.f64.floor(n) != n { e.slack += std.f64.abs(n) * std.f64.EPSILON / 2.0 }
+    e.put(n, 1)
+}
+
+priv fn Exact.put(mut e: Exact, n: f64, sign: i64) {
+    if e.digits.is_empty() { e.digits = Vec.filled<i64>(DIGITS, 0) }
+    let rest = n
+    for i in 0..DIGITS {
+        if rest == 0.0 { break }
+        let k = DIGITS - 1 - i
+        let size = unit(k)
+        if std.f64.abs(rest) < size { continue }
+        let whole = std.f64.trunc(rest / size)
+        e.digits[k] += sign * whole.to_i64()
+        rest -= whole * size
+    }
+}
+
+/// Every digit from 0 up, and whether the sum is below zero.
+priv fn Exact.tidy(e: Exact) -> (Vec<i64>, bool) {
+    let d = e.digits.clone()
+    for turn in 0..2 {
+        let carry: i64 = 0
+        for k in 0..d.len() {
+            let all = d[k] + carry
+            let digit = ((all % BASE) + BASE) % BASE
+            carry = (all - digit) / BASE
+            d[k] = digit
+        }
+        if carry >= 0 { return (d, turn == 1) }
+        // Below zero: turn every digit round and tidy up again.
+        for k in 0..d.len() { d[k] = -d[k] }
+        d[d.len() - 1] -= carry * BASE
+    }
+    (d, true)
+}
+
+/// Within a rounding or two of the sum.
+fn Exact.value(e: Exact) -> f64 {
+    let (d, below) = e.tidy()
+    let n = 0.0
+    for i in 0..d.len() { let k = d.len() - 1 - i; if d[k] != 0 { n += d[k].to_f64() * unit(k) } }
+    if below { -n } else { n }
+}
+
+/// This sum without the other.
+fn Exact.less(e: Exact, other: Exact) -> Exact {
+    let out = Exact { digits: if e.digits.is_empty() { Vec.filled<i64>(DIGITS, 0) } else { e.digits.clone() }, slack: e.slack + other.slack }
+    for k in 0..other.digits.len() { out.digits[k] -= other.digits[k] }
+    out
+}

@@ -82,3 +82,13 @@ test "a legend that says the opposite of the rows is caught" {
         assert a.faults.is_empty() != wrong
     }
 }
+
+test "exact sums agree with sums that can be worked out by hand" {
+    let add: [[f64; 4]; 8] = [[1.0e15, -999999999999999.0, 0.0, 1.0], [1.0e16, 1.0, -1.0e16, 1.0], [-1.0e200, 1.0e200, -3.0, -3.0], [1.0e-200, 0.0, 0.0, 1.0e-200], [0.5, 0.25, -4.0, -3.25], [-7.0, 1.0, 1.0, -5.0], [1.0e200, -1.0, -1.0e200, -1.0], [4294967296.0, -1.0, 1.0, 4294967296.0]]
+    for row in add {
+        let e = Exact {}
+        for i in 0..3 { e.add(row[i]) }
+        assert e.value() == row[3]
+        assert e.less(e).value() == 0.0
+    }
+}

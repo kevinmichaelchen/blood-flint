@@ -1,0 +1,58 @@
+/// Adding up without losing anything on the way.
+namespace data
+
+/// A running sum that is exact until it is read, so the order of the numbers does not matter. It is kept as parts
+/// that do not overlap, smallest first. See Shewchuk, "Adaptive Precision Floating-Point Arithmetic", 1997.
+struct Sum {
+    parts: Vec<f64> = []
+    /// How far off the sum can be because fractions such as 0.1 are not held exactly. Whole numbers are.
+    slack: f64 = 0.0
+}
+
+fn Sum.add(mut s: Sum, n: f64) {
+    if std.f64.floor(n) != n { s.slack += std.f64.abs(n) * std.f64.EPSILON / 2.0 }
+    s.push(n)
+}
+
+priv fn Sum.push(mut s: Sum, n: f64) {
+    let x = n
+    let kept: u64 = 0
+    for i in 0..s.parts.len() {
+        let y = s.parts[i]
+        let (big, small) = if std.f64.abs(x) < std.f64.abs(y) { (y, x) } else { (x, y) }
+        let sum = big + small
+        let rest = small - (sum - big)
+        if rest != 0.0 { s.parts[kept] = rest; kept += 1 }
+        x = sum
+    }
+    s.parts.truncate(kept)
+    if x != 0.0 { s.parts.push(x) }
+}
+
+/// The sum, rounded once. What is within its slack of zero is zero, as 0.3 - 0.1 - 0.2 is on paper.
+fn Sum.value(s: Sum) -> f64 {
+    let n = s.parts.len()
+    if n == 0 { return 0.0 }
+    let high = s.parts[n - 1]
+    let low: f64 = 0.0
+    let i = n - 1
+    while i > 0 && low == 0.0 {
+        i -= 1
+        let sum = high + s.parts[i]
+        low = s.parts[i] - (sum - high)
+        high = sum
+    }
+    // A tie goes the way that the parts below it lean.
+    if i > 0 && low != 0.0 && (low < 0.0) == (s.parts[i - 1] < 0.0) {
+        let sum = high + low * 2.0
+        if sum - high == low * 2.0 { high = sum }
+    }
+    if std.f64.abs(high) <= s.slack { 0.0 } else { high }
+}
+
+/// Whether the sum is at least `other`, give or take the slack of both.
+fn Sum.reaches(s: Sum, other: Sum) -> bool {
+    let gap = Sum { parts: s.parts.clone(), slack: 0.0 }
+    for p in other.parts { gap.push(-p) }
+    gap.value() >= -(s.slack + other.slack)
+}

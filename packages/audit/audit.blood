@@ -79,17 +79,26 @@ fn claimed(notes: Vec<str>, rest: str) -> Option<u64> {
     .None
 }
 
+/// Characters that have no shape are drawn as spaces.
+priv fn seen_as(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..s.len() { let b = s.byte(i); if b < 32 || b == 127 { out.push(s[from..i]); out.push(" "); from = i + 1 } }
+    out.push(s[from..s.len()])
+    out
+}
+
 /// Without the spaces, as lines can break anywhere in a long word.
 priv fn solid(s: str) -> str {
     let out = ""
-    for part in s.split_whitespace() { out.push(part) }
+    for part in seen_as(s).split_whitespace() { out.push(part) }
     out
 }
 
 /// With single spaces between the words.
 priv fn spaced(s: str) -> str {
     let out = ""
-    for part in s.split_whitespace() { if !out.is_empty() { out.push(" ") }; out.push(part) }
+    for part in seen_as(s).split_whitespace() { if !out.is_empty() { out.push(" ") }; out.push(part) }
     out
 }
 
@@ -151,7 +160,10 @@ priv fn compare(shown: str, name: str) -> Shown {
 
 struct Auditor { faults: Vec<Fault> = [] }
 
-fn Auditor.add(mut a: Auditor, promise: Promise, what: str) { a.faults.push(Fault { promise, what: what.clone() }) }
+fn Auditor.add(mut a: Auditor, promise: Promise, what: str) {
+    // Names come from the spec, and a fault can come up once for every mark.
+    a.faults.push(Fault { promise, what: if what.len() > 400 { "${what[0..what.floor_char_boundary(400)]}…" } else { what.clone() } })
+}
 
 /// Every broken promise. An empty list means the drawing can be trusted.
 pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails { spec.Error } {
@@ -342,6 +354,7 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, c
         sizes.push((std.f64.abs(v.value), std.f64.max(up, down)))
         if v.value == 0.0 {
             if up + down < LEAST - SLACK { a.add(.Bars, "bar $i is a zero that cannot be seen") }
+            if std.f64.max(std.f64.abs(up), std.f64.abs(down)) > LEAST + SLACK { a.add(.Bars, "bar $i is a zero that reaches from $down to $up px") }
             continue
         }
         let (far, back) = if v.value > 0.0 { (up, down) } else { (down, up) }

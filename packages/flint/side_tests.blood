@@ -702,6 +702,8 @@ test "sideways frame: the longest dates leave room for the numbers in the narrow
 test "sideways types: met means met, but for the rounding of sums" {
     for (rows, verdict) in [
         ("{\"n\":\"A\",\"a\":999999999500,\"b\":1e12}", 1u64), ("{\"n\":\"A\",\"a\":9.99999999,\"b\":10}", 1), ("{\"n\":\"A\",\"a\":-0.1,\"b\":0},{\"n\":\"A\",\"a\":-0.2,\"b\":0},{\"n\":\"A\",\"a\":0.3,\"b\":0}", 0), ("{\"n\":\"A\",\"a\":0.29999999999999998,\"b\":0.30000000000000004}", 1), ("{\"n\":\"A\",\"a\":0.1,\"b\":0.3},{\"n\":\"A\",\"a\":0.2,\"b\":0.3}", 0), ("{\"n\":\"A\",\"a\":10,\"b\":10}", 0),
+        // Whole numbers add up exactly, however large they are.
+        ("{\"n\":\"A\",\"a\":1000000000000000,\"b\":2},{\"n\":\"A\",\"a\":-999999999999999,\"b\":2}", 1),
         // Out by more than adding up three numbers can explain.
         ("{\"n\":\"A\",\"a\":1,\"b\":3},{\"n\":\"A\",\"a\":1.99999999999,\"b\":null}", 1),
     ] {
@@ -813,4 +815,33 @@ test "sideways types: tasks that cover each other by next to nothing take no mor
         heights.push(d.scene.height)
     }
     assert heights[0] == heights[1]
+}
+
+test "sideways types: large goals that cancel out leave the small one, in any order" {
+    let drawings: Vec<str> = []
+    for (a, b, c) in [("1e16", "1", "-1e16"), ("1e16", "-1e16", "1"), ("1", "-1e16", "1e16")] {
+        let d = drawn(side_spec("Bullet Chart", TARGETS, "{\"n\":\"A\",\"a\":1,\"b\":$a},{\"n\":\"A\",\"a\":0,\"b\":$b},{\"n\":\"A\",\"a\":0,\"b\":$c}"))?
+        assert check(d)?.is_empty() && audit.read(d.scene).bars[0].paint == audit.read(d.scene).swatches[0].paint
+        drawings.push(to_svg(d))
+    }
+    for d in drawings { assert d == drawings[0] }
+}
+
+test "sideways types: names and titles may hold characters without a shape" {
+    let d = drawn(side_spec("Bullet Chart", "\"x\":\"a\",\"y\":\"n\",\"goal\":{\"field\":\"b\",\"title\":\"A\\u0001B\"}", "{\"n\":\"p\\u0001q\",\"a\":4,\"b\":2},{\"n\":\"B\",\"a\":4,\"b\":2}"))?
+    assert std.text.join(check(d)?, "; ") == ""
+}
+
+test "sideways types: tasks whose numbers differ late are two tasks" {
+    let d = drawn(side_spec("Gantt Chart", TASKS, "{\"n\":1e-14,\"a\":1,\"b\":10},{\"n\":2e-14,\"a\":3,\"b\":9}"))?
+    let b = bars(d)
+    assert check(d)?.is_empty() && !near(b[0].y, b[1].y)
+}
+
+test "sideways types: a zero that looks like a value is caught, and so are goals that hide or do not show" {
+    let zero = drawn(side_spec("Bar Chart", "\"x\":\"v\",\"y\":\"n\"", "{\"n\":\"A\",\"v\":0},{\"n\":\"B\",\"v\":10}"))?
+    assert check(zero)?.is_empty()
+    for how in [Edit.Shift(180.0, 0.0), Edit.Wider(150.0)] { assert caught(zero, edit(zero, "bar", 0, how), zero.notes, .Bars)? }
+    let d = drawn(side_spec("Bullet Chart", TARGETS, "{\"n\":\"A\",\"a\":2,\"b\":2},{\"n\":\"B\",\"a\":200,\"b\":100}"))?
+    for how in [Edit.Wider(9.0), Edit.Hide] { assert caught(d, edit(d, "goal", 0, how), d.notes, .Goals)? }
 }

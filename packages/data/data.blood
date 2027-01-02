@@ -84,6 +84,8 @@ priv fn cell_text(c: spec.Cell) -> Option<str> {
         .Number(n) => {
             let s = ""
             std.text.push_f64_trimmed(mut s, n, 12)
+            // Numbers that need more places than that keep them all, as two names must not become one.
+            if (std.num.parse_f64(s) ?? 0.0) != n { s = "$n" }
             .Some(if s == "-0" { "0" } else { s })
         }
     }
@@ -250,10 +252,12 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     let i: u64 = 0
     while i < found.len() {
         let code = found[i].0
-        let total = 0.0
+        let sum = Sum {}
         let n: u64 = 0
-        while i < found.len() && found[i].0 == code && !(apart && n > 0) { total += found[i].1; n += 1; i += 1 }
+        while i < found.len() && found[i].0 == code && !(apart && n > 0) { sum.add(found[i].1); n += 1; i += 1 }
         if n > 1 { repeated += 1 }
+        // A value by itself is not a sum, and stays as it is.
+        let total = if n == 1 { found[i - 1].1 + 0.0 } else { sum.value() }
         if up.aggregate == .Some(.Mean) { total = total / n.to_f64() }
         values.push(Value { category: code / width, series: code % width, value: total })
     }

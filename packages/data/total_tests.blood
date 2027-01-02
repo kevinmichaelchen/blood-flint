@@ -1,0 +1,27 @@
+namespace data
+
+priv fn sum_of(xs: Vec<f64>) -> f64 { let s = Sum {}; for x in xs { s.add(x) }; s.value() }
+
+test "a sum is exact, whatever the order" {
+    // Every order of three of these, some of which hide the others.
+    let all: [f64; 9] = [1.0e16, -1.0e16, 1.0, -1.0, 1.0e20, -1.0e20, 3.0, 1.0e200, -1.0e200]
+    for a in all { for b in all { for c in all {
+        let want = sum_of([a, b, c])
+        for other in [[a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]] { assert sum_of([other[0], other[1], other[2]]) == want }
+        // What is left when two cancel out.
+        if a == -b { assert want == c }
+    } } }
+    assert sum_of([1.0e15, -999999999999999.0]) == 1.0 && sum_of([]) == 0.0
+}
+
+test "a sum of fractions that is zero on paper is zero" {
+    assert sum_of([0.3, -0.1, -0.2]) == 0.0 && sum_of([-0.1, -0.2, 0.3]) == 0.0 && sum_of([0.1, 0.2, -0.3]) == 0.0
+    assert sum_of([0.5, -0.25]) == 0.25 && sum_of([0.3, -0.29999]) > 0.0
+    // Ten tenths are one, where adding them in turn is not.
+    assert sum_of(Vec.filled<f64>(10, 0.1)) == 1.0
+}
+
+test "numbers that differ late keep their own names" {
+    let (ids, names) = number_names([.Number(1.0e-14), .Number(2.0e-14), .Number(0.1), .Number(2026.0), .Number(1.0e-14), .Number(-0.0)])
+    assert ids == [0, 1, 2, 3, 0, 4] && names[0] != names[1] && names[2] == "0.1" && names[3] == "2026" && names[4] == "0"
+}

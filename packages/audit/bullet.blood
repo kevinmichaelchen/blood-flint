@@ -17,7 +17,9 @@ fn check_goals(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis: A
         if std.f64.abs(m.x + m.w / 2.0 - middle(seen, count, i)) > SLACK { a.add(.Goals, "the goal of $i is not beside its category") }
         if std.f64.abs(m.y + m.h / 2.0 - axis.y_of(g)) > SLACK { a.add(.Goals, "the goal of $i is at ${m.y + m.h / 2.0}, not ${axis.y_of(g)}") }
         if m.y + m.h / 2.0 < axis.top - SLACK || m.bottom() - m.h / 2.0 > axis.bottom + SLACK { a.add(.Goals, "the goal of $i leaves the plot") }
-        if m.h < 2.0 { a.add(.Goals, "the goal of $i is too thin to see") }
+        // Three pixels along the axis: thick enough to see, and too thin to hide a bar that no note counts.
+        if m.h < 2.0 || m.h > 3.0 + SLACK { a.add(.Goals, "the goal of $i is ${m.h} px thick") }
+        if seen.goals[marks - 1].paint != .Ink { a.add(.Goals, "the goal of $i is not in the colour of text") }
         if g <= 0.0 { continue }
         for k in 0..3 {
             if zones >= seen.zones.len() { a.add(.Goals, "the goal of $i has no quarters"); return }
