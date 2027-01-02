@@ -23,6 +23,7 @@ const NAMES = ["a", "b", "North", "South east", "A rather long name that will no
   "\"'&<>", "&amp;", "a\\nb", "a\nb", "\u0000\u0001\u001f", "\u202eabc", "\ufeffx", "]]>", "<b>x</b>", "0", "true"];
 const TYPES = ["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Histogram", "Waterfall Chart", "Line Chart", "Area Chart", "Scatter Plot", "Lollipop Chart",
   "Pyramid Chart", "Gantt Chart", "Bullet Chart", "Range Area Chart", "ECDF Plot", "Density Plot", "Streamgraph", "Bump Chart",
+  "Boxplot", "Strip Plot", "Violin Plot",
   "Pie Chart", "Donut Chart", "Rose Chart", "Radar Chart"];
 const ROUND = TYPES.slice(-4);
 
