@@ -209,10 +209,10 @@ priv fn encoding(
             t.as_str()
         } else { fail invalid("semantic_types.${e.field} must name a semantic type.") }
         e.semantic = name.clone()
-        if e.kind is .None {
-            e.kind = kind_of(name)
-            if e.kind is .None { unsupported.push("semantic type $name (${e.field})") }
-        }
+        // A type that is given says what the cells are, and not how to write or order them.
+        let kind = kind_of(name)
+        if kind is .None { unsupported.push("semantic type $name (${e.field})") }
+        if e.kind is .None { e.kind = kind }
     }
 
     let name = e.field.clone()
