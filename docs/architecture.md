@@ -15,22 +15,26 @@ It is for static charts in reports, docs and CI. It is not a full Flint replacem
 | 1 | **No broken charts, by exhaustive check** | Every small chart up to a stated size, and random large ones, keep every promise below, and planted bugs are caught | Done for bars, lines, areas and dots |
 | 2 | **Flint's bugs are our tests** | Every layout bug in Flint's tracker is a property our charts pass | Not started |
 | 3 | **Layout worked out from the promises** | A search picks the best layout that keeps them all, and says which one it gave up if none can. The 320×320 example is as readable as Flint's | Done for bars: the data gets 152 px of height there, and 151 in Flint |
-| 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 8 of 39: five bar types in 123 lines together, lines in 80, scatter plots in 36, and areas in 147, well past the target |
+| 4 | **All 39 of Flint's chart types from a small core** | Each new type takes about 50 lines on top of shared marks, scales and stacking | 12 of 39. The first eight: five bar types in 123 lines together, lines in 80, scatter plots in 36, and areas in 147, well past the target |
 | 5 | **A million rows in under 100 ms** | Measured from spec to SVG | The limit is 100,000 rows |
-| 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | [Works](../README.md#in-the-browser). A first visit is 145 KB with Brotli. How fast it redraws is not measured yet |
+| 6 | **Live in the browser** | The same renderer, as WebAssembly, redraws as you type | [Works](../README.md#in-the-browser). A first visit is 173 KB with Brotli, over the aim of 150. How fast it redraws is not measured yet |
 
 These are targets, not claims, and goal 4 is the least certain. "No broken charts" means checked for every case up to a stated size, not a mathematical proof.
 
 ## The promises
 
-`audit` reads a finished drawing back as a person would: values from the printed ticks, series from the legend's colours, names from the labels. It compares them with the grouped data and never asks the layout code.
+`audit` reads a finished drawing back as a person would: values from the printed ticks, series from the legend's colours, names from the labels. It compares them with the data and never asks the layout code.
+
+**A known gap:** except for Gantt and bullet charts, it takes the grouped numbers from `data`, as the drawing does, and all dates from the same parser. So a wrong total passes. Every checker has to work from the raw rows, and the rest will be moved over.
 
 | Promise | Meaning |
 |---|---|
 | `Clear` | Text overlaps no text and no bar, and nothing leaves the drawing |
 | `Size` | The drawing keeps to its size limits, or a note says it could not |
 | `Axis` | Ticks are even, all different, and span every value. One is zero, except in scatter plots, where only the place of a dot matters |
-| `Bars` | Every value has one bar or part of a stack, in its own place, as long as the axis says. A bar is at least 1 px. Parts of a stack keep their true size, and a note counts those under 1 px. The rows in each bin of a histogram are counted again from the spec, and a waterfall's steps are added up again |
+| `Bars` | Every value has one bar or part of a stack, in its own place, as long as the axis says. A bar is at least 1 px. Parts of a stack keep their true size, and a note counts those under 1 px. The rows in each bin of a histogram are counted again from the spec, and a waterfall's steps are added up again. A sideways bar shows a whole pixel of its thickness wherever there is room, and a note counts those that do not. Each row of a Gantt chart has a bar with its own task, series, start and end |
+| `Sticks` | Every value of a lollipop chart is a dot at its own height, on a line from zero |
+| `Goals` | Every goal of a bullet chart has a mark at its value. The colour and the legend say whether the bar reaches it, give or take the error of adding up |
 | `Lines` | Every value is a point on its series' line, at its own height and its true place in time. A line breaks only where a row has no value. A value alone gets a dot. A note counts values without a date, and lines that others cover completely |
 | `Areas` | At every place along x, each series is as thick as its value there, and rests on those before it on the same side of zero. Nothing is drawn beside a row without a value. Checked at five cuts between each two dates. A value with no neighbour is a box 2 px wide on top of the rest. Notes count values estimated between two others, and areas under 1 px |
 | `Points` | Every row of a scatter plot is a dot at its own values, and all dots are the same size. A note counts rows without a place, and dots exactly on others |
@@ -38,7 +42,7 @@ These are targets, not claims, and goal 4 is the least certain. "No broken chart
 | `Names` | Every name is shown in full beside what it names, or a note says it was not. Dates may be thinned to two or more without a note. On a time scale the labels are read back as dates, and every point has to agree with them |
 | `Distinct` | Different names never look the same |
 | `Colour` | A bar has its legend entry's colour. Two entries share one only if a note says so |
-| `Readable` | The data fills at least a quarter of the drawing's height, or a note says it does not. No text is under 10 px |
+| `Readable` | The data fills at least a quarter of the drawing's height, or of its width if it is sideways, or a note says it does not. No text is under 10 px |
 
 Tests in `packages/flint/sweep_tests.blood` draw and check about 2,271,000 charts:
 
@@ -53,6 +57,7 @@ Tests in `packages/flint/sweep_tests.blood` draw and check about 2,271,000 chart
 - every set of 10 dates of mixed precision, at 4 widths, as bars, lines, areas and dots
 - every width from 160 to 1000 px and every height limit from 160 to 700, for 6 crowded charts, as grouped and stacked bars, lines, areas and dots
 - every count up to 60 categories × 12 series, at 4 widths, in every form
+- the same kinds of sweep for sideways bars, lollipops, pyramids, Gantt and bullet charts, in `side_tests.blood`, which are not in the count above
 - every range from 1 to 99 times 24 powers of ten, at 4 heights
 
 `packages/data/group_tests.blood` compares the grouping of all 191,956 tables of up to 3 rows with a slow version. `mutant_tests.blood` breaks drawings on purpose, so that a check that stops working is noticed.
@@ -96,14 +101,14 @@ Flint's 39 types, by the mark they seem to need. This is a guess until each is b
 
 | Mark | Types | Built |
 |---|---|---|
-| Span | Bar, Grouped Bar, Stacked Bar, Lollipop, Waterfall, Histogram, Bullet, Pyramid, Candlestick, Gantt, Bar Table | 5 of 11 |
+| Span | Bar, Grouped Bar, Stacked Bar, Lollipop, Waterfall, Histogram, Bullet, Pyramid, Candlestick, Gantt, Bar Table | 9 of 11 |
 | Line and area | Line, Sparkline, Bump, Slope, Area, Streamgraph, Range Area, Density, Ridgeline, ECDF, Violin | 2 of 11 |
 | Point | Scatter, Regression, Connected Scatter, Ranged Dot, Strip, Boxplot, Marginal | 1 of 7 |
 | Slice and spoke | Pie, Donut, Rose, Radar | 0 of 4 |
 | Cell | Heatmap, Calendar Heatmap, Table, KPI Card | 0 of 4 |
 | Map | Map, Choropleth | 0 of 2. They need outlines of countries, which no other type does |
 
-Some types need more than a mark. Gantt, Bullet and Bar Table run sideways, which the frame cannot do yet.
+`plot/side.blood` is the same frame on its side, for bars whose measure is on `x`.
 
 ## Flow
 
@@ -115,7 +120,7 @@ Some types need more than a mark. Gantt, Bullet and Bar Table run sideways, whic
 | `data` | Rows, field types, dates, grouping, aggregation | First |
 | `scale` | Linear and category scales; ticks; number and date formats; a time scale | First |
 | `plot` | Axes, legend, titles, label fitting, plot area, and the check for overlapping text | First |
-| `bar` | Spans, and the chart types made of them: plain, grouped, stacked, histogram and waterfall so far | First |
+| `bar` | Spans, and the chart types made of them: plain, grouped, stacked, histogram, waterfall, lollipop, pyramid, Gantt and bullet | First |
 | `line` | Lines through values in order, and areas under them | After bars |
 | `point` | A dot for each row | After lines |
 | `flint` | Picks the chart type, returns SVG | First |
