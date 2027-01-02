@@ -19,6 +19,7 @@ priv const FLAT: f64 = 2.0
 priv const ROUNDING: f64 = 0.005
 
 /// One group and its place.
+@derive(Copy)
 priv struct Place { group: data.Group, middle: f64 }
 
 /// What the notes have to tell.

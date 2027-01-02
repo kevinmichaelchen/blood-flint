@@ -51,6 +51,7 @@ pub fn spread(c: spec.Chart) -> Spread fails { spec.Error } {
 }
 
 /// The five numbers of a box plot, and how many values lie beyond its whiskers.
+@derive(Copy)
 pub struct Summary {
     /// Where the whiskers end. A side without a value between the box and the limit ends with the box.
     pub low: f64
