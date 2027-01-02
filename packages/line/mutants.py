@@ -68,7 +68,7 @@ MUTANTS = [
     ('cover.blood', 'if low <= out[n].spans[m].1 {', 'if true {'),
     ('cover.blood', 'if left < 0.0 { continue }', 'continue'),
     ('cover.blood', 'if change == 0.0 { if start < low || start > high { b = -1.0 }; continue }', 'if change == 0.0 { continue }'),
-    ('cover.blood', 'if from > done { return false }', ''),
+    ('cover.blood', 'if from > done { return false }', 'if false { return false }'),
     ('cover.blood', '!found.is_empty() && done >= 1.0', '!found.is_empty()'),
     ('cover.blood', 'if all[mid].x < p.x0 - NEAR {', 'if all[mid].x < p.x0 {'),
     ('cover.blood', 'if spans[mid].1 < top {', 'if spans[mid].1 < bottom {'),
