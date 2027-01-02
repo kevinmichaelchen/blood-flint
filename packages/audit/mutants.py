@@ -31,7 +31,7 @@ MUTANTS = [
     ('curves.blood', 'if v.value != 0.0 && v.category < t.categories.placed() { break true }', 'if v.value != 0.0 { break true }'),
     ('cover.blood', '    for list in over.upright { beside_all(s, list, mut found) }\n', ''),
     ('cover.blood', 'if under >= 0.0 {', 'if false {'),
-    ('cover.blood', 'if a > left + 1.0e-9 { return false }', ''),
+    ('cover.blood', 'if a > left + 1.0e-9 { return false }', 'if false { return false }'),
     ('cover.blood', 'width - width * (1.0 - least) / (most - least)', 'width'),
     ('lines.blood', 'if (part.len() == 1) != dots { continue }', 'if dots { continue }'),
     ('paint.blood', 'if same != .None && paint != same {', 'if false {'),

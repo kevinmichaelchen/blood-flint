@@ -296,7 +296,9 @@ test "curves: standings of any kind have ticks at round places, with the first a
     let c = d.chart.clone()
     c.form = .Line
     let e = drawn_from(c)?
-    assert caught(d, e.scene, d.notes, .Axis)?
+    // It has a line for zero too, which is another fault.
+    let turned = for f in audit.check(d.chart, e.scene, d.notes)? { if f.what.contains(" is on the wrong side of the one before") { break true } } else { false }
+    assert turned
 }
 
 test "curves: a line that another covers is counted, whichever corners they have" {

@@ -14,6 +14,28 @@ test "curves: equal means share a rank, and others never do" {
     }
 }
 
+test "curves: means below zero that are nearly equal keep their order" {
+    for (rows, first) in [("0:-1:a 0:0:a 0:0:a 0:-0.3333333333333333:b", "b"), ("0:1:a 0:0:a 0:0:a 0:0.3333333333333333:b", "a"), ("0:-0.3333333333333333:a 0:-1:b 0:0:b 0:0:b", "a"), ("0:-1:a 0:0:a 0:0:a 0:-0.3333333333333334:b", "a")] {
+        let c = drawn(curve_text("Bump Chart", xy(rows)))?.chart
+        c.y.semantic = "Score"
+        c.y.aggregate = .Some(.Mean)
+        let d = drawn_from(c)?
+        let seen = audit.read(d.scene).lines
+        assert "$rows ${faults_of(d)?} ${if seen[0].parts[0][0].1 < seen[1].parts[0][0].1 { seen[0].name } else { seen[1].name }}" == "$rows  $first"
+    }
+}
+
+test "curves: the notes on rows without a value are checked for bars, dots and goals as well" {
+    for name in ["Bar Chart", "Bullet Chart", "Scatter Plot", "Line Chart", "Area Chart"] {
+        let text = curve_text(name, xy("1:1 2:null 3:null"), if name == "Bar Chart" { ",\"semantic_types\":{\"x\":\"Name\"}" } else { "" })
+        let d = drawn(if name == "Bullet Chart" { "{\"data\":{\"values\":[{\"n\":\"a\",\"v\":1,\"w\":2},{\"n\":\"b\",\"v\":null,\"w\":2},{\"n\":\"c\",\"v\":null,\"w\":null},{\"n\":\"d\",\"v\":3,\"w\":null}]},\"chart_spec\":{\"chartType\":\"Bullet Chart\",\"encodings\":{\"y\":\"n\",\"x\":\"v\",\"goal\":\"w\"}}}" } else { text })?
+        assert "$name ${faults_of(d)?}" == "$name "
+        let notes: Vec<str> = []
+        for n in d.notes { notes.push(n.replace("2 rows without", "1 row without")) }
+        assert notes != d.notes && caught(d, d.scene, notes, .Names)? && caught(d, d.scene, [], .Names)?
+    }
+}
+
 test "curves: lines are judged by what is painted, upright, steep or touching" {
     for (name, rows, words) in [
         // Upright: a part of a longer line, two parts of which one alone is not enough, and the longer one first.
