@@ -492,6 +492,7 @@ priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
         if c.numbered && !noted(notes, "numbered") { a.add(.Names, "\"${w.text}\" is numbered, with no note") }
         found.push((spaced(w.text), i))
         let sw = seen.swatches[i].at
+        if sw.w < 8.0 || sw.h < 8.0 { a.add(.Colour, "the colour of legend entry $i is ${sw.w} by ${sw.h} px") }
         if sw.right() > w.at.x || w.at.x - sw.right() > 12.0 || sw.y < w.at.y || sw.bottom() > w.at.bottom() { a.add(.Colour, "legend entry $i is not beside its colour") }
     }
     check_distinct(mut a, mut found)

@@ -76,14 +76,25 @@ pub fn measure_of(c: spec.Chart) -> view spec.Encoding { if is_on_x(c) { c.x } e
 /// The channel that holds the categories.
 pub fn names_of(c: spec.Chart) -> view spec.Encoding { if is_on_x(c) { c.y } else { c.x } }
 
-/// Whether nothing of a name can be seen: it has only spaces, control characters and characters without a width.
-fn is_blank(s: str) -> bool {
-    for c in s.trim().chars() {
-        let n: u32 = c
-        let hidden = n <= 32 || (n >= 127 && n < 160) || n == 0xAD || (n >= 0x200B && n <= 0x200F) || (n >= 0x2028 && n <= 0x202E) || (n >= 0x2060 && n <= 0x206F) || n == 0xFEFF
-        if !hidden { return false }
-    }
+/// Whether a character draws anything: not spaces, control characters, nor those Unicode says to ignore.
+pub fn is_seen(c: std.text.Char) -> bool {
+    let n: u32 = c
+    if n > 32 && n < 127 { return true }
+    if std.text.is_whitespace(c) { return false }
+    for (from, to) in [
+        (0u32, 32u32), (127, 160), (0xAD, 0xAD), (0x34F, 0x34F), (0x61C, 0x61C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F),
+        (0x2028, 0x202E), (0x2060, 0x206F), (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+        (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+    ] { if n >= from && n <= to { return false } }
     true
+}
+
+/// A name as it is shown. One without anything to see is empty, and accents without a letter are put on a dotted circle,
+/// as they have no width of their own.
+priv fn name_shown(move s: str) -> str {
+    let accents = false
+    for c in s.chars() { if is_seen(c) { if std.text.char_width(c) > 0 { return s }; accents = true } }
+    if accents { "\u{25CC}$s" } else { EMPTY.clone() }
 }
 
 priv fn cell_text(c: spec.Cell) -> Option<str> {
@@ -107,7 +118,7 @@ priv fn number_names(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
     let found: Vec<(str, u64)> = []
     let missing = false
     for i in 0..cells.len() {
-        if cell_text(cells[i]) is .Some(s) { found.push((if is_blank(s) { EMPTY.clone() } else { s }, i)) } else { missing = true }
+        if cell_text(cells[i]) is .Some(s) { found.push((name_shown(move s), i)) } else { missing = true }
     }
     found.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
     // The sort is stable, so each run of equal names starts with the first row to use it.

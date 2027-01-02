@@ -1467,6 +1467,7 @@ priv fn repainted(s: scene.Scene, class: str, nth: u64, how: str) -> scene.Scene
                     "bare" => { new.stroke = .None; new.fill = .None }
                     "other" => if new.stroke == .None { new.fill = .Series(5) } else { new.stroke = .Series(5) },
                     "dashed" => new.dash = .Dotted,
+                    "flat" => if sh.geom is .Box { rect, .. } { new.geom = .Box { rect: scene.Rect { x: rect.x, y: rect.y, w: rect.w, h: 0.0 }, radius: 0.0 } },
                     _ => {}
                 }
                 out.shape(move new)
@@ -1497,6 +1498,15 @@ test "round: a mark that is hidden, doubled, bare or in another colour is caught
         for class in classes { for nth in 0..3 { for how in ["bare", "other", "twice", "cover"] {
             assert !audit.check(d.chart, repainted(d.scene, class, nth, how), d.notes)?.is_empty()
         } } }
+        // A mark that another form would read.
+        for class in ["slice", "radar-line", "radar-grid", "bar", "line"] {
+            let s = repainted(d.scene, "", 0, "")
+            s.open(scene.Group { class: class.clone() })
+            s.shape(scene.Shape { geom: .Ellipse { cx: 200.0, cy: 200.0, rx: 190.0, ry: 190.0 }, fill: .Series(0) })
+            s.close()
+            assert !audit.check(d.chart, s, d.notes)?.is_empty()
+        }
+        for nth in 0..2 { assert !audit.check(d.chart, repainted(d.scene, "legend", nth, "flat"), d.notes)?.is_empty() }
         if kind == "Radar Chart" { for nth in 0..2 { for how in ["thin", "dashed"] { assert !audit.check(d.chart, repainted(d.scene, "radar-line", nth, how), d.notes)?.is_empty() } } }
     }
 }
@@ -1551,7 +1561,7 @@ test "round: a series under another at the centre has a note" {
 }
 
 test "names that draw nothing are called empty, in every form" {
-    for blank in ["\\u0001", " \\u0002 ", "\\u200b", "\\ufeff", "\\u00ad", "\\u2060\\u200e"] {
+    for blank in ["\\u0001", " \\u0002 ", "\\u200b\\u00a0\\u200b", "\\u034f", "\\ufe0f", "\\u3164", "\\u2800", "\\udb40\\udc20", "\\u200b", "\\ufeff", "\\u00ad", "\\u2060\\u200e"] {
         for kind in ["Pie Chart", "Donut Chart", "Rose Chart", "Radar Chart", "Bar Chart", "Stacked Bar Chart", "Lollipop Chart"] {
             let d = drawn(round_spec(kind, "{\"k\":\"$blank\",\"v\":1},{\"k\":\"b\",\"v\":2}"))?
             assert std.text.join(check(d)?, "; ") == "" && to_svg(d).contains("(empty)")
@@ -1577,8 +1587,65 @@ test "round: names that have no room leave the circle its size" {
     for i in 0..4 { rows.push("{\"k\":\"$i${"w".repeat(900)}\",\"v\":${i + 1}}") }
     let d = drawn(round_spec("Radar Chart", std.text.join(rows, ","), ",\"baseSize\":{\"width\":800,\"height\":800}"))?
     assert check(d)?.is_empty() && note_has(d.notes, "4 axis labels have no room") && radar_frame(d.scene).2 > 300.0
+    rows.push("{\"k\":\"short\",\"v\":5}")
+    let e = drawn(round_spec("Radar Chart", std.text.join(rows, ","), ",\"baseSize\":{\"width\":800,\"height\":800}"))?
+    assert check(e)?.is_empty() && note_has(e.notes, "4 axis labels have no room") && radar_frame(e.scene).2 > 300.0
 }
 
 test "an unknown type of a field on two channels is one error" {
     assert parse_message(round_spec("Radar Chart", "{\"k\":\"a\",\"v\":1,\"g\":\"b\"}").replace("\"color\":\"g\"", "\"color\":\"k\"").replace("\"chart_spec\"", "\"semantic_types\":{\"k\":\"Bad\"},\"chart_spec\"")) == "Not supported: semantic type Bad (k)"
+}
+
+test "every character can be a name, alone or in one" {
+    let all: u64 = 0
+    // Those that draw nothing are all in these blocks, and the others are like their neighbours.
+    for (from, to) in [(1u32, 0xE00u32), (0x1100, 0x1200), (0x1780, 0x1820), (0x2000, 0x2900), (0x3000, 0x3200), (0xFD00, 0x10000), (0x1BC00, 0x1BD00), (0x1D100, 0x1D200), (0x1F300, 0x1F340), (0xDFFF0, 0xE0010), (0xE0FF0, 0xE1010)] {
+        let at = from
+        while at < to {
+            let rows: Vec<str> = []
+            for n in at..at + 8 {
+                let c = ""
+                if n < 0xD800 || n > 0xDFFF { std.text.push_char(mut c, std.text.Char(n)) } else { c.push(" ") }
+                rows.push("{\"k\":\"${escaped(c)}\",\"v\":${n - at + 1}},{\"k\":\"a${escaped(c)}b\",\"v\":1}")
+            }
+            let kind = ["Pie Chart", "Radar Chart", "Bar Chart"][(at / 8 % 3).to_u64()]
+            let d = drawn(round_spec(kind, std.text.join(rows, ","), ",\"baseSize\":{\"width\":900,\"height\":900}"))?
+            assert std.text.join(check(d)?, "; ") == ""
+            at += 8
+            all += 1
+        }
+    }
+    assert all > 1000
+}
+
+priv fn escaped(c: str) -> str { if c is "\"" | "\\" { "\\$c" } else if c.byte(0) < 32 { " " } else { c.clone() } }
+
+test "round: holes without slices, numbers with odd ends, and a last ellipsis" {
+    // A chart without a slice has no hole to speak of.
+    for (kind, rows, more) in [
+        ("Donut Chart", "", ",\"title\":\"X\",\"baseSize\":{\"height\":160}"), ("Donut Chart", "{\"k\":\"a\",\"v\":0}", ",\"title\":\"X\",\"baseSize\":{\"height\":160}"),
+        ("Pie Chart", "{\"k\":\"a\",\"v\":0}", ",\"chartProperties\":{\"innerRadius\":0.01}"), ("Donut Chart", "{\"k\":\"a\",\"v\":1}", ",\"title\":\"X\",\"baseSize\":{\"height\":160}"),
+    ] {
+        let d = drawn(round_spec(kind, rows, more))?
+        assert std.text.join(check(d)?, "; ") == "" && note_has(d.notes, "hole") == rows.contains("1")
+    }
+    for kind in ["Pie Chart", "Radar Chart", "Bar Chart"] {
+        // The number of the third ends in a character that is drawn as a space.
+        for name in ["a (1)\\u0001", "a (1)\\u200b", "a (1\\u0001)", "a (\\u00a01)"] {
+            let d = drawn(round_spec(kind, "{\"k\":\"a\",\"v\":1},{\"k\":\"a \",\"v\":2},{\"k\":\"$name\",\"v\":3}"))?
+            assert std.text.join(check(d)?, "; ") == ""
+        }
+        // A cut that puts "…" where the name has one loses nothing.
+        for count in [199u64, 200, 201, 202] { for end in ["", " ", "b"] { for width in [300u64, 3000] {
+            let long = "${"…".repeat(count)}$end"
+            let d = drawn(round_spec(kind, "{\"k\":\"$long\",\"v\":1},{\"k\":\"b\",\"v\":2}", ",\"title\":\"$long\",\"baseSize\":{\"width\":$width,\"height\":400}"))?
+            assert std.text.join(check(d)?, "; ") == ""
+        } } }
+    }
+    let d = drawn(round_spec("Pie Chart", ""))?
+    for (text, fine) in [("No data", true), ("42", false)] {
+        let s = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height }
+        for item in d.scene.items { if item is .Text(t) && t.text == "No data" { s.items.push(.Text(scene.Text { text: text.clone(), ..t.clone() })) } else { s.items.push(item.clone()) } }
+        assert audit.check(d.chart, s, d.notes)?.is_empty() == fine
+    }
 }

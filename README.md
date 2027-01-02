@@ -51,7 +51,7 @@ It differs from Flint in a few ways:
 - Rows with the same category and series are added up, not stacked. A note says so.
 - No category is ever left out.
 - In little room, text gets smaller, down to 10 px, before the bars get squashed or names get cut.
-- Blank names are shown as `(empty)`, and names that would look the same are numbered.
+- Blank names are shown as `(empty)`, accents without a letter on a dotted circle, and names that would look the same are numbered.
 - A line chart with two lines in the same place says so.
 - Areas are always stacked. Where a row has no value, its area stops and those above it drop down, where Flint leaves a hole. Where a date has no row, both estimate the value between its neighbours, and a note here counts them.
 - A scatter plot says how many dots lie exactly on others. Dots cannot vary in size or shape.

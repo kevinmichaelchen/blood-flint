@@ -37,11 +37,13 @@ pub fn draw_pie<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>
     }
     let cap = p.radius * 0.9
     let inner = std.f64.min(asked, cap)
-    if asked > cap {
+    // Without a slice there is no hole.
+    let any = for v in t.values { if v.value > 0.0 { break true } } else { false }
+    if any && asked > cap {
         notes.push("The hole is kept at 90% of the radius, smaller than the innerRadius asked for.")
     }
     let hole = if hole_too_small(inner) { false } else { inner > 0.0 }
-    if hole_too_small(inner) {
+    if any && hole_too_small(inner) {
         notes.push("The hole is too small to see, so the slices meet at the centre.")
     }
     let r0 = if hole { inner } else { 0.0 }

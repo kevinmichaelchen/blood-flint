@@ -317,11 +317,20 @@ priv fn check_outside(mut a: Auditor, seen: Seen, cx: f64, cy: f64, rad: f64) {
 /// Everything in the drawing has to be one of the marks that are read, with a colour and its proper width. A cover, a
 /// second shape in a slice or an outline without a stroke could be missed otherwise.
 priv fn check_marks(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen) {
+    let radar = c.form == .Radar
     let open: Vec<str> = []
     for i in 0..s.items.len() {
         let top = if open.is_empty() { "" } else { open[open.len() - 1].clone() }
         let fine = match s.items[i] {
-            .Open(g) => { open.push(g.class.clone()); true }
+            .Open(g) => {
+                open.push(g.class.clone())
+                match g.class {
+                    "slice" | "slices" => !radar,
+                    "radar-line" | "radar-lines" | "radar-grid" | "radar-label" | "radar-ring-label" => radar,
+                    "title" | "legend" | "legend-title" | "legend-label" | "empty" => true,
+                    _ => false,
+                }
+            }
             .Close => { if open.is_empty() { false } else { open.truncate(open.len() - 1); true } }
             .Icon(_) => false,
             .Text(t) => top is "title" | "legend-title" | "legend-label" | "radar-label" | "radar-ring-label" | "empty" && t.paint is .Ink | .Muted && t.turn == 0.0,
@@ -329,7 +338,7 @@ priv fn check_marks(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen) {
                 let (coloured, bare) = (sh.fill is .Series(_), sh.stroke == .None)
                 let stroked = sh.fill == .None && sh.dash == .Solid
                 match sh.geom {
-                    .Box { rect, .. } => if i == 0 { sh.fill == .Background && bare && rect == scene.Rect { x: 0.0, y: 0.0, w: s.width, h: s.height } } else { top == "legend" && coloured && bare },
+                    .Box { rect, .. } => if i == 0 { sh.fill == .Background && bare && rect == scene.Rect { x: 0.0, y: 0.0, w: s.width, h: s.height } } else { top == "legend" && coloured && bare && rect.w >= 8.0 && rect.h >= 8.0 && rect.w <= 20.0 && rect.h <= 20.0 },
                     .Path { .. } => if top == "slice" { coloured && bare && s.items[i - 1] is .Open(_) && i + 1 < s.items.len() && s.items[i + 1] is .Close }
                         else if top == "radar-line" { stroked && sh.stroke is .Series(_) && sh.width == 2.0 }
                         else { top == "radar-grid" && stroked && sh.stroke == .SurfaceAlt && sh.width == 1.0 },
@@ -341,7 +350,7 @@ priv fn check_marks(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen) {
     }
     for class in ["title", "legend-title", "empty"] {
         let n: u64 = 0
-        for (k, _) in seen.others { if k == class { n += 1 } }
+        for (k, w) in seen.others { if k == class { n += 1; if class == "empty" && w.text != "No data" { a.add(.Names, "a chart without data says \"${w.text}\"") } } }
         if n > 1 { a.add(.Names, "there are $n labels for the $class"); return }
         if class == "empty" {
             let any = c.y.aggregate == .Some(.Count) && c.rows > 0

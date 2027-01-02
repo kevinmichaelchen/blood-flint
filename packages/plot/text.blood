@@ -49,7 +49,25 @@ priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room
         for line in last.lines { out.lines.push(line.clone()) }
     }
     out.height = out.line_height * out.lines.len().to_f64()
-    (out, true)
+    let cut = !shows_all(out, "$raw$suffix")
+    (out, cut)
+}
+
+/// Whether a label has all of `raw` but for its spaces. One that ends in "…" can be cut there and lose nothing.
+priv fn shows_all(l: scene.Label, raw: str) -> bool {
+    let left = ""
+    for line in l.lines { for part in line.text.split_whitespace() { left.push(part) } }
+    let (at, k): (u64, u64) = (0, 0)
+    while at < raw.len() {
+        let end = at + 1
+        while !raw.is_char_boundary(end) { end += 1 }
+        let b = raw.byte(at)
+        if b > 32 && b != 127 && !(b >= 128 && raw[at..end].trim().is_empty()) {
+            for i in at..end { if k >= left.len() || left.byte(k) != raw.byte(i) { return false }; k += 1 }
+        }
+        at = end
+    }
+    k == left.len()
 }
 
 /// As much of `text` as `room` allows, then "…" and `suffix`.
@@ -132,7 +150,9 @@ pub struct Numbers { taken: Vec<u64> = [], at: u64 = 0, next: u64 = 1 }
 pub fn numbers_for(names: Vec<str>) -> Numbers {
     let out = Numbers {}
     for name in names {
-        let end = name.trim_end()
+        // Spaces and characters that cannot be seen may be anywhere in it.
+        let end = ""
+        for c in name[name.rfind("(") ?? name.len()..name.len()].chars() { if data.is_seen(c) { std.text.push_char(mut end, c) } }
         if !end.ends_with(")") { continue }
         let open = (end.rfind("(") ?? end.len()) + 1
         if open < end.len() { out.taken.push(std.num.parse_u64(end[open..end.len() - 1].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => continue }) }
