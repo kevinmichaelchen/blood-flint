@@ -89,6 +89,6 @@ test "exact sums agree with sums that can be worked out by hand" {
         let e = Exact {}
         for i in 0..3 { e.add(row[i]) }
         assert e.value() == row[3]
-        assert e.less(e).value() == 0.0
+        assert e.less(e).signed().0 == 0
     }
 }

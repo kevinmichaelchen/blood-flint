@@ -702,9 +702,9 @@ test "sideways frame: the longest dates leave room for the numbers in the narrow
 test "sideways types: met means met, but for the rounding of sums" {
     for (rows, verdict) in [
         ("{\"n\":\"A\",\"a\":999999999500,\"b\":1e12}", 1u64), ("{\"n\":\"A\",\"a\":9.99999999,\"b\":10}", 1), ("{\"n\":\"A\",\"a\":-0.1,\"b\":0},{\"n\":\"A\",\"a\":-0.2,\"b\":0},{\"n\":\"A\",\"a\":0.3,\"b\":0}", 0), ("{\"n\":\"A\",\"a\":0.29999999999999998,\"b\":0.30000000000000004}", 1), ("{\"n\":\"A\",\"a\":0.1,\"b\":0.3},{\"n\":\"A\",\"a\":0.2,\"b\":0.3}", 0), ("{\"n\":\"A\",\"a\":10,\"b\":10}", 0),
-        // Whole numbers add up exactly, however large they are.
+        // Fractions that cancel out leave what is left of them on paper.
+        ("{\"n\":\"A\",\"a\":1125899906842624.5,\"b\":0.5},{\"n\":\"A\",\"a\":-1125899906842624.5,\"b\":0.5},{\"n\":\"A\",\"a\":0.25,\"b\":0.5}", 1),
         ("{\"n\":\"A\",\"a\":1000000000000000,\"b\":2},{\"n\":\"A\",\"a\":-999999999999999,\"b\":2}", 1),
-        // Out by more than adding up three numbers can explain.
         ("{\"n\":\"A\",\"a\":1,\"b\":3},{\"n\":\"A\",\"a\":1.99999999999,\"b\":null}", 1),
     ] {
         let d = drawn(side_spec("Bullet Chart", TARGETS, rows))?

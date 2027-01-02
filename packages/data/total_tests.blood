@@ -14,6 +14,20 @@ test "a sum is exact, whatever the order" {
     assert sum_of([1.0e15, -999999999999999.0]) == 1.0 && sum_of([]) == 0.0
 }
 
+test "fractions add up as they are written" {
+    assert sum_of([0.1, 0.2]) == 0.3 && sum_of([0.1, 0.2, -0.3]) == 0.0 && sum_of([1.0e-200, -1.0, 1.0]) == 1.0e-200
+    assert sum_of([1125899906842624.5, -1125899906842624.5, 0.25]) == 0.25 && sum_of([-0.07, 0.07, 1.5543122344752196e-17]) == 1.5543122344752196e-17
+    // Against whole numbers of hundredths.
+    for a in 0i64..60 { for b in 0i64..60 {
+        let (x, y) = (a * 37 - 1000, b * 53 - 1500)
+        assert sum_of([x.to_f64() / 100.0, y.to_f64() / 100.0]) == (x + y).to_f64() / 100.0
+    } }
+    let all: Vec<f64> = [1.0e200, 0.1, -1.0e200, 123456789.123456789, 5.0e-200, -7.25, 9007199254740993.0]
+    let back: Vec<f64> = []
+    for i in 0..all.len() { back.push(all[all.len() - 1 - i]) }
+    assert sum_of(all) == sum_of(back)
+}
+
 test "a sum of fractions that is zero on paper is zero" {
     assert sum_of([0.3, -0.1, -0.2]) == 0.0 && sum_of([-0.1, -0.2, 0.3]) == 0.0 && sum_of([0.1, 0.2, -0.3]) == 0.0
     assert sum_of([0.5, -0.25]) == 0.25 && sum_of([0.3, -0.29999]) > 0.0
