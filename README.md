@@ -59,5 +59,5 @@ It differs from Flint in a few ways:
 - The last bar of a waterfall is a total only if it is within 0.5% of the sum of the others, as in Flint. A note says so.
 - A Gantt chart draws tasks in order of their start, and gives those that overlap within one name a lane each.
 - A bullet chart says in its legend which bars meet their goal. Different goals in one category are added up, with a note.
-- Numbers other than zero must be between 1e-200 and 1e200 in size.
+- Numbers other than zero must be between 1e-200 and 1e200 in size. They are added up in decimals, so 0.1 and 0.2 make 0.3. Digits after the 15th or so are not kept when a number is read, so two long IDs that differ only at the end can become one name: put those in quotes.
 - Dates must be in ISO form, in UTC or without a time zone.
