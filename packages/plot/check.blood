@@ -13,13 +13,13 @@ pub fn check(s: scene.Scene) -> Vec<str> {
             if g.role == .Label && i + 1 < s.items.len() && s.items[i + 1] is .Text(t) { found.push((b, t.text.clone(), true)) }
         }
     }
-    for i in 0..found.len() {
-        if !found[i].2 { continue }
-        for j in 0..found.len() {
-            // Two labels are met twice, a label and a bar once.
-            if j == i || (found[j].2 && j < i) { continue }
-            if found[i].0.grow(-SLACK).overlaps(found[j].0) { faults.push("text \"${found[i].1}\" runs into \"${found[j].1}\"") }
-        }
+    let boxes: Vec<scene.Rect> = []
+    for f in found { boxes.push(f.0) }
+    for (i, j) in scene.overlaps(boxes, SLACK) {
+        // Two bars are for `scene.check` to compare.
+        if !found[i].2 && !found[j].2 { continue }
+        let (a, b) = if found[i].2 { (i, j) } else { (j, i) }
+        faults.push("text \"${found[a].1}\" runs into \"${found[b].1}\"")
     }
     faults
 }

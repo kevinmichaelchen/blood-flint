@@ -1,0 +1,9 @@
+namespace audit
+
+test "only the label of a name can be numbered" {
+    for (shown, name, numbered) in [
+        ("a (1)", "a", true), ("a… (2)", "abc", true), ("a (1)", "a (1)", false), ("。(1)", "。(1)", false),
+        // A label beside several narrow categories is compared with each, and says nothing about the others.
+        ("。(1)", "b", false), ("a (1)", "b", false),
+    ] { assert compare(shown, name).numbered == numbered }
+}

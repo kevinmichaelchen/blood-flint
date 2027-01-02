@@ -1,6 +1,7 @@
 # Each check of a curve chart, or of all charts, that no drawing would miss if it were gone.
 TESTS = "curve"
 MUTANTS = [
+    ("audit.blood", "numbered: numbered && kept", "numbered"),
     ("audit.blood", "if c.form is .Gantt | .Streamgraph | .RangeArea | .Bump && !seen.plain.is_empty() {", "if false {"),
     ("audit.blood", "if !(std.f64.abs(d) <= SLACK) { a.add(.Axis, \"the line for zero", "if false { a.add(.Axis, \"the line for zero"),
     ("audit.blood", "(y > seen.grid[i - 1].0) != (form == .Bump)", "false"),

@@ -221,7 +221,7 @@ priv fn compare_part(a: str, b: str, numbered: bool) -> Shown {
         let tail = a[(a.rfind("…") ?? 0)..a.len()].clone().replace("…", "")
         if !b.ends_with(tail) { kept = false }
     }
-    Shown { wrong: !kept, cut: kept, numbered }
+    Shown { wrong: !kept, cut: kept, numbered: numbered && kept }
 }
 
 /// `due` are the notes that a round chart has to have.

@@ -53,19 +53,57 @@ pub fn check(s: Scene) -> Vec<str> {
             }
             .Text(t) => {
                 let b = t.bounds()
-                if !holds(page, b) { faults.push("text \"${t.text}\" is outside the drawing") }
+                if !std.f64.is_finite(t.width) || !holds(page, b) { faults.push("text \"${t.text}\" is outside the drawing") }
                 for (class, room) in open { if room is .Some(r) && !holds(r, b) { faults.push("text \"${t.text}\" does not fit $class") } }
             }
         }
     }
     if !open.is_empty() { faults.push("a group is never closed") }
-    // From left to right, so that a node only meets those that start before it ends.
-    nodes.sort_by { (a: (str, Rect), b: (str, Rect)) -> Ordering => if a.1.x < b.1.x { Ordering.Less } else if a.1.x > b.1.x { Ordering.Greater } else { Ordering.Equal } }
-    for i in 0..nodes.len() {
-        for j in i + 1..nodes.len() {
-            if nodes[j].1.x >= nodes[i].1.right() - ROOM { break }
-            if nodes[i].1.grow(-ROOM).overlaps(nodes[j].1) { faults.push("${nodes[i].0} overlaps ${nodes[j].0}") }
-        }
-    }
+    let boxes: Vec<Rect> = []
+    for n in nodes { boxes.push(n.1) }
+    for (i, j) in overlaps(boxes, ROOM) { faults.push("${nodes[i].0} overlaps ${nodes[j].0}") }
     faults
 }
+
+/// Every pair that overlaps by more than `room` both ways, lower index first and in order. A chart has its boxes in rows
+/// and columns, so cutting it between them, first one way and then the other, leaves few to compare.
+pub fn overlaps(boxes: Vec<Rect>, room: f64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let all: Vec<u64> = []
+    for i in 0..boxes.len() { all.push(i) }
+    // Each part, whether to cut it between columns, and whether the other way is known not to cut it.
+    let parts: Vec<(Vec<u64>, bool, bool)> = [(all, true, false)]
+    let next: u64 = 0
+    while next < parts.len() {
+        let (part, across, whole) = (std.mem.take(mut parts[next].0), parts[next].1, parts[next].2)
+        next += 1
+        if part.len() < 2 { continue }
+        part.sort_by { (a: u64, b: u64) -> Ordering => {
+            let (p, q) = (start_of(boxes[a], across), start_of(boxes[b], across))
+            if p < q { Ordering.Less } else if p > q { Ordering.Greater } else { Ordering.Equal }
+        } }
+        let (piece, end, cut): (Vec<u64>, f64, bool) = ([], std.f64.NEG_INFINITY, false)
+        for i in part {
+            if !piece.is_empty() && start_of(boxes[i], across) >= end - room {
+                parts.push((std.mem.take(mut piece), !across, false))
+                end = std.f64.NEG_INFINITY
+                cut = true
+            }
+            piece.push(i)
+            end = std.f64.max(end, if across { boxes[i].right() } else { boxes[i].bottom() })
+        }
+        if cut || !whole { parts.push((piece, !across, !cut)); continue }
+        for p in 0..piece.len() {
+            let a = boxes[piece[p]]
+            for q in p + 1..piece.len() {
+                let b = boxes[piece[q]]
+                if start_of(b, across) >= (if across { a.right() } else { a.bottom() }) - room { break }
+                if a.grow(-room).overlaps(b) { out.push((std.num.min(piece[p], piece[q]), std.num.max(piece[p], piece[q]))) }
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+priv fn start_of(r: Rect, across: bool) -> f64 { if across { r.x } else { r.y } }

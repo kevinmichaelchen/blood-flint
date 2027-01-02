@@ -166,3 +166,30 @@ test "a turned text is where it reads" {
     let b = t.bounds()
     assert std.f64.abs(b.y - 10.0) < 0.01 && std.f64.abs(b.h - l.width) < 0.01 && std.f64.abs(b.x - 46.0) < 0.01 && std.f64.abs(b.right() - 55.5) < 0.01
 }
+
+test "a width that is not a number is a fault" {
+    for width in [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY] {
+        for anchor in [Anchor.Start, .Middle, .End] {
+            let s = page()
+            s.text(Text { text: "x", x: 50.0, y: 50.0, width, font: PLAIN, anchor })
+            assert !check(s).is_empty()
+        }
+    }
+}
+
+test "a word is not broken for a rounding" {
+    let m = TableMeasure {}
+    let w = m.width("Telecom", PLAIN)
+    assert layout("Telecom", PLAIN, .Some(w - 0.00005), m).lines.len() == 1 && layout("Telecom", PLAIN, .Some(w - 0.001), m).lines.len() > 1
+}
+
+test "overlaps are those of comparing every pair" (seed: u64, mut random: std.Tape) {
+    let boxes: Vec<Rect> = []
+    for _ in 0..random.pick(40) {
+        // Quarters, so that many edges touch or overlap by less than the room.
+        boxes.push(Rect { x: random.pick(60).to_f64() / 4.0, y: random.pick(60).to_f64() / 4.0, w: random.pick(20).to_f64() / 4.0, h: random.pick(20).to_f64() / 4.0 })
+    }
+    let want: Vec<(u64, u64)> = []
+    for i in 0..boxes.len() { for j in i + 1..boxes.len() { if boxes[i].grow(-0.6).overlaps(boxes[j]) { want.push((i, j)) } } }
+    assert overlaps(boxes, 0.6) == want
+}

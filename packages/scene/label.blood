@@ -4,6 +4,9 @@ namespace scene
 /// Rounding when widths are added up.
 priv const SLACK: f64 = 0.00001
 
+/// More than `SLACK`, so that a word is not broken for a rounding.
+priv const WORD_SLACK: f64 = 0.0001
+
 pub struct LabelLine { pub text: str, pub width: f64 = 0.0 }
 
 pub struct Label {
@@ -102,7 +105,7 @@ pub fn layout<M: Measure>(text: str, font: Font, room: Option<f64>, m: M) -> Lab
 
 priv fn wrapped<M: Measure>(text: str, font: Font, room: f64, m: M) -> Vec<LabelLine> {
     let words: Vec<Word> = []
-    for w in words_of(text, font, m) { if w.width > room + SLACK && w.count > 1 { for one in broken(w, font, m) { words.push(one.clone()) } } else { words.push(w.clone()) } }
+    for w in words_of(text, font, m) { if w.width > room + WORD_SLACK && w.count > 1 { for one in broken(w, font, m) { words.push(one.clone()) } } else { words.push(w.clone()) } }
     if words.is_empty() { return [LabelLine { text: "" }] }
     // The first word of each line.
     let starts: Vec<u64> = [0]
