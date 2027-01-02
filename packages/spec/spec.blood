@@ -8,7 +8,9 @@ pub const MAX_SIDE: f64 = 4_000.0
 /// Narrower than this, the axis labels leave no room for the data.
 pub const MIN_SIDE: f64 = 160.0
 /// Keeps sums of every row, and the span of an axis, far from overflowing.
-priv const MAX_VALUE: f64 = 1.0e200
+pub const MAX_VALUE: f64 = 1.0e200
+/// The smallest size but zero. A part of a smaller number, such as half a bar, could be too small to be written down.
+pub const MIN_VALUE: f64 = 1.0e-200
 
 @derive(Eq, Show)
 pub enum Error {
@@ -202,6 +204,18 @@ priv fn encoding(
     e
 }
 
+/// Whether a number is written as zero, and is not one so small that it only reads as zero.
+priv fn is_zero(raw: [u8]) -> bool {
+    for b in raw {
+        if b == 'e' || b == 'E' { break }
+        if b >= '1' && b <= '9' { return false }
+    }
+    true
+}
+
+/// A number can be written with any number of digits.
+priv fn start_of(s: str) -> str { if s.len() > 24 { "${s[0..24]}…" } else { s.clone() } }
+
 /// Copies one column out of the rows.
 priv fn read_cells(mut e: Encoding, rows: std.json.DocNode, channel: str) fails { Error } {
     if e.field.is_empty() { return }
@@ -220,6 +234,7 @@ priv fn read_cells(mut e: Encoding, rows: std.json.DocNode, channel: str) fails 
                 .Number => {
                     let n = v.as_f64() ?? std.f64.INFINITY
                     if std.f64.abs(n) > MAX_VALUE { fail invalid("Row $at: ${e.field} is too large to draw.") }
+                    if std.f64.abs(n) < MIN_VALUE && (n != 0.0 || !is_zero(v.raw_bytes())) { fail invalid("Row $at: ${e.field} is ${start_of(v.encode())}, which is too small to draw.") }
                     .Number(n)
                 }
                 .Array | .Object => fail invalid("Row $at: ${e.field} must be a single value."),
