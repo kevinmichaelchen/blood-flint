@@ -1,0 +1,166 @@
+/// Heatmaps: a colour for each value, in a cell for each pair of names or dates.
+namespace heat
+
+/// A cell is no larger than this, or a few values would fill the page.
+priv const WIDEST: f64 = 120.0
+priv const TALLEST: f64 = 48.0
+/// The least height of all cells together, if the limits allow.
+priv const LEAST: f64 = 60.0
+/// Cells narrower than this are worth a wider drawing.
+priv const NARROW: f64 = 12.0
+
+pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    if c.form == .CalendarHeatmap { draw_calendar(c, m)? } else { draw_grid(c, m)? }
+}
+
+/// One way to draw the frame, and what it costs the reader.
+priv struct Plan { look: Look, head: Head, left: Strip, under: Strip, x: f64, w: f64, h: f64, gap: f64, width: f64, height: f64, cramped: bool, cost: f64 }
+
+/// The size of each of `n` cells in `room`. Whole pixels keep the edges sharp and the cells equal.
+priv fn size_in(room: f64, n: u64, most: f64) -> f64 {
+    let each = std.f64.min(room / std.num.max(n, 1).to_f64(), most)
+    if each >= 1.0 { std.f64.floor(each) } else { each }
+}
+
+/// The width of a column, and of the drawing, if the cells start at `x`.
+priv fn across(c: spec.Chart, n: u64, x: f64, pad: f64, width: f64) -> (f64, f64) {
+    let w = size_in(width - x - pad, n, WIDEST)
+    // Small cells lose much to the rounding, and may take a little more width instead.
+    let more = std.f64.ceil((width - x - pad) / std.num.max(n, 1).to_f64())
+    let wider = x + more * n.to_f64() + pad
+    if w < NARROW && wider <= widest_of(c) { (more, std.f64.max(wider, width)) } else { (w, width) }
+}
+
+/// The height of a row, if all around the cells takes `rest`.
+priv fn down(c: spec.Chart, n: u64, rest: f64, line: f64) -> f64 {
+    let count = std.num.max(n, 1).to_f64()
+    let most = std.f64.max(TALLEST, rest / 2.0 / count)
+    let h = std.f64.min((goal(c) - rest) / count, most)
+    if h < line { h = std.f64.max(h, std.f64.min(line, (cap(c) - rest) / count)) }
+    h = std.f64.max(h, std.f64.min(LEAST / count, most))
+    // Cells that cannot be seen are worse than a high drawing, if a spec could ask for one that high.
+    if h < 1.0 && count + rest <= (c.max_height ?? spec.MAX_SIDE) { h = 1.0 }
+    if h < 1.0 { return h }
+    let up = std.f64.ceil(h)
+    if up * count + rest <= std.f64.max(cap(c), LEAST) && up <= most { up } else { std.f64.floor(h) }
+}
+
+/// Wide enough for names that are easy to read, if the limits allow.
+priv fn choose_width<M: scene.Measure>(c: spec.Chart, x: Side, left: f64, m: M) -> f64 {
+    let each = if x.labels is .Names(names) { std.f64.min(std.f64.max(widest_word(names, LOOKS[0], m) + 5.0, NARROW), 60.0) } else { NARROW }
+    let w = std.f64.clamp(left + x.labels.len().to_f64() * each + LOOKS[0].pad, c.width, c.width * 1.5)
+    std.f64.floor(std.f64.min(w, c.max_width ?? w))
+}
+
+priv fn plan<M: scene.Measure>(c: spec.Chart, x: Side, y: Side, colours: Option<scale.Colours>, empty: bool, width: f64, k: Look, beat: f64, m: M) -> Option<Plan> {
+    let out: Option<Plan> = .None
+    let least = beat
+    // Without any cells, there is room to say so.
+    let (nx, ny) = (x.labels.len(), std.num.max(y.labels.len(), 1))
+    let before = std.f64.INFINITY
+    for longest in [LONGEST, 140.0, 115.0, 95.0, 70.0, 45.0] {
+        let room = std.f64.min(longest, width - 2.0 * k.pad - LEAST)
+        // Nothing changes until the limit is shorter than the labels already are.
+        if before <= room { continue }
+        // The height of a row depends on the labels below, and the labels beside it on that height, so this goes round twice.
+        let h = down(c, ny, 200.0, k.line())
+        let drawn = width
+        for round in [0u64, 1, 2] {
+            let left = beside(y.labels, room, h, k, m)
+            before = left.deep
+            let from = std.f64.ceil(k.pad + left.deep + if left.deep > 0.0 { k.gap } else { 0.0 })
+            let (w, wide) = across(c, nx, from, k.pad, width)
+            let head = head_of(c, colours, empty, c.y.title, c.x.title, k, wide, m)
+            let choices = below(x.labels, from, w, k.pad, wide - 2.0, k, m)
+            let (pick, low) = (0u64, std.f64.INFINITY)
+            for i in 0..choices.len() {
+                let rest = head.top + k.gap + choices[i].deep + head.x_title.height + k.pad
+                let cost = choices[i].cost + cost_of_height(c, rest + down(c, ny, rest, k.line()) * ny.to_f64())
+                if cost < low { low = cost; pick = i }
+            }
+            let under = choices.swap_remove(pick) ?? Strip {}
+            let rest = head.top + k.gap + under.deep + head.x_title.height + k.pad
+            let next = down(c, ny, rest, k.line())
+            if round < 2 && next != h { h = next; continue }
+            drawn = wide
+            let height = std.f64.ceil(rest - k.gap + under_gap(k, h) + h * ny.to_f64())
+            let cramped = nx > 0 && (h * ny.to_f64() < height * 0.25 || drawn - from - k.pad < drawn * 0.25)
+            let cost = head.cost + left.cost + under.cost + cost_of_height(c, height) + 1.5 * (std.f64.max(NARROW - w, 0.0) + std.f64.max(NARROW - h, 0.0)) + if cramped { CRAMPED } else { 0.0 }
+            if cost < least {
+                least = cost
+                out = .Some(Plan { look: k, head, left, under, x: from, w, h, gap: gap_of(w, h), width: drawn, height, cramped, cost })
+            }
+            break
+        }
+    }
+    out
+}
+
+/// The label of a last row that is lower than a line reaches below it.
+priv fn under_gap(k: Look, h: f64) -> f64 { std.f64.max(k.gap, std.f64.ceil((k.line() - h) / 2.0) + 2.0) }
+
+priv fn draw_grid<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let (x, y) = (side_of(c.x, "x")?, side_of(c.y, "y")?)
+    let (nx, ny) = (x.labels.len(), y.labels.len())
+    if nx * ny > MAX_CELLS { fail .Limit { what: "cells ($nx columns by $ny rows)", max: MAX_CELLS } }
+    let of: Vec<Option<u64>> = []
+    for i in 0..c.rows { of.push(.Some(x.of[i] * ny + y.of[i])) }
+    let t = cells_of(c, of, "x and y", "a place")?
+    let notes = t.notes.clone()
+    let empty = nx * ny - t.found.len()
+    note_empty(mut notes, empty, nx * ny, "cells")
+    if x.uneven { notes.push("The dates on x are not evenly spaced, so the columns do not show how far apart they are.") }
+    if y.uneven { notes.push("The dates on y are not evenly spaced, so the rows do not show how far apart they are.") }
+
+    let colours: Option<scale.Colours> = if t.found.is_empty() { .None } else { .Some(scale.colours(t.low, t.high, if c.other is .Some(e) { e.aggregate == .Some(.Count) } else { false })) }
+    let width = choose_width(c, x, LOOKS[0].pad + beside(y.labels, 140.0, LOOKS[0].line(), LOOKS[0], m).deep + 6.0, m)
+    // Each plan costs less than the one before. The first look always gives one.
+    let plans: Vec<Plan> = []
+    let least = std.f64.INFINITY
+    for k in LOOKS {
+        if k.cost >= least { break }
+        let .Some(p) = plan(c, x, y, colours, empty > 0, width, k, least, m) else { continue }
+        least = p.cost
+        plans.push(move p)
+    }
+    let p = plans[plans.len() - 1]
+    let k = p.look
+    for n in p.head.notes { notes.push(n.clone()) }
+    for n in p.left.notes { notes.push(n.clone()) }
+    for n in p.under.notes { notes.push(n.clone()) }
+    if p.cramped { notes.push("The text leaves little room for the data. A larger baseSize or canvasSize would help.") }
+    if t.found.len() > 0 && std.f64.min(p.w, p.h) < 1.0 { notes.push("The cells are less than a pixel ${if p.w < 1.0 { "wide" } else { "high" }}, so not all of them can be seen. A larger baseSize or canvasSize would help.") }
+    note_height(mut notes, c, p.height)
+
+    let s = draw_head(c, p.head, colours, "heatmap", k, p.width, p.height)
+    describe(mut s, "Heatmap", "Columns: $nx. Rows: $ny.", t)
+    let top = p.head.top
+    let (right, bottom) = (p.x + p.w * nx.to_f64(), top + p.h * std.num.max(ny, 1).to_f64())
+    if colours is .Some(scale) {
+        s.open(scene.Group { class: "cells" })
+        for (code, v) in t.found { cell(mut s, p.x + (code / ny).to_f64() * p.w, top + (code % ny).to_f64() * p.h, p.w - p.gap, p.h - p.gap, scale.at(v)) }
+        s.close()
+    }
+    if nx * ny > 0 {
+        // Around the cells, so that empty ones at the edge are seen to be a part of them.
+        s.open(scene.Group { class: "frame" })
+        outline(mut s, [(p.x - 0.5, top - 0.5), (right - p.gap + 0.5, top - 0.5), (right - p.gap + 0.5, bottom - p.gap + 0.5), (p.x - 0.5, bottom - p.gap + 0.5)])
+        s.close()
+    }
+    for (l, i, _) in p.left.labels { plot.put(mut s, l, p.x - k.gap, top + (i.to_f64() + 0.5) * p.h, .End, .Ink, "y-label") }
+    let under = bottom + under_gap(k, p.h)
+    for (l, _, x) in p.under.labels { if p.under.upright { put_upright(mut s, l, x, under, "x-label") } else { plot.put(mut s, l, x, under + l.height / 2.0, .Middle, .Ink, "x-label") } }
+    let half = p.head.x_title.width / 2.0
+    plot.put(mut s, p.head.x_title, std.f64.max(std.f64.min((p.x + right) / 2.0, p.width - k.pad - half), k.pad + half), under + p.under.deep + p.head.x_title.height / 2.0, .Middle, .Muted, "x-title")
+    if t.found.is_empty() { no_data(mut s, (p.x + if nx > 0 { right } else { p.width - k.pad }) / 2.0, (top + bottom) / 2.0, k, m) }
+    (s, notes)
+}
+
+priv fn no_data<M: scene.Measure>(mut s: scene.Scene, x: f64, y: f64, k: Look, m: M) { plot.put(mut s, k.fit("No data", k.label, 200.0, 1, m).0, x, y, .Middle, .Muted, "empty") }
+
+fn outline(mut s: scene.Scene, at: Vec<(f64, f64)>) {
+    let segs: Vec<scene.Seg> = []
+    for (x, y) in at { segs.push(if segs.is_empty() { .Move { x, y } } else { .Line { x, y } }) }
+    segs.push(.Close)
+    s.shape(scene.Shape { geom: .Path { segs }, stroke: .Muted })
+}

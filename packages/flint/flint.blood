@@ -20,6 +20,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
         .RangeArea => line.draw_range(c, m)?,
         .Ecdf => line.draw_ecdf(c, m)?,
         .Density => line.draw_density(c, m)?,
+        .Heatmap | .CalendarHeatmap => heat.draw(c, m)?,
     }
 }
 

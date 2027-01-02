@@ -1,0 +1,216 @@
+/// Text sizes, titles and the legend, shared by both kinds of heatmap.
+namespace heat
+
+/// Text sizes, line spacing and gaps that go together, as in `plot`, and what choosing them costs the reader.
+@derive(Copy)
+struct Look { label: scene.Font, title: scene.Font, leading: f64, pad: f64, gap: f64, cost: f64 }
+
+priv const LOOKS: [Look; 5] = [
+    Look { label: scene.Font { size: 12.0 }, title: scene.Font { size: 15.0, bold: true }, leading: 1.5, pad: 12.0, gap: 6.0, cost: 0.0 },
+    Look { label: scene.Font { size: 12.0 }, title: scene.Font { size: 14.0, bold: true }, leading: 1.25, pad: 10.0, gap: 5.0, cost: 3.0 },
+    Look { label: scene.Font { size: 11.0 }, title: scene.Font { size: 13.0, bold: true }, leading: 1.25, pad: 10.0, gap: 5.0, cost: 8.0 },
+    Look { label: scene.Font { size: 10.0 }, title: scene.Font { size: 12.0, bold: true }, leading: 1.2, pad: 8.0, gap: 4.0, cost: 15.0 },
+    Look { label: scene.Font { size: 10.0 }, title: scene.Font { size: 11.0, bold: true }, leading: 1.2, pad: 8.0, gap: 4.0, cost: 17.0 },
+]
+
+/// The costs of `plot`: a name cut short, labels that are turned, a drawing past its limit, and little room for the data.
+priv const CUT: f64 = 20.0
+priv const TURNED: f64 = 6.0
+priv const TOO_HIGH: f64 = 1000.0
+priv const CRAMPED: f64 = 10.0
+
+fn Look.line(k: Look) -> f64 { k.label.size * k.leading }
+
+fn Look.tighten(k: Look, mut l: scene.Label) {
+    l.line_height = l.font.size * k.leading
+    l.height = l.line_height * l.lines.len().to_f64()
+}
+
+fn Look.fit<M: scene.Measure>(k: Look, raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
+    if raw.is_empty() { return (scene.Label {}, false) }
+    let (l, cut) = plot.fit(raw, font, room, lines, m)
+    k.tighten(mut l)
+    (l, cut)
+}
+
+/// What is lost when `part` of `all` names are not shown as they are.
+priv fn loss(part: u64, all: u64) -> f64 { if part == 0 { 0.0 } else { CUT / 2.0 + CUT * 1.5 * part.to_f64() / all.to_f64() } }
+
+priv const RAMP: f64 = 200.0
+/// A narrower one beside its title goes below it.
+priv const SHORTEST: f64 = 140.0
+priv const THICK: f64 = 8.0
+/// The width of one shade.
+priv const SHADE: f64 = 2.0
+priv const EMPTY: str = "No value"
+
+/// The legend, with each place measured from its own corner: a strip with the shades of the scale, numbers below it, and a
+/// square for cells without a value.
+struct Key {
+    title: scene.Label = scene.Label {}
+    /// Left, top and width.
+    ramp: Option<(f64, f64, f64)> = .None
+    ticks: Vec<f64> = []
+    /// Each number with the middle of its label.
+    labels: Vec<(scene.Label, f64, f64)> = []
+    empty: Option<(scene.Label, f64, f64)> = .None
+    height: f64 = 0.0
+    notes: Vec<str> = []
+    cost: f64 = 0.0
+}
+
+/// Which ticks to label on one line, and where each label has its middle.
+priv fn choose_ticks(at: Vec<f64>, widths: Vec<f64>, zero: u64, room: f64) -> Option<Vec<(u64, f64)>> {
+    let n = at.len()
+    for every in 1..std.num.max(n, 2) {
+        let out: Vec<(u64, f64)> = []
+        let edge = -100.0f64
+        let fits = for i in 0..n {
+            if i % every != zero % every { continue }
+            let x = std.f64.max(std.f64.min(at[i], room - widths[i] / 2.0), widths[i] / 2.0)
+            if x - widths[i] / 2.0 < edge + 6.0 { break false }
+            edge = x + widths[i] / 2.0
+            out.push((i, x))
+        } else { true }
+        if fits && out.len() >= std.num.min(n, 2) { return .Some(out) }
+    }
+    .None
+}
+
+fn key_of<M: scene.Measure>(title: str, scale: Option<scale.Colours>, empty: bool, k: Look, room: f64, m: M) -> Key {
+    let out = Key {}
+    let (head, cut) = k.fit(title, k.label, room, 2, m)
+    if cut { out.notes.push("The legend title was shortened to fit."); out.cost = CUT }
+    let beside = head.lines.len() <= 1 && head.width + 14.0 + SHORTEST <= room
+    let (x, y) = if head.width <= 0.0 { (0.0f64, 0.0f64) } else if beside { (head.width + 14.0, 0.0f64) } else { (0.0f64, head.height) }
+    out.title = head
+    out.height = y + k.line()
+    let end = x
+    if scale is .Some(c) {
+        let n = c.axis.ticks.len()
+        // With nothing but zeros there is one colour to show.
+        let width = if n < 2 { 12.0 } else { std.f64.floor(std.f64.min(RAMP, room - x) / SHADE) * SHADE }
+        out.ramp = .Some((x, y + (k.line() - THICK) / 2.0, width))
+        end = x + width
+        let (at, widths, zero): (Vec<f64>, Vec<f64>, u64) = ([], [], 0)
+        for i in 0..n {
+            at.push(if n < 2 { x + width / 2.0 } else { x + c.axis.place(c.axis.ticks[i]) * width })
+            widths.push(m.width(c.axis.labels[i], k.label))
+            if c.axis.ticks[i] == 0.0 { zero = i }
+        }
+        let below = y + k.line() + 2.0
+        let low = 1u64
+        if choose_ticks(at, widths, zero, room) is .Some(some) {
+            for (i, mid) in some { out.ticks.push(at[i]); out.labels.push((k.fit(c.axis.labels[i], k.label, room, 1, m).0, mid, below)) }
+        } else {
+            // Two long numbers go on a line each.
+            for (i, line) in [(0u64, 0.0f64), (n - 1, 1.0)] {
+                let mid = std.f64.max(std.f64.min(at[i], room - widths[i] / 2.0), widths[i] / 2.0)
+                out.ticks.push(at[i])
+                out.labels.push((k.fit(c.axis.labels[i], k.label, room, 1, m).0, mid, below + line * k.line()))
+            }
+            low = 2
+        }
+        out.height = below + low.to_f64() * k.line()
+    }
+    if empty {
+        let l = k.fit(EMPTY, k.label, room, 1, m).0
+        let wide = swatch(k) + 6.0 + l.width
+        let from = if end > 0.0 && scale is .Some(_) { end + 18.0 } else { end }
+        let (ex, ey) = if from + wide <= room { (from, y) } else { let under = if scale is .Some(_) || !out.title.lines.is_empty() { out.height } else { 0.0 }; (0.0f64, under) }
+        out.height = std.f64.max(out.height, ey + k.line())
+        out.empty = .Some((l, ex, ey))
+    }
+    out
+}
+
+priv fn swatch(k: Look) -> f64 { std.f64.round(k.label.size * 0.9) }
+
+priv fn rule(mut s: scene.Scene, x0: f64, y0: f64, x1: f64, y1: f64) { s.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: .Muted }) }
+
+/// Draws the legend with its corner at `left` and `top`, which are whole numbers.
+fn draw_key(mut s: scene.Scene, key: Key, c: Option<scale.Colours>, k: Look, left: f64, top: f64) {
+    plot.put(mut s, key.title, left, top + if key.title.lines.len() > 1 { key.title.height } else { k.line() } / 2.0, .Start, .Muted, "legend-title")
+    if key.ramp is .Some((x, y, width)) && c is .Some(colours) {
+        let (x0, y0) = (left + x, top + y)
+        let n = (width / SHADE).to_u64()
+        s.open(scene.Group { class: "ramp" })
+        for i in 0..n {
+            let part = (i.to_f64() + 0.5) / n.to_f64()
+            let axis = colours.axis
+            // Halves, as the ends can be further apart than any number.
+            let v = if axis.ticks.len() < 2 { 0.0 } else { axis.low * (1.0 - part) + axis.high * part }
+            s.shape(scene.Shape { geom: .Box { rect: scene.Rect { x: x0 + i.to_f64() * SHADE, y: y0, w: SHADE, h: THICK }, radius: 0.0 }, fill: .Fixed(colours.at(v)) })
+        }
+        s.close()
+        s.open(scene.Group { class: "key-tick" })
+        for t in key.ticks { rule(mut s, left + t, y0 + THICK, left + t, y0 + THICK + 3.0) }
+        s.close()
+        for (l, at, y) in key.labels { plot.put(mut s, l, left + at, top + y + l.height / 2.0, .Middle, .Ink, "key-label") }
+    }
+    if key.empty is .Some((l, x, y)) {
+        s.open(scene.Group { class: "legend" })
+        s.shape(scene.Shape { geom: .Box { rect: scene.Rect { x: left + x + 0.5, y: std.f64.round(top + y + (k.line() - swatch(k)) / 2.0) + 0.5, w: swatch(k) - 1.0, h: swatch(k) - 1.0 }, radius: 0.0 }, stroke: .Muted })
+        s.close()
+        plot.put(mut s, l, left + x + swatch(k) + 6.0, top + y + k.line() / 2.0, .Start, .Ink, "legend-label")
+    }
+}
+
+/// The titles and the legend, and where the next thing can start.
+struct Head { title: scene.Label, key: Key, y_title: scene.Label, x_title: scene.Label, top: f64, notes: Vec<str>, cost: f64 }
+
+fn head_of<M: scene.Measure>(c: spec.Chart, colours: Option<scale.Colours>, empty: bool, y_title: str, x_title: str, k: Look, width: f64, m: M) -> Head {
+    let room = std.f64.floor(width - 2.0 * k.pad)
+    let (notes, cost): (Vec<str>, f64) = ([], k.cost)
+    let (title, a) = k.fit(c.title, k.title, room, 4, m)
+    if a { notes.push("The title was shortened to fit."); cost += CUT }
+    let key = key_of(if c.other is .Some(e) { e.title.clone() } else { "" }, colours, empty, k, room, m)
+    for n in key.notes { notes.push(n.clone()) }
+    let (up, b) = k.fit(y_title, k.label, room, 2, m)
+    if b { notes.push("The y-axis title was shortened to fit."); cost += CUT }
+    let (across, d) = k.fit(x_title, k.label, room, 2, m)
+    if d { notes.push("The x-axis title was shortened to fit."); cost += CUT }
+    let top = k.pad
+    if title.height > 0.0 { top += title.height + k.gap }
+    top = std.f64.ceil(top) + key.height + k.gap
+    if up.height > 0.0 { top += up.height + 2.0 }
+    cost += key.cost
+    Head { title, key, y_title: up, x_title: across, top: std.f64.ceil(top), notes, cost }
+}
+
+fn draw_head(c: spec.Chart, h: Head, colours: Option<scale.Colours>, kind: str, k: Look, width: f64, height: f64) -> scene.Scene {
+    let s = scene.Scene { kind: kind.clone(), width, height, title: if c.title.is_empty() { .None } else { .Some(c.title.clone()) } }
+    s.shape(scene.Shape { geom: .Box { rect: scene.Rect { x: 0.0, y: 0.0, w: width, h: height }, radius: 0.0 }, fill: .Background })
+    let y = k.pad
+    plot.put(mut s, h.title, k.pad, y + h.title.height / 2.0, .Start, .Ink, "title")
+    if h.title.height > 0.0 { y += h.title.height + k.gap }
+    y = std.f64.ceil(y)
+    draw_key(mut s, h.key, colours, k, k.pad, y)
+    y += h.key.height + k.gap
+    plot.put(mut s, h.y_title, k.pad, y + h.y_title.height / 2.0, .Start, .Muted, "y-title")
+    s
+}
+
+/// The height to aim for, and the most the drawing may grow to, as in `plot`.
+fn goal(c: spec.Chart) -> f64 { std.f64.min(c.height, c.max_height ?? c.height) }
+fn cap(c: spec.Chart) -> f64 { c.max_height ?? c.height * 1.5 }
+fn widest_of(c: spec.Chart) -> f64 { std.f64.floor(std.f64.min(c.width * 1.5, c.max_width ?? c.width * 1.5)) }
+
+/// What a drawing of this height costs, past its limit or past what was asked for.
+fn cost_of_height(c: spec.Chart, height: f64) -> f64 {
+    40.0 * std.f64.max(height / goal(c) - 1.0, 0.0) + if c.max_height is .Some(limit) && height > limit { TOO_HIGH + height - limit } else { 0.0 }
+}
+
+fn note_height(mut notes: Vec<str>, c: spec.Chart, height: f64) {
+    if c.max_height is .Some(limit) && height > limit { notes.push("The drawing is ${height.to_u64()} px high, more than the ${limit.to_u64()} px allowed, as its text needs the room.") }
+}
+
+fn describe(mut s: scene.Scene, name: str, parts: str, t: Cells) {
+    s.descr = .Some(if t.found.is_empty() { "$name with no values." } else { "$name. $parts Values from ${scale.short_number(t.low)} to ${scale.short_number(t.high)}." })
+}
+
+/// Cells this small touch each other, as a pixel between them would take too much of them.
+priv const APART: f64 = 5.0
+fn gap_of(w: f64, h: f64) -> f64 { if std.f64.min(w, h) >= APART { 1.0 } else { 0.0 } }
+
+fn cell(mut s: scene.Scene, x: f64, y: f64, w: f64, h: f64, colour: u32) { s.shape(scene.Shape { geom: .Box { rect: scene.Rect { x, y, w, h }, radius: 0.0 }, fill: .Fixed(colour) }) }

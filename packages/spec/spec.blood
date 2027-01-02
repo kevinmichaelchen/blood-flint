@@ -63,7 +63,7 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar, Heatmap, CalendarHeatmap }
 
 /// Whether the values can run along x instead of y.
 pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet }
@@ -92,6 +92,8 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Density Plot" => .Some((.Density, ["x", "color"])),
         "Streamgraph" => .Some((.Streamgraph, ["x", "y", "color"])),
         "Bump Chart" => .Some((.Bump, ["x", "y", "color"])),
+        "Heatmap" => .Some((.Heatmap, ["x", "y", "color"])),
+        "Calendar Heatmap" => .Some((.CalendarHeatmap, ["x", "color"])),
         _ => .None,
     }
 }
@@ -102,7 +104,7 @@ pub struct Chart {
     pub x: Encoding
     pub y: Encoding
     pub group: Option<Encoding> = .None
-    /// The channel x2 of a Gantt chart, goal of a bullet chart, or y2 of a range area chart.
+    /// The channel x2 of a Gantt chart, goal of a bullet chart, y2 of a range area chart, or color of a heatmap.
     pub other: Option<Encoding> = .None
     pub rows: u64 = 0
     /// The size to aim for.
@@ -333,6 +335,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     let group: Option<Encoding> = .None
     let beside = form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null()
     let color_title: Option<str> = .None
+    let heat: Option<Encoding> = .None
     if form is .Pie | .Donut {
         let .Some(cn) = enc.get("color") else { fail invalid("A $chart_type needs the channel color to name its slices.") }
         x = encoding(root, cn, "color", mut unsupported)?
@@ -347,7 +350,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     } else {
         let .Some(xn) = enc.get("x") else { fail invalid("A $chart_type needs the channel x.") }
         x = encoding(root, xn, "x", mut unsupported)?
-        if !(form is .Histogram | .Ecdf | .Density) {
+        if !(form is .Histogram | .Ecdf | .Density | .CalendarHeatmap) {
             let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
             y = encoding(root, yn, "y", mut unsupported)?
         }
@@ -357,7 +360,11 @@ pub fn parse(source: str) -> Chart fails { Error } {
             round_values("y", form, y)?
             y.kind = .Some(.Measure)
         }
-        if form == .Rose {
+        if form is .Heatmap | .CalendarHeatmap {
+            let .Some(n) = enc.get("color") else { fail invalid("A $chart_type needs the channel color. To count rows, use {\"aggregate\": \"count\"}.") }
+            heat = .Some(encoding(root, n, "color", mut unsupported)?)
+            if form == .Heatmap && y.aggregate != .None { unsupported.push("chart_spec.encodings.y.aggregate") }
+        } else if form == .Rose {
             // A rose colours each wedge by its category. Stacking series in one wedge is not drawn yet.
             if enc.get("color") is .Some(c) && !c.is_null() {
                 let color = encoding(root, c, "color", mut unsupported)?
@@ -438,6 +445,11 @@ pub fn parse(source: str) -> Chart fails { Error } {
     if chart.other is .Some(e) && second is .Some(channel) {
         let filled = Encoding { field: e.field.clone(), title: e.title.clone(), title_given: e.title_given, kind: e.kind }
         read_cells(mut filled, rows, channel)?
+        chart.other = .Some(move filled)
+    }
+    if heat is .Some(e) {
+        let filled = Encoding { field: e.field.clone(), title: e.title.clone(), title_given: e.title_given, kind: e.kind, aggregate: e.aggregate, semantic: e.semantic.clone(), type_given: e.type_given }
+        read_cells(mut filled, rows, "color")?
         chart.other = .Some(move filled)
     }
     chart

@@ -1,0 +1,43 @@
+/// A scale that turns values into colours.
+namespace scale
+
+/// From light to dark in even steps of lightness, from 86 to 22 on the scale of 100 that CIE L* has, so that values can be
+/// told apart without seeing the hue. The lightest still stands out from a white page.
+priv const ABOVE: [u32; 9] = [0xc9d9ef, 0xa4c3ee, 0x82adea, 0x6298e2, 0x4482d7, 0x2c6cc3, 0x1958aa, 0x114589, 0x103465]
+/// The same for values below zero.
+priv const BELOW: [u32; 9] = [0xefd1c1, 0xeeb495, 0xe6996d, 0xd87f4a, 0xc6682a, 0xad5415, 0x90440c, 0x72360a, 0x562808]
+/// Zero, where values lie on both sides of it. As light as the start of either.
+priv const MIDDLE: u32 = 0xd7d7d7
+
+/// The steps to aim for. The colours depend on where the axis ends, so this does not change with the room for labels.
+priv const INTERVALS: u64 = 5
+
+pub struct Colours {
+    /// Its ends have the last colours.
+    pub axis: Linear
+}
+
+pub fn colours(low: f64, high: f64, whole: bool) -> Colours { Colours { axis: linear(low, high, INTERVALS, whole) } }
+
+/// The colour of `v`, as `0xRRGGBBAA`. Further from zero is darker. With values on both sides of zero, the same distance is
+/// as dark on either side.
+pub fn Colours.at(c: Colours, v: f64) -> u32 {
+    let (low, high) = (c.axis.low, c.axis.high)
+    let both = low < 0.0 && high > 0.0
+    let below = if both { v < 0.0 } else { high <= 0.0 }
+    let depth = if both { std.f64.abs(v) / std.f64.max(-low, high) } else if below { share(high, low, v) } else { share(low, high, v) }
+    let at = std.f64.clamp(depth, 0.0, 1.0) * 8.0
+    let k = std.num.min(std.f64.floor(at).to_u64(), 7)
+    let (from, to) = if below { (BELOW[k], BELOW[k + 1]) } else { (ABOVE[k], ABOVE[k + 1]) }
+    if both && k == 0 { from = MIDDLE }
+    between(from, to, at - k.to_f64())
+}
+
+priv fn between(a: u32, b: u32, part: f64) -> u32 {
+    let out: u32 = 0
+    for unit in [65_536u32, 256, 1] {
+        let (x, y) = ((a / unit % 256).to_f64(), (b / unit % 256).to_f64())
+        out = out * 256 + std.f64.round(x + (y - x) * part).to_u32()
+    }
+    out * 256 + 255
+}

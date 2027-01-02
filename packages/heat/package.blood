@@ -1,0 +1,8 @@
+/// Charts made of coloured cells.
+Package {
+    name: "heat"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [Dep { name: "scene" }, Dep { name: "spec" }, Dep { name: "data" }, Dep { name: "scale" }, Dep { name: "plot" }]
+}
