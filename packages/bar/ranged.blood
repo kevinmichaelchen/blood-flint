@@ -1,0 +1,65 @@
+/// Ranged dot plots: a dot for each category and series, and a line from the lowest to the highest of a category.
+namespace bar
+
+/// The largest radius of a dot, in px.
+priv const RDOT: f64 = 4.0
+/// The thickness of the line that joins the lowest and highest dot.
+priv const RLINE: f64 = 1.0
+
+/// Rounds as the SVG writer does, to two decimals.
+priv fn written(v: f64) -> f64 { std.f64.round(v * 100.0) / 100.0 }
+
+fn by_value(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// Draws the dots and their ranges. The categories run along b and the values along y, whichever way the chart lies.
+pub fn draw_ranged<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.group(c)?
+    plot.check_limits(t, "dots", MAX_BARS)?
+    if t.categories.len() > MAX_BARS { fail .Limit { what: "categories", max: MAX_BARS } }
+    let (least, most) = if t.values.is_empty() { (0.0f64, 0.0f64) } else { (t.values[0].value, t.values[0].value) }
+    for v in t.values { least = std.f64.min(least, v.value); most = std.f64.max(most, v.value) }
+    let (low, high) = scale.range(least, most)
+    let r = plot.request(c, t, "ranged-dot-plot", low, high)
+    let p = plot.frame(r, m)
+    plot.describe(mut p, "Ranged dot plot", t, least, most)
+
+    let radius = std.f64.min(std.f64.max(p.band.part() * 0.4, 0.5), RDOT)
+    let size = written(2.0 * radius)
+    let covered: u64 = 0
+    let i: u64 = 0
+    while i < t.values.len() {
+        let cat = t.values[i].category
+        let (lo, hi) = (t.values[i].value, t.values[i].value)
+        let spots: Vec<f64> = []
+        while i < t.values.len() && t.values[i].category == cat {
+            let v = t.values[i]
+            lo = std.f64.min(lo, v.value)
+            hi = std.f64.max(hi, v.value)
+            spots.push(written(p.level(v.value)))
+            i += 1
+        }
+        if spots.len() >= 2 {
+            let (x0, y0) = p.spot(p.band.middle(cat), p.level(lo))
+            let (x1, y1) = p.spot(p.band.middle(cat), p.level(hi))
+            // Grey, as the range belongs to all the series.
+            p.scene.open(scene.Group { role: .Plain, class: "range" })
+            p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: .Muted, width: RLINE })
+            p.scene.close()
+            spots.sort_by { (a: f64, b: f64) -> Ordering => by_value(a, b) }
+            for k in 0..spots.len() {
+                if (k > 0 && spots[k] - spots[k - 1] < size) || (k + 1 < spots.len() && spots[k + 1] - spots[k] < size) { covered += 1 }
+            }
+        }
+    }
+    for v in t.values {
+        let (cx, cy) = p.spot(p.band.middle(v.category), p.level(v.value))
+        p.scene.open(scene.Group { role: .Plain, class: "stick" })
+        p.scene.shape(scene.Shape { geom: .Ellipse { cx, cy, rx: radius, ry: radius }, fill: scene.Paint.Series(v.series.to_u32()) })
+        p.scene.close()
+    }
+    if t.values.is_empty() { plot.no_data(mut p, m) }
+
+    let notes = plot.all_notes(t, p)
+    if covered > 0 { notes.push("$covered ${if covered == 1 { "dot covers another" } else { "dots cover each other" }} with the same name.") }
+    (p.scene, notes)
+}

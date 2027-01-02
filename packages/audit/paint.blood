@@ -26,7 +26,7 @@ priv fn fault_in(class: str, shape: scene.Shape, drawing: scene.Rect, first: boo
         .Path { segs } => match class {
             "" | "scale-bar" => line_fault(shape, shape.stroke == .Ink, shape.width == 1.0),
             "grid" => line_fault(shape, shape.stroke == .SurfaceAlt, shape.width == 1.0),
-            "x-tick" | "links" => line_fault(shape, shape.stroke == .Muted, shape.width == 1.0),
+            "x-tick" | "links" | "range" => line_fault(shape, shape.stroke == .Muted, shape.width == 1.0),
             // The checks of the sticks say how thin they may be.
             "stick" => line_fault(shape, is_series(shape.stroke), shape.width > 0.0 && shape.width <= 2.0),
             "line" => line_fault(shape, is_series(shape.stroke), shape.width == 2.0),

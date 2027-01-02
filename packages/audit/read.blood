@@ -63,7 +63,7 @@ pub fn read(s: scene.Scene) -> Seen {
                 if g.class == "area" { seen.areas.push(Area { name: g.id.clone(), paint: .None, parts: [], boxes: [] }) }
                 if g.class == "edge" { seen.edges.push(Area { name: g.id.clone(), paint: .None, parts: [], boxes: [] }) }
                 if g.class == "line" { seen.lines.push(Trace { name: g.id.clone(), paint: .None, parts: [] }) }
-                if g.class == "stick" { seen.sticks.push(Stick {}) }
+                if g.class is "stick" | "range" { seen.sticks.push(Stick {}) }
                 if g.role != .Label { continue }
                 let .Some(at) = g.bounds else { continue }
                 let text = ""
@@ -112,7 +112,7 @@ pub fn read(s: scene.Scene) -> Seen {
                             if open[open.len() - 1] == "area" { seen.areas[n - 1].paint = shape.fill; seen.areas[n - 1].parts.push(move corners) }
                             else { seen.edges[m - 1].paint = shape.stroke; seen.edges[m - 1].parts.push(move corners) }
                         }
-                        if open[open.len() - 1] == "stick" && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } {
+                        if open[open.len() - 1] is "stick" | "range" && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } {
                             let n = seen.sticks.len() - 1
                             seen.sticks[n].from = .Some((x0, y0))
                             seen.sticks[n].to = .Some((x1, y1))

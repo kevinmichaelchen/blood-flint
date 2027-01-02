@@ -21,7 +21,7 @@ export function dice(seed) {
 
 const NAMES = ["a", "b", "North", "South east", "A rather long name that will not fit under one bar", "", " ", "é 漢字 😀", "<script>alert(1)</script>",
   "\"'&<>", "&amp;", "a\\nb", "a\nb", "\u0000\u0001\u001f", "\u202eabc", "\ufeffx", "]]>", "<b>x</b>", "0", "true"];
-const TYPES = ["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Histogram", "Waterfall Chart", "Line Chart", "Area Chart", "Scatter Plot", "Lollipop Chart",
+const TYPES = ["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Histogram", "Waterfall Chart", "Line Chart", "Area Chart", "Scatter Plot", "Lollipop Chart", "Ranged Dot Plot",
   "Pyramid Chart", "Gantt Chart", "Bullet Chart", "Range Area Chart", "ECDF Plot", "Density Plot", "Streamgraph", "Bump Chart",
   "Boxplot", "Strip Plot", "Violin Plot", "Slope Chart", "Candlestick Chart", "Heatmap", "Calendar Heatmap",
   "Pie Chart", "Donut Chart", "Rose Chart", "Radar Chart"];
@@ -71,7 +71,7 @@ export function randomSpec(d) {
   if (other) {
     for (const row of values) row.z = amount();
     chart.encodings = { x: "y", [other]: "z", y: "x", ...(series && other === "x2" && { color: "s" }) };
-  } else if (["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Waterfall Chart", "Lollipop Chart", "Pyramid Chart"].includes(type) && d.chance(0.4)) {
+  } else if (["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Waterfall Chart", "Lollipop Chart", "Ranged Dot Plot", "Pyramid Chart"].includes(type) && d.chance(0.4)) {
     const { x, y } = chart.encodings;
     Object.assign(chart.encodings, { x: y, y: x });
   }

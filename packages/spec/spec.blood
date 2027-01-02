@@ -63,10 +63,10 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar, Boxplot, Strip, Violin, Candlestick, Slope, Heatmap, CalendarHeatmap }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar, Boxplot, Strip, Violin, Candlestick, Slope, Heatmap, CalendarHeatmap, RangedDot }
 
 /// Whether the values can run along x instead of y.
-pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet | .Boxplot | .Strip | .Violin }
+pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet | .Boxplot | .Strip | .Violin | .RangedDot }
 
 priv const PRICES: [str; 4] = ["open", "high", "low", "close"]
 
@@ -85,6 +85,7 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Bullet Chart" => .Some((.Bullet, ["x", "y", "goal"])),
         "Pyramid Chart" => .Some((.Pyramid, ["x", "y", "color"])),
         "Lollipop Chart" => .Some((.Lollipop, ["x", "y", "color"])),
+        "Ranged Dot Plot" => .Some((.RangedDot, ["x", "y", "color"])),
         "Pie Chart" => .Some((.Pie, ["size", "color"])),
         "Donut Chart" => .Some((.Donut, ["size", "color"])),
         "Rose Chart" => .Some((.Rose, ["x", "y", "color"])),

@@ -75,4 +75,17 @@ MUTANTS = [
     ("candle.blood", "c.width * 1.5)", "c.width)"),
     ("candle.blood", "r.spaced = true", "r.spaced = false"),
     ("candle.blood", "if k.high > k.low {", "if k.high > k.close {"),
+    # Ranged dot plots.
+    ("ranged.blood", "lo = std.f64.min(lo, v.value)", ""),
+    ("ranged.blood", "hi = std.f64.max(hi, v.value)", ""),
+    ("ranged.blood", "if spots.len() >= 2 {", "if spots.len() >= 3 {"),
+    ("ranged.blood", "p.spot(p.band.middle(cat), p.level(lo))", "p.spot(p.band.middle(cat), p.level(hi))"),
+    ("ranged.blood", "stroke: .Muted", "stroke: .Series(0)"),
+    ("ranged.blood", "width: RLINE", "width: 0.5"),
+    ("ranged.blood", "if (k > 0 && spots[k] - spots[k - 1] < size) || (k + 1 < spots.len() && spots[k + 1] - spots[k] < size) { covered += 1 }", "if false { covered += 1 }"),
+    ("ranged.blood", "p.spot(p.band.middle(v.category), p.level(v.value))", "p.spot(p.band.middle(v.category), p.level(v.value) + 1.0)"),
+    ("ranged.blood", "fill: scene.Paint.Series(v.series.to_u32())", "fill: scene.Paint.Series(0)"),
+    ("ranged.blood", "rx: radius, ry: radius", "rx: radius, ry: radius / 2.0"),
+    ("ranged.blood", "let radius = std.f64.min(std.f64.max(p.band.part() * 0.4, 0.5), RDOT)", "let radius = 0.1"),
 ]
+

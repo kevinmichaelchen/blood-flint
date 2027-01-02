@@ -64,9 +64,13 @@ pub enum Promise {
     /// Every value of a heatmap is in the cell of its own place, and nowhere else, in a colour that the legend gives for it.
     /// All cells are the same size. Empty ones are white, and counted by a note.
     Cells
+    /// Every value of a ranged dot plot is a dot at its own place and colour, with a thin line from the
+    /// lowest to the highest dot of its name. Notes count rows without a value, rows added up, and dots
+    /// of one name that cover each other.
+    Ranged
 }
 
-pub const PROMISES: [Promise; 20] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round, .Spread, .Candles, .Slopes, .Cells]
+pub const PROMISES: [Promise; 21] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round, .Spread, .Candles, .Slopes, .Cells, .Ranged]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -285,7 +289,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
         let .Some(axis) = read_bar(mut a, t, s, seen) else { return a.faults }
         check_areas(mut a, t, seen, axis, true, notes)
     } else if check_axis(mut a, c.form, ends(c.form, t), seen) is .Some(axis) {
-        if !(c.form is .RangeArea | .Bump) { check_zero(mut a, seen, axis) }
+        if !(c.form is .RangeArea | .Bump | .RangedDot) { check_zero(mut a, seen, axis) }
         if c.form is .Line | .Bump { check_lines(mut a, t, seen, axis, notes) }
         else if c.form == .Area { check_areas(mut a, t, seen, axis, false, notes) }
         else if c.form == .RangeArea { check_range(mut a, t, s, seen, axis, notes) }
@@ -293,6 +297,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
         else if c.form == .Density { check_density(mut a, c, t, seen, axis, notes) }
         else if c.form == .Scatter { check_points(mut a, t, seen, axis, notes) }
         else if c.form == .Lollipop { check_sticks(mut a, t, seen, axis, notes) }
+        else if c.form == .RangedDot { check_ranged(mut a, c, t, seen, axis, notes) }
         else if c.form == .Pyramid { check_halves(mut a, t, seen, axis, notes) }
         else {
             check_bars(mut a, t, ends(c.form, t), if c.form == .GroupedBar { t.series.len() } else { 1 }, cells_of(mut a, t, seen, notes), seen, axis, notes)
@@ -329,7 +334,7 @@ priv fn check_zero(mut a: Auditor, seen: Seen, axis: Axis) {
 
 priv fn is_curve(form: spec.Form) -> bool { form is .RangeArea | .Ecdf | .Density | .Streamgraph | .Bump }
 
-priv fn table_of(c: spec.Chart) -> data.Table fails { spec.Error } { if is_curve(c.form) { raw_table(c) } else { data.table(c)? } }
+priv fn table_of(c: spec.Chart) -> data.Table fails { spec.Error } { if is_curve(c.form) { raw_table(c) } else if c.form == .RangedDot { raw_ranged(c) } else { data.table(c)? } }
 
 /// The room that a chart may leave on the right of its plot.
 priv const MARGIN: f64 = 12.0
@@ -376,7 +381,7 @@ priv fn ends(form: spec.Form, t: data.Table) -> Vec<Ends> {
         if is_lost(form, t, v) { continue }
         // The curves themselves have to stay in the plot.
         if form == .Density { continue }
-        let e = Ends { from: if form == .RangeArea { t.starts[i] } else if form is .Scatter | .Bump { v.value } else { 0.0 }, to: if form == .Pyramid && v.series == 0 { -v.value } else { v.value }, part: false }
+        let e = Ends { from: if form == .RangeArea { t.starts[i] } else if form is .Scatter | .Bump | .RangedDot { v.value } else { 0.0 }, to: if form == .Pyramid && v.series == 0 { -v.value } else { v.value }, part: false }
         if form == .Waterfall {
             for j in 0..i { e.from += t.values[j].value }
             // The first is a total, and so is a last one that matches the sum so far.
@@ -417,7 +422,7 @@ priv fn check_axis(mut a: Auditor, form: spec.Form, bars: Vec<Ends>, seen: Seen)
     let whole = form == .Bump && for b in bars { if std.f64.floor(b.to) != b.to { break false } } else { true }
     if whole { for v in values { if std.f64.floor(v) != v { a.add(.Axis, "there is a tick at $v, but no standing between whole ones"); break } } }
     // A dot is read by where it is, and a bar or a line also by how far it is from zero.
-    if !has_zero && !(form is .Scatter | .RangeArea | .Bump) { a.add(.Axis, "no tick for zero"); return .None }
+    if !has_zero && !(form is .Scatter | .RangeArea | .Bump | .RangedDot) { a.add(.Axis, "no tick for zero"); return .None }
     let last = values.len() - 1
     if last == 0 {
         for b in bars { if b.to != 0.0 || !has_zero { a.add(.Axis, "only one tick, but there are other values"); return .None } }
