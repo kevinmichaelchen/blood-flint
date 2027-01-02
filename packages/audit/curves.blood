@@ -108,8 +108,8 @@ fn check_range(mut a: Auditor, t: data.Table, drawing: scene.Scene, seen: Seen, 
                 top.push(corners[j])
                 bottom.push(corners[2 * n - 1 - j])
                 if j > 0 {
-                    let (a, b) = (written(corners[2 * n - j].1) - written(corners[j - 1].1), written(corners[2 * n - 1 - j].1) - written(corners[j].1))
-                    seen_px += solid_px(written(corners[j].0) - written(corners[j - 1].0), a, b)
+                    let (here, next) = (written(corners[2 * n - j].1) - written(corners[j - 1].1), written(corners[2 * n - 1 - j].1) - written(corners[j].1))
+                    seen_px += solid_px(written(corners[j].0) - written(corners[j - 1].0), here, next)
                 }
             }
             top.push(corners[n])
