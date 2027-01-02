@@ -11,12 +11,20 @@ priv fn slice_names(t: data.Table, channel: str) -> Vec<str> fails { spec.Error 
     }
 }
 
-/// A number for a reader: compact for very large or very small values, fixed otherwise.
+/// A number for a reader: short scientific for large values and very small ones, fixed otherwise.
 fn number_text(v: f64) -> str {
     if v == 0.0 { return "0" }
     let a = std.f64.abs(v)
     if !std.f64.is_finite(v) { return "0" }
-    if a >= 1.0e15 || a < 1.0e-4 {
+    if a >= 1.0e6 {
+        let exp = std.f64.floor(std.f64.log10(a)).to_i64()
+        let mant = v / std.f64.pow(10.0, exp.to_f64())
+        let ms = ""
+        std.text.push_f64_trimmed(mut ms, mant, 4)
+        if ms == "-0" { ms = "0" }
+        return "${ms}e$exp"
+    }
+    if a < 1.0e-4 {
         let s = ""
         std.text.push_f64_shortest(mut s, v)
         return s
@@ -86,10 +94,17 @@ priv fn slice_path(cx: f64, cy: f64, r0: f64, r1: f64, a0: f64, span: f64) -> Ve
 }
 
 /// How thick a slice is at its thinnest, in px.
-priv fn slice_extent(r0: f64, r1: f64, span: f64) -> f64 {
+pub fn slice_extent(r0: f64, r1: f64, span: f64) -> f64 {
     let radial = if r0 > 0.0 { r1 - r0 } else { r1 }
     std.f64.min(radial, span * r1)
 }
+
+/// A part thinner than this, give or take 0.02 px, gets a note.
+fn too_thin(extent: f64) -> bool { extent < 0.98 }
+/// A part this thin cannot be shown by the SVG at two decimal places.
+fn left_out(extent: f64) -> bool { extent < 0.02 }
+/// The least hole radius the SVG can show.
+fn hole_too_small(inner: f64) -> bool { inner > 0.0 && inner < 0.02 }
 
 /// A round outer scale: four equal steps, each a round number.
 priv fn nice_outer(max: f64) -> f64 {

@@ -54,11 +54,34 @@ priv fn round_plan<M: scene.Measure>(r: RoundRequest, k: Look, width: f64, beat:
         max_width: r.max_width, max_height: r.max_height,
     }
     let key = choose_key(ask, k, room, m)
+    let title_cut = k.fit(r.key_title, k.label, room, 2, m).1
+    if r.keys.is_empty() {
+        let (t, _) = k.fit(r.key_title, k.label, room, 2, m)
+        let only: Vec<str> = []
+        if title_cut { only.push("The legend title was shortened to fit.") }
+        key = Key {
+            title: t, entries: [], height: if title_cut || !r.key_title.is_empty() { t.height } else { 0.0 },
+            notes: only, cost: if title_cut { CUT } else { 0.0 },
+        }
+    } else if title_cut {
+        let fixed_notes: Vec<str> = []
+        for note in key.notes {
+            if note.contains("legend label") && note.contains("shortened to fit.") {
+                let sp = note.find(" ") ?? 0
+                let n = std.num.parse_u64(note[0..sp].clone()) ?? 0
+                let labels_cut = if n > 0 { n - 1 } else { 0 }
+                if labels_cut > 0 {
+                    fixed_notes.push(if labels_cut == 1 { "1 legend label was shortened to fit." } else { "$labels_cut legend labels were shortened to fit." })
+                }
+            } else {
+                fixed_notes.push(note.clone())
+            }
+        }
+        fixed_notes.push("The legend title was shortened to fit.")
+        key.notes = fixed_notes
+    }
     fixed += key.cost
     for n in key.notes { notes.push(n.clone()) }
-    let short_title = false
-    for line in key.title.lines { if line.text.contains("…") { short_title = true } }
-    if short_title { notes.push("The legend title was shortened to fit.") }
     if fixed >= beat { return .None }
 
     let top = k.pad + if title.height > 0.0 { title.height + k.gap } else { 0.0 } + if key.height > 0.0 { key.height + k.gap } else { 0.0 }
@@ -95,7 +118,11 @@ priv fn draw_round<M: scene.Measure>(r: RoundRequest, p: RoundPlan, width: f64, 
     let y = k.pad
     put(mut s, p.title, k.pad, y + p.title.height / 2.0, .Start, .Ink, "title")
     if p.title.height > 0.0 { y += p.title.height + k.gap }
-    draw_key(mut s, p.key, k, y)
+    if p.key.entries.is_empty() {
+        put(mut s, p.key.title, k.pad, y + p.key.title.height / 2.0, .Start, .Muted, "legend-title")
+    } else {
+        draw_key(mut s, p.key, k, y)
+    }
     let notes = p.notes.clone()
     if r.max_height is .Some(limit) && p.height > limit {
         notes.push("The drawing is ${p.height.to_u64()} px high, more than the ${limit.to_u64()} px allowed, as its text needs the room.")

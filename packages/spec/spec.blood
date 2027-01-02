@@ -340,7 +340,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
             }
         }
         if x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }
-        if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.group.aggregate") }
+        if group is .Some(g) && g.aggregate != .None && form != .Radar { unsupported.push("chart_spec.encodings.group.aggregate") }
     }
 
     let .Some(data) = object(root, "data")? else { fail invalid("data is missing.") }
@@ -374,7 +374,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     read_cells(mut chart.y, rows, if form is .Pie | .Donut { "size" } else { "y" })?
     if chart.group is .Some(g) {
         let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind }
-        read_cells(mut filled, rows, "group")?
+        read_cells(mut filled, rows, if form == .Radar { "color" } else { "group" })?
         chart.group = .Some(move filled)
     }
     chart

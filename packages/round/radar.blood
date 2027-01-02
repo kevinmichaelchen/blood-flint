@@ -2,14 +2,23 @@
 /// scale. Flint scales each spoke on its own; this keeps one scale for all of them.
 namespace round
 
-/// The share of the room's smaller side that the outer ring takes.
-priv const KEEP: f64 = 0.5
-/// The gap between the outer ring and an axis name, in px.
-priv const LABEL_GAP: f64 = 4.0
 /// Half the width of a vertex dot.
 priv const DOT: f64 = 3.0
 /// A sparse table of every spoke of every series is not drawn when this large.
 priv const MAX_CELLS: u64 = 250_000
+
+priv struct FitLabel { label: scene.Label, cut: bool = false, numbered: bool = false }
+priv struct AxisPlace {
+    label: scene.Label,
+    x: f64,
+    y: f64,
+    anchor: scene.Anchor,
+    numbered: bool = false,
+    shown: bool = false,
+}
+priv struct AxisLayout { places: Vec<AxisPlace> = [], hidden: u64 = 0, numbered: u64 = 0 }
+priv struct RingLabel { label: scene.Label, x: f64, y: f64 }
+priv struct RingPlan { labels: Vec<RingLabel> = [], rects: Vec<scene.Rect> = [], hidden: u64 = 0 }
 
 priv fn radar_point(cx: f64, cy: f64, r: f64, a: f64) -> (f64, f64) {
     (cx + r * std.f64.cos(a), cy + r * std.f64.sin(a))
@@ -27,128 +36,205 @@ priv fn rect_distance(cx: f64, cy: f64, r: scene.Rect) -> f64 {
     std.f64.hypot(nx - cx, ny - cy)
 }
 
-/// Labels the rings along one spoke, with a background so the lines do not cross the numbers.
-/// Tries every spoke and takes the one where most ring labels fit, then the least over data.
-/// Returns how many labels had no room and the boxes they took.
-priv fn place_ring_labels<M: scene.Measure>(
-    mut p: plot.RoundPlot, outer: f64, n: u64, ring: f64, worsts: Vec<f64>, m: M,
-) -> (u64, Vec<scene.Rect>) {
-    let used: Vec<scene.Rect> = []
-    if !(outer > 0.0) || n == 0 { return (0, used) }
-    let font = scene.Font { size: std.f64.min(p.font.size, 10.0) }
-    let levels = [0.25f64, 0.5, 0.75, 1.0]
-    let widths = Vec.filled<f64>(4, 0.0)
-    let heights = Vec.filled<f64>(4, 0.0)
-    let cuts = Vec.filled<bool>(4, false)
-    for k in 0..4 {
-        let (l, cut) = plot.fit(number_text(outer * levels[k]), font, 80.0, 1, m)
-        widths[k] = l.width
-        heights[k] = l.height
-        cuts[k] = cut
-    }
-    let best_cand = 0u64
-    let best_count = 0u64
-    let best_worst = std.f64.INFINITY
-    for cand in 0..n {
-        let a = axis_angle(cand, n)
-        let taken: Vec<scene.Rect> = []
-        let count = 0u64
-        for k in 0..4 {
-            if cuts[k] || widths[k] <= 0.0 { continue }
-            let (px, py) = radar_point(p.cx, p.cy, ring * levels[k], a)
-            let rect = scene.Rect { x: px - widths[k] / 2.0, y: py - heights[k] / 2.0, w: widths[k], h: heights[k] }
-            let inside = p.area.contains(rect.x, rect.y) && p.area.contains(rect.right(), rect.bottom())
-            if !inside { continue }
-            let clear = true
-            for j in 0..taken.len() { if rect.overlaps(taken[j]) { clear = false } }
-            if clear { taken.push(rect); count += 1 }
-        }
-        let w = worsts[cand]
-        if count > best_count || (count == best_count && w < best_worst) {
-            best_count = count
-            best_worst = w
-            best_cand = cand
+priv fn norm_label(l: scene.Label) -> str {
+    let out = ""
+    for line in l.lines {
+        for w in line.text.split_whitespace() {
+            if !out.is_empty() { out.push(" ") }
+            out.push(w)
         }
     }
-    let a = axis_angle(best_cand, n)
-    let hidden = 0u64
-    let placed: Vec<scene.Rect> = []
-    for k in 0..4 {
-        let (px, py) = radar_point(p.cx, p.cy, ring * levels[k], a)
-        let (l, cut) = plot.fit(number_text(outer * levels[k]), font, 80.0, 1, m)
-        let rect = scene.Rect { x: px - l.width / 2.0, y: py - l.height / 2.0, w: l.width, h: l.height }
-        let inside = p.area.contains(rect.x, rect.y) && p.area.contains(rect.right(), rect.bottom())
-        let clear = true
-        if inside {
-            for j in 0..placed.len() { if rect.overlaps(placed[j]) { clear = false } }
-        }
-        if !cut && inside && clear && l.width > 0.0 {
-            placed.push(rect)
-            p.scene.shape(scene.Shape { geom: .Box { rect: rect.grow(1.0), radius: 0.0 }, fill: .Background })
-            plot.put(mut p.scene, l, px, py, .Middle, .Muted, "radar-ring-label")
-        } else {
-            hidden += 1
-        }
-    }
-    (hidden, placed)
+    out
 }
 
-/// Places axis names around the ring, clear of the circle and each other. Names that would look
-/// the same are numbered. Returns how many had no room and how many were numbered.
-priv fn place_axis_names<M: scene.Measure>(
-    mut p: plot.RoundPlot, names: Vec<str>, ring: f64, avoid: Vec<scene.Rect>, m: M,
-) -> (u64, u64) {
-    let placed: Vec<scene.Rect> = []
-    let hidden = 0u64
+/// Fits every axis name in the room its own place leaves at radius `r`, numbering names that
+/// would look the same. Cut names are marked so the caller can leave them out with a note.
+priv fn fit_axis_labels<M: scene.Measure>(
+    names: Vec<str>, font: scene.Font, r: f64, cx: f64, cy: f64, area: scene.Rect, gap: f64, m: M,
+) -> Vec<FitLabel> {
     let n = names.len()
-    if n == 0 { return (0, 0) }
-    let area = p.area
-    // A room narrow enough for the labels on the sides of the circle, all around.
-    let room = std.f64.max(24.0, std.f64.min(140.0, area.w / 2.0 - ring - LABEL_GAP - 8.0))
-    let fitted = plot.fit_all(names, p.font, room, 5, m)
+    let labels: Vec<FitLabel> = []
+    let limits = Vec.filled<f64>(n, 120.0)
     for i in 0..n {
-        let l = fitted.labels[i]
         let a = axis_angle(i, n)
         let (sa, ca) = (std.f64.sin(a), std.f64.cos(a))
-        let anchor = if ca > 0.25 { scene.Anchor.Start } else if ca < -0.25 { scene.Anchor.End } else { scene.Anchor.Middle }
-        let cut = false
-        for line in l.lines { if line.text.contains("…") { cut = true } }
-        let done = false
-        if !cut && l.width > 0.0 {
-            let step: f64 = 0.0
-            while step < 120.0 && !done {
-                let reach = ring + LABEL_GAP + step
-                let (px, py) = (p.cx + reach * ca, p.cy + reach * sa)
-                let left = match anchor {
-                    .Start => px,
-                    .Middle => px - l.width / 2.0,
-                    .End => px - l.width,
-                }
-                let rect = scene.Rect { x: left, y: py - l.height / 2.0, w: l.width, h: l.height }
-                let inside = area.contains(rect.x, rect.y) && area.contains(rect.right(), rect.bottom())
-                if inside {
-                    let far = rect_distance(p.cx, p.cy, rect) >= ring + 1.0
-                    let clear = true
-                    if far {
-                        for k in 0..placed.len() {
-                            if rect.grow(1.0).overlaps(placed[k]) { clear = false }
-                        }
-                        for k in 0..avoid.len() {
-                            if rect.grow(1.0).overlaps(avoid[k]) { clear = false }
-                        }
-                    }
-                    if far && clear {
-                        placed.push(rect)
-                        plot.put(mut p.scene, l, px, py, anchor, .Ink, "radar-label")
-                        done = true
-                    }
-                }
-                step += 1.5
+        let reach = r + gap + 5.0
+        let (px, py) = (cx + reach * ca, cy + reach * sa)
+        let _ = (sa, py)
+        let room = if ca > 0.3 {
+            area.right() - px
+        } else if ca < -0.3 {
+            px - area.x
+        } else {
+            2.0 * std.f64.min(px - area.x, area.right() - px)
+        }
+        let limit = std.f64.max(20.0, std.f64.min(140.0, room - 4.0))
+        limits[i] = limit
+        let (l, cut) = plot.fit(names[i], font, limit, 5, m)
+        labels.push(FitLabel { label: l, cut, numbered: false })
+    }
+    let next = 1u64
+    for _ in 0..3 {
+        let keyed: Vec<(str, u64)> = []
+        for i in 0..n { keyed.push((norm_label(labels[i].label), i)) }
+        keyed.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
+        let groups: Vec<(u64, u64)> = []
+        let start = 0u64
+        let at = 1u64
+        while at <= keyed.len() {
+            if at == keyed.len() || keyed[at].0 != keyed[start].0 {
+                if at - start > 1 { groups.push((start, at)) }
+                start = at
+            }
+            at += 1
+        }
+        if groups.is_empty() { break }
+        for (a, b) in groups {
+            for k in a..b {
+                let i = keyed[k].1
+                let raw = "${names[i]} ($next)"
+                let (l, cut) = plot.fit(raw, font, limits[i], 5, m)
+                labels[i] = FitLabel { label: l, cut, numbered: true }
+                next += 1
             }
         }
-        if !done { hidden += 1 }
     }
-    (hidden, fitted.numbered)
+    labels
+}
+
+/// Places fitted names outside the circle with room for dots, inside the room and clear of each
+/// other and of any boxes in `avoid`.
+priv fn layout_axis_labels<M: scene.Measure>(
+    names: Vec<str>, font: scene.Font, r: f64, cx: f64, cy: f64, area: scene.Rect,
+    n: u64, gap: f64, avoid: Vec<scene.Rect>, m: M,
+) -> AxisLayout {
+    let fitted = fit_axis_labels(names, font, r, cx, cy, area, gap, m)
+    let out = AxisLayout {}
+    let placed: Vec<scene.Rect> = []
+    for i in 0..n {
+        let f = fitted[i]
+        if f.cut {
+            out.hidden += 1
+            out.places.push(AxisPlace { label: scene.copy_label(f.label), x: 0.0, y: 0.0, anchor: .Middle, numbered: f.numbered, shown: false })
+            continue
+        }
+        let a = axis_angle(i, n)
+        let (sa, ca) = (std.f64.sin(a), std.f64.cos(a))
+        let anchor = if ca > 0.3 { scene.Anchor.Start } else if ca < -0.3 { scene.Anchor.End } else { scene.Anchor.Middle }
+        let done = false
+        let (fx, fy) = (0.0f64, 0.0f64)
+        let step: f64 = 0.0
+        while step < 160.0 && !done {
+            let reach = r + gap + 3.0 + step
+            let (px, py) = (cx + reach * ca, cy + reach * sa)
+            let left = match anchor {
+                .Start => px,
+                .Middle => px - f.label.width / 2.0,
+                .End => px - f.label.width,
+            }
+            let rect = scene.Rect { x: left, y: py - f.label.height / 2.0, w: f.label.width, h: f.label.height }
+            if area.contains(rect.x, rect.y) && area.contains(rect.right(), rect.bottom()) {
+                let far = rect_distance(cx, cy, rect) >= r + DOT + 1.2
+                let clear = true
+                if far {
+                    for k in 0..placed.len() {
+                        if rect.grow(0.5).overlaps(placed[k]) { clear = false }
+                    }
+                    for k in 0..avoid.len() {
+                        if rect.grow(0.5).overlaps(avoid[k]) { clear = false }
+                    }
+                }
+                if far && clear {
+                    placed.push(rect)
+                    fx = px
+                    fy = py
+                    done = true
+                }
+            }
+            step += 1.5
+        }
+        if done {
+            if f.numbered { out.numbered += 1 }
+            out.places.push(AxisPlace { label: scene.copy_label(f.label), x: fx, y: fy, anchor, numbered: f.numbered, shown: true })
+        } else {
+            out.hidden += 1
+            out.places.push(AxisPlace { label: scene.copy_label(f.label), x: 0.0, y: 0.0, anchor, numbered: f.numbered, shown: false })
+        }
+    }
+    out
+}
+
+/// The gap between two spokes where the data comes closest to the centre, so numbers lie on
+/// the emptiest part of the circle.
+priv fn choose_gap(
+    n: u64, mcount: u64, active: Vec<bool>, present: Vec<bool>, values: Vec<f64>, outer: f64,
+) -> u64 {
+    if n == 0 { return 0 }
+    let pick = 0u64
+    let best = std.f64.INFINITY
+    for g in 0..n {
+        let i = g
+        let j = if g + 1 == n { 0 } else { g + 1 }
+        let score = 0.0
+        for s in 0..mcount {
+            if !active[s] { continue }
+            let vi = if present[s * n + i] && outer > 0.0 { values[s * n + i] / outer } else { 0.0 }
+            let vj = if present[s * n + j] && outer > 0.0 { values[s * n + j] / outer } else { 0.0 }
+            score = std.f64.max(score, std.f64.max(vi, vj))
+        }
+        if score < best { best = score; pick = g }
+    }
+    pick
+}
+
+/// Plans the ring numbers between two spokes, with no background, leaving out those that do
+/// not fit. Data is drawn over them afterwards.
+priv fn plan_ring_labels<M: scene.Measure>(
+    outer: f64, n: u64, gap: u64, r: f64, cx: f64, cy: f64, area: scene.Rect, font: scene.Font, m: M,
+) -> RingPlan {
+    let out = RingPlan {}
+    if !(outer > 0.0) || n == 0 { return out }
+    let a = -std.f64.HALF_PI + (gap.to_f64() + 0.5) * TAU / n.to_f64()
+    let ring_font = scene.Font { size: std.f64.min(font.size, 10.0) }
+    for level in [0.25f64, 0.5, 0.75, 1.0] {
+        let text = number_text(outer * level)
+        let (l, cut) = plot.fit(text, ring_font, 90.0, 1, m)
+        let (px, py) = radar_point(cx, cy, r * level, a)
+        let rect = scene.Rect { x: px - l.width / 2.0, y: py - l.height / 2.0, w: l.width, h: l.height }
+        let inside = area.contains(rect.x, rect.y) && area.contains(rect.right(), rect.bottom())
+        let clear = true
+        if inside {
+            for k in 0..out.rects.len() {
+                if rect.grow(0.5).overlaps(out.rects[k]) { clear = false }
+            }
+        }
+        if !cut && inside && clear && l.width > 0.0 {
+            out.rects.push(rect)
+            out.labels.push(RingLabel { label: l, x: px, y: py })
+        } else {
+            out.hidden += 1
+        }
+    }
+    out
+}
+
+/// Whether every dot and line of series `a` lies under series `b` (which is later).
+priv fn covers(
+    a: u64, b: u64, n: u64, present: Vec<bool>, values: Vec<f64>, outer: f64, ring: f64,
+) -> bool {
+    let any = false
+    let i = 0u64
+    while i < n {
+        if present[a * n + i] {
+            any = true
+            if !present[b * n + i] { return false }
+            let ra = data_radius(values[a * n + i], outer, ring)
+            let rb = data_radius(values[b * n + i], outer, ring)
+            if std.f64.abs(ra - rb) > 0.5 { return false }
+        }
+        i += 1
+    }
+    any
 }
 
 pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
@@ -169,11 +255,11 @@ pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
         .Some(g) => g.title.clone(),
         .None => "",
     }
-    let r = plot.RoundRequest {
+    let rreq = plot.RoundRequest {
         kind: "radar-chart", title: c.title.clone(), key_title, keys: series.clone(),
         width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
     }
-    let p = plot.round_frame(r, m)
+    let p = plot.round_frame(rreq, m)
     for n in p.notes { notes.push(n.clone()) }
 
     let n = names.len()
@@ -199,12 +285,42 @@ pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
     }
     let missing = mcount * n - held
     let outer = if max > 0.0 { nice_outer(max) } else { 1.0 }
-
-    let ring_radius = std.f64.max(std.f64.min(p.area.w, p.area.h) / 2.0 * KEEP, 1.0)
+    let area = p.area
     let (cx, cy) = (p.cx, p.cy)
-    if 2.0 * ring_radius < 0.25 * p.scene.height {
+    let area_half = std.f64.min(area.w, area.h) / 2.0
+
+    let ring_radius = area_half * 0.6
+    let layout = AxisLayout {}
+    let ring_plan = RingPlan {}
+    if n > 0 {
+        if n <= 40 {
+            let low_r = std.f64.max(1.0, area_half * 0.12)
+            let half_lo = layout_axis_labels(names, p.font, low_r, cx, cy, area, n, 5.0, [], m)
+            if half_lo.hidden == 0 {
+                let lo = low_r
+                let hi = area_half
+                for _ in 0..14 {
+                    let mid = (lo + hi) / 2.0
+                    let lay = layout_axis_labels(names, p.font, mid, cx, cy, area, n, 5.0, [], m)
+                    if lay.hidden == 0 { lo = mid } else { hi = mid }
+                }
+                ring_radius = lo
+            } else {
+                ring_radius = std.f64.max(1.0, area_half * 0.4)
+            }
+        } else {
+            ring_radius = std.f64.max(1.0, area_half * 0.65)
+        }
+        let gap = choose_gap(n, mcount, active, present, values, outer)
+        ring_plan = if max > 0.0 {
+            plan_ring_labels(outer, n, gap, ring_radius, cx, cy, area, p.font, m)
+        } else { RingPlan {} }
+        layout = layout_axis_labels(names, p.font, ring_radius, cx, cy, area, n, 5.0, ring_plan.rects, m)
+    }
+    if 2.0 * ring_radius < 0.25 * p.scene.height && n > 0 {
         notes.push("The circle leaves little room for the data. A larger baseSize or canvasSize would help.")
     }
+
     if n > 0 {
         p.scene.open(scene.Group { class: "radar-grid" })
         for i in 0..n {
@@ -215,6 +331,24 @@ pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
             p.scene.shape(scene.Shape { geom: .Ellipse { cx, cy, rx: ring_radius * level, ry: ring_radius * level }, stroke: .SurfaceAlt, width: 1.0 })
         }
         p.scene.close()
+    }
+    for rl in ring_plan.labels {
+        plot.put(mut p.scene, rl.label, rl.x, rl.y, .Middle, .Muted, "radar-ring-label")
+    }
+    for pl in layout.places {
+        if pl.shown { plot.put(mut p.scene, pl.label, pl.x, pl.y, pl.anchor, .Ink, "radar-label") }
+    }
+
+    let hidden_lines = 0u64
+    let order: Vec<u64> = []
+    for s in 0..mcount { if active[s] { order.push(s) } }
+    for a in 0..order.len() {
+        for b in a + 1..order.len() {
+            if covers(order[a], order[b], n, present, values, outer, ring_radius) {
+                hidden_lines += 1
+                break
+            }
+        }
     }
 
     p.scene.open(scene.Group { class: "radar-lines" })
@@ -232,8 +366,7 @@ pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
             continue
         }
         if n == 2 {
-            let (p0, p1) = (present[s * 2], present[s * 2 + 1])
-            if p0 && p1 {
+            if present[s * 2] && present[s * 2 + 1] {
                 let (x0, y0) = radar_point(cx, cy, data_radius(values[s * 2], outer, ring_radius), axis_angle(0, 2))
                 let (x1, y1) = radar_point(cx, cy, data_radius(values[s * 2 + 1], outer, ring_radius), axis_angle(1, 2))
                 p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 }] }, stroke: paint, width: 2.0 })
@@ -271,36 +404,6 @@ pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
     }
     p.scene.close()
 
-    // How near the centre the data comes on each spoke, so ring labels avoid as many lines as they can.
-    let worsts: Vec<f64> = []
-    for i in 0..n {
-        let worst = 0.0
-        for s in 0..mcount {
-            if active[s] && present[s * n + i] { worst = std.f64.max(worst, values[s * n + i] / outer) }
-        }
-        worsts.push(worst)
-    }
-    let (hidden_ring, avoid) = if max > 0.0 { place_ring_labels(mut p, outer, n, ring_radius, worsts, m) } else { let none: Vec<scene.Rect> = []; (0u64, none) }
-    let (hidden_axis, numbered) = place_axis_names(mut p, names.clone(), ring_radius, avoid, m)
-
-    // Hidden outlines.
-    let order: Vec<u64> = []
-    for s in 0..mcount { if active[s] { order.push(s) } }
-    let hidden_lines = 0u64
-    for a in 0..order.len() {
-        for b in a + 1..order.len() {
-            let s0 = order[a]
-            let s1 = order[b]
-            let same = true
-            for i in 0..n {
-                let p0 = present[s0 * n + i]
-                let p1 = present[s1 * n + i]
-                if p0 != p1 { same = false }
-                else if p0 && std.f64.abs(data_radius(values[s0 * n + i], outer, ring_radius) - data_radius(values[s1 * n + i], outer, ring_radius)) > 0.5 { same = false }
-            }
-            if same { hidden_lines += 1; break }
-        }
-    }
     if t.values.is_empty() {
         let l = scene.layout("No data", plot.LABEL, .None, false, m)
         plot.put(mut p.scene, l, cx, cy, .Middle, .Muted, "empty")
@@ -314,14 +417,14 @@ pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
     if hidden_lines > 0 {
         notes.push("$hidden_lines ${if hidden_lines == 1 { "line lies" } else { "lines lie" }} under another all the way, and cannot be seen.")
     }
-    if hidden_axis > 0 {
-        notes.push("$hidden_axis axis ${if hidden_axis == 1 { "label has" } else { "labels have" }} no room and ${if hidden_axis == 1 { "is" } else { "are" }} not shown.")
+    if layout.hidden > 0 {
+        notes.push("${layout.hidden} axis ${if layout.hidden == 1 { "label has" } else { "labels have" }} no room and ${if layout.hidden == 1 { "is" } else { "are" }} not shown.")
     }
-    if hidden_ring > 0 {
-        notes.push("$hidden_ring ring ${if hidden_ring == 1 { "label has" } else { "labels have" }} no room and ${if hidden_ring == 1 { "is" } else { "are" }} not shown.")
+    if ring_plan.hidden > 0 {
+        notes.push("${ring_plan.hidden} ring ${if ring_plan.hidden == 1 { "label has" } else { "labels have" }} no room and ${if ring_plan.hidden == 1 { "is" } else { "are" }} not shown.")
     }
-    if numbered > 0 {
-        notes.push("${if numbered == 1 { "1 label is" } else { "$numbered labels are" }} numbered, as the names would look the same.")
+    if layout.numbered > 0 {
+        notes.push("${if layout.numbered == 1 { "1 label is" } else { "${layout.numbered} labels are" }} numbered, as the names would look the same.")
     }
     describe(mut p.scene, "Radar chart", n, 0.0, max)
     (p.scene, notes)

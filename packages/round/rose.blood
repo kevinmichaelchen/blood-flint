@@ -47,10 +47,9 @@ pub fn draw_rose<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
             let v = values[i]
             if v <= 0.0 { continue }
             let radius = p.radius * std.f64.sqrt(v / max)
-            if std.f64.min(radius, step * radius) < VISIBLE {
-                hidden += 1
-                continue
-            }
+            let extent = std.f64.min(radius, step * radius)
+            if too_thin(extent) { hidden += 1 }
+            if left_out(extent) { continue }
             let a0 = start + i.to_f64() * step
             let segs = slice_path(p.cx, p.cy, 0.0, radius, a0, step)
             p.scene.open(scene.Group { class: "slice", id: names[i].clone() })
@@ -67,7 +66,15 @@ pub fn draw_rose<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
     if names.len() > COLOURS {
         notes.push("There are ${names.len()} slices but $COLOURS colours, so some slices share one.")
     }
-    let pairs = touching_pairs(kept)
+    let here = Vec.filled<bool>(names.len(), false)
+    for k in kept { here[k] = true }
+    let pairs = 0u64
+    if names.len() > 1 {
+        for k in kept {
+            let next = if k + 1 == names.len() { 0 } else { k + 1 }
+            if here[next] && k % 8 == next % 8 { pairs += 1 }
+        }
+    }
     if pairs > 0 { notes.push("$pairs neighbouring slices share a colour.") }
     if hidden > 0 {
         notes.push("$hidden ${if hidden == 1 { "slice is" } else { "slices are" }} zero or too thin to see.")

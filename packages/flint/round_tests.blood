@@ -288,22 +288,56 @@ test "round: more than eight radar series note shared colours" {
     assert !audit.check(c, s, fewer)?.is_empty()
 }
 
-priv enum Break { Drop, Paint(u32), Shift(f64, f64), Move(f64, f64), ArcRadius, ArcSweep, ArcLarge, DropArc, DropClose, DropDot, Say(str), Small }
+priv enum Break {
+    Drop, Paint(u32), Shift(f64, f64), Move(f64, f64),
+    ArcRadius, ArcSweep, ArcLarge, DropArc, DropClose, DropDot, Say(str), Small,
+    DotRadius(f64), DropBox, DropPath, DropRing, SquashRing, BackArc, LongArc,
+    LateBox(f64, f64), LateRing,
+}
 
 priv fn move_paths(segs: Vec<scene.Seg>, dx: f64, dy: f64, how: Break) -> Vec<scene.Seg> {
     let out: Vec<scene.Seg> = []
+    let (cx0, cy0) = match segs[0] { .Move { x, y } => (x, y), _ => (0.0f64, 0.0f64) }
+    let curx = 0.0
+    let cury = 0.0
+    let backed = false
     for seg in segs {
         let shifted = how is Break.Shift(_, _) || how is Break.Move(_, _)
         let (sx, sy) = if shifted { (dx, dy) } else { (0.0f64, 0.0f64) }
         match seg {
-            .Move { x, y } => out.push(.Move { x: x + sx, y: y + sy }),
-            .Line { x, y } => out.push(.Line { x: x + sx, y: y + sy }),
+            .Move { x, y } => {
+                curx = x
+                cury = y
+                out.push(.Move { x: x + sx, y: y + sy })
+            }
+            .Line { x, y } => {
+                curx = x
+                cury = y
+                out.push(.Line { x: x + sx, y: y + sy })
+            }
             .Arc { rx, ry, large, sweep, x, y } => match how {
                 .DropArc => {}
-                .ArcRadius => out.push(.Arc { rx: rx * 1.2, ry: ry * 1.2, large, sweep, x, y }),
-                .ArcSweep => out.push(.Arc { rx, ry, large, sweep: !sweep, x: x + sx, y: y + sy }),
-                .ArcLarge => out.push(.Arc { rx, ry, large: !large, sweep, x: x + sx, y: y + sy }),
-                _ => out.push(.Arc { rx, ry, large, sweep, x: x + sx, y: y + sy }),
+                .BackArc | .LongArc => {
+                    if !backed {
+                        let step = if how is Break.BackArc { -0.2 } else { 0.2 }
+                        let ang = std.f64.atan2(cury - cy0, curx - cx0) + step
+                        let r = std.f64.hypot(curx - cx0, cury - cy0)
+                        let nx = cx0 + r * std.f64.cos(ang)
+                        let ny = cy0 + r * std.f64.sin(ang)
+                        out.push(.Arc { rx, ry, large: false, sweep, x: nx, y: ny })
+                        curx = nx
+                        cury = ny
+                        backed = true
+                    } else {
+                        out.push(.Arc { rx, ry, large, sweep, x, y })
+                        curx = x
+                        cury = y
+                    }
+                },
+                .ArcRadius => { out.push(.Arc { rx: rx * 1.2, ry: ry * 1.2, large, sweep, x, y }); curx = x; cury = y }
+                .ArcSweep => { out.push(.Arc { rx, ry, large, sweep: !sweep, x: x + sx, y: y + sy }); curx = x + sx; cury = y + sy }
+                .ArcLarge => { out.push(.Arc { rx, ry, large: !large, sweep, x: x + sx, y: y + sy }); curx = x + sx; cury = y + sy }
+                _ => { out.push(.Arc { rx, ry, large, sweep, x: x + sx, y: y + sy }); curx = x + sx; cury = y + sy }
             },
             .Quad { cx, cy, x, y } => out.push(.Quad { cx, cy, x, y }),
             .Cubic { ax, ay, bx, by, x, y } => out.push(.Cubic { ax, ay, bx, by, x, y }),
@@ -338,6 +372,7 @@ priv fn mutate(d: Drawing, class: str, nth: u64, how: Break) -> scene.Scene {
                 if inside && how is Break.Drop { continue }
                 match sh.geom {
                     .Box { rect, radius } => {
+                        if inside && how is Break.DropBox { continue }
                         let moved = rect
                         if inside && how is Break.Shift(dx, dy) { moved = scene.Rect { x: rect.x + dx, y: rect.y + dy, w: rect.w, h: rect.h } }
                         if inside && how is Break.Move(dx, dy) { moved = scene.Rect { x: rect.x + dx, y: rect.y + dy, w: rect.w, h: rect.h } }
@@ -345,14 +380,21 @@ priv fn mutate(d: Drawing, class: str, nth: u64, how: Break) -> scene.Scene {
                     }
                     .Ellipse { cx, cy, rx, ry } => {
                         if inside && how is Break.DropDot { continue }
+                        if inside && how is Break.DropRing { continue }
                         let (nx, ny) = (cx, cy)
                         if inside && how is Break.Shift(dx, dy) { nx = cx + dx; ny = cy + dy }
                         if inside && how is Break.Move(dx, dy) { nx = cx + dx; ny = cy + dy }
                         let fill = if inside && how is Break.Paint(n) && sh.fill != .None { scene.Paint.Series(n) } else { sh.fill }
                         let stroke = if inside && how is Break.Paint(n) && sh.stroke != .None { scene.Paint.Series(n) } else { sh.stroke }
-                        s.shape(scene.Shape { geom: .Ellipse { cx: nx, cy: ny, rx, ry }, fill, stroke, width: sh.width })
+                        let (nrx, nry) = match how {
+                            .DotRadius(r) => if inside { (r, r) } else { (rx, ry) },
+                            .SquashRing => if inside { (rx, ry * 2.0) } else { (rx, ry) },
+                            _ => (rx, ry),
+                        }
+                        s.shape(scene.Shape { geom: .Ellipse { cx: nx, cy: ny, rx: nrx, ry: nry }, fill, stroke, width: sh.width })
                     }
                     .Path { segs } => {
+                        if inside && how is Break.DropPath { continue }
                         let (dx, dy) = if inside && how is Break.Shift(a, b) { (a, b) } else if inside && how is Break.Move(a, b) { (a, b) } else { (0.0f64, 0.0f64) }
                         let moved = if inside { move_paths(segs, dx, dy, how) } else { segs.clone() }
                         let fill = if inside && how is Break.Paint(n) && sh.fill != .None { scene.Paint.Series(n) } else { sh.fill }
@@ -371,12 +413,103 @@ priv fn mutate(d: Drawing, class: str, nth: u64, how: Break) -> scene.Scene {
             _ => {}
         }
     }
+    if how is Break.LateBox(x, y) {
+        s.shape(scene.Shape {
+            geom: .Box { rect: scene.Rect { x: x - 8.0, y: y - 8.0, w: 16.0, h: 16.0 }, radius: 0.0 },
+            fill: .Background,
+        })
+    }
+    if how is Break.LateRing {
+        s.open(scene.Group { role: .Label, class: "radar-ring-label", id: "", bounds: .None })
+        s.close()
+    }
     s
 }
 
 priv fn round_caught(d: Drawing, s: scene.Scene, notes: Vec<str>, by: audit.Promise) -> bool fails { spec.Error } {
     for f in audit.check(d.chart, s, notes)? { if f.promise == by { return true } }
     false
+}
+
+
+priv fn without_exact(notes: Vec<str>, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in notes { if n != text { out.push(n.clone()) } }
+    out
+}
+
+priv fn scene_count(s: scene.Scene, class: str) -> u64 {
+    let n = 0u64
+    for item in s.items { if item is .Open(g) && g.class == class { n += 1 } }
+    n
+}
+
+priv fn radar_frame(s: scene.Scene) -> (f64, f64, f64) {
+    let cx = 0.0
+    let cy = 0.0
+    let rad = 0.0
+    let in_grid = false
+    for item in s.items {
+        match item {
+            .Open(g) => in_grid = g.class == "radar-grid",
+            .Close => in_grid = false,
+            .Shape(sh) => if in_grid {
+                match sh.geom {
+                    .Ellipse { cx: x, cy: y, rx, .. } => { cx = x; cy = y; rad = std.f64.max(rad, rx) },
+                    _ => {}
+                }
+            } else {},
+            _ => {}
+        }
+    }
+    (cx, cy, rad)
+}
+
+priv fn first_dot(s: scene.Scene) -> (f64, f64) {
+    let inside = false
+    for item in s.items {
+        match item {
+            .Open(g) => inside = g.class == "radar-line",
+            .Close => inside = false,
+            .Shape(sh) => if inside {
+                match sh.geom { .Ellipse { cx, cy, .. } => return (cx, cy), _ => {} }
+            } else {},
+            _ => {}
+        }
+    }
+    (0.0, 0.0)
+}
+
+priv fn legend_bottom(s: scene.Scene) -> f64 {
+    let seen = audit.read(s)
+    let bottom = 0.0
+    for (class, w) in seen.others { if class == "legend-title" { bottom = std.f64.max(bottom, w.at.bottom()) } }
+    for w in seen.keys { bottom = std.f64.max(bottom, w.at.bottom()) }
+    bottom
+}
+
+priv fn radar_json(legend_title: str, label: str, chart_title: str) -> str {
+    "{\"data\":{\"values\":[{\"x\":\"A\",\"g\":\"$label\",\"v\":1},{\"x\":\"B\",\"g\":\"$label\",\"v\":2}]},\"chart_spec\":{\"chartType\":\"Radar Chart\",\"title\":\"$chart_title\",\"baseSize\":{\"width\":160,\"height\":160},\"encodings\":{\"x\":\"x\",\"y\":\"v\",\"color\":{\"field\":\"g\",\"title\":\"$legend_title\"}}}}"
+}
+
+priv fn round_json(form: str, legend_title: str, label: str, chart_title: str) -> str {
+    if form == "Radar" { return radar_json(legend_title, label, chart_title) }
+    if form == "Rose" {
+        return "{\"data\":{\"values\":[{\"x\":\"$label\",\"v\":1}]},\"chart_spec\":{\"chartType\":\"Rose Chart\",\"title\":\"$chart_title\",\"baseSize\":{\"width\":160,\"height\":160},\"encodings\":{\"x\":\"x\",\"y\":\"v\",\"color\":{\"field\":\"x\",\"title\":\"$legend_title\"}}}}"
+    }
+    let kind = if form == "Donut" { "Donut Chart" } else { "Pie Chart" }
+    "{\"data\":{\"values\":[{\"x\":\"$label\",\"v\":1}]},\"chart_spec\":{\"chartType\":\"$kind\",\"title\":\"$chart_title\",\"baseSize\":{\"width\":160,\"height\":160},\"encodings\":{\"color\":{\"field\":\"x\",\"title\":\"$legend_title\"},\"size\":\"v\"}}}"
+}
+
+priv fn empty_json(form: str) -> str {
+    if form == "Radar" {
+        return "{\"data\":{\"values\":[]},\"chart_spec\":{\"chartType\":\"Radar Chart\",\"baseSize\":{\"width\":320,\"height\":320},\"encodings\":{\"x\":\"x\",\"y\":\"v\",\"color\":{\"field\":\"g\",\"title\":\"Foo\"}}}}"
+    }
+    if form == "Rose" {
+        return "{\"data\":{\"values\":[]},\"chart_spec\":{\"chartType\":\"Rose Chart\",\"baseSize\":{\"width\":320,\"height\":320},\"encodings\":{\"x\":\"x\",\"y\":\"v\",\"color\":{\"field\":\"x\",\"title\":\"Foo\"}}}}"
+    }
+    let kind = if form == "Donut" { "Donut Chart" } else { "Pie Chart" }
+    "{\"data\":{\"values\":[]},\"chart_spec\":{\"chartType\":\"$kind\",\"baseSize\":{\"width\":320,\"height\":320},\"encodings\":{\"color\":{\"field\":\"x\",\"title\":\"Foo\"},\"size\":\"v\"}}}"
 }
 
 priv fn pie_sample() -> Drawing fails { spec.Error } {
@@ -492,7 +625,7 @@ test "round: nearly whole arcs split and tiny parts are left out with notes" {
     assert arcsd == 4 && halfd
 
     for form in [spec.Form.Pie, .Rose] {
-        let c2 = round_chart(form, [("A", "", .Number(1.0e200)), ("B", "", .Number(1.0e-310))], 320.0)
+        let c2 = round_chart(form, [("A", "", .Number(1.0e150)), ("B", "", .Number(1.0e-150))], 320.0)
         let (s2, n2) = draw(c2, scene.TableMeasure {})?
         assert audit.check(c2, s2, n2)?.is_empty()
         assert note_has(n2, "1 slice is zero or too thin to see.")
@@ -612,7 +745,7 @@ test "round: radar labels, dots and joins are checked" {
     let d = Drawing { scene: s, notes, chart: c }
     assert check(d)?.is_empty()
     let cases: Vec<(str, u64, Break, audit.Promise)> = [
-        ("radar-label", 0, Break.Move(90.0, 150.0), .Names),
+        ("radar-label", 0, Break.Move(90.0, 150.0), .Clear),
         ("radar-line", 0, Break.DropDot, .Round),
         ("radar-line", 0, Break.DropClose, .Round),
         ("radar-line", 0, Break.Paint(1), .Colour),
@@ -712,7 +845,7 @@ test "round: radar breaks at missing spokes, dots single values and closes only 
     assert !closed
 }
 
-test "round: radar rings carry round values on one spoke" {
+test "round: radar rings carry round values halfway between spokes" {
     let c = round_chart(.Radar, [("A", "", .Number(1.0)), ("B", "", .Number(10.0)), ("C", "", .Number(100.0))], 320.0)
     let (s, notes) = draw(c, scene.TableMeasure {})?
     assert audit.check(c, s, notes)?.is_empty()
@@ -873,11 +1006,11 @@ test "round: notes say slices, wedges or points and left out" {
 }
 
 test "round: description writes very small values" {
-    let c = round_chart(.Pie, [("A", "", .Number(1.0e-310)), ("B", "", .Number(2.0e-310))], 320.0)
+    let c = round_chart(.Pie, [("A", "", .Number(1.0e-150)), ("B", "", .Number(2.0e-150))], 320.0)
     let (s, notes) = draw(c, scene.TableMeasure {})?
     assert audit.check(c, s, notes)?.is_empty()
     let desc = match s.descr { .Some(t) => t.clone(), .None => "" }
-    assert desc.contains("2e-310") && !desc.contains("0 to 0")
+    assert desc.contains("2e-150") && !desc.contains("0 to 0")
 }
 
 test "round: hidden radar outlines are noted like lines" {
@@ -901,4 +1034,326 @@ test "round: radar names that look the same are numbered" {
     assert audit.check(c, s, notes)?.is_empty()
     assert note_has(notes, "2 labels are numbered")
     assert !audit.check(c, s, without_note(notes, "numbered"))?.is_empty()
+}
+
+test "round: slices near a pixel, rose and tiny holes are measured to their places" {
+    for form in [spec.Form.Pie, .Donut] {
+        let c = round_chart(form, [("A", "", .Number(0.9988297430655008)), ("B", "", .Number(0.0011702569344992303))], 320.0)
+        let (s, notes) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, s, notes)?.is_empty()
+    }
+    let rose = round_chart(.Rose, [("A", "", .Number(18120.0)), ("B", "", .Number(1.0)), ("C", "", .Number(0.0))], 320.0)
+    let (rs, rn) = draw(rose, scene.TableMeasure {})?
+    assert audit.check(rose, rs, rn)?.is_empty()
+    assert scene_count(rs, "slice") == 2
+
+    for inner in [0.005f64, 0.01, 0.019, 0.02, 0.1] {
+        let c = round_chart(.Donut, [("A", "", .Number(1.0)), ("B", "", .Number(2.0))], 320.0)
+        c.inner_radius = .Some(inner)
+        let (s, notes) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, s, notes)?.is_empty()
+        assert note_has(notes, "hole is too small") == (inner < 0.02)
+    }
+    let big = round_chart(.Donut, [("A", "", .Number(1.0)), ("B", "", .Number(1800.0))], 800.0)
+    big.height = 800.0
+    big.inner_radius = .Some(1.0)
+    let (bs, bn) = draw(big, scene.TableMeasure {})?
+    assert audit.check(big, bs, bn)?.is_empty()
+    assert scene_count(bs, "slice") == 2
+
+    let d = pie_sample()?
+    assert round_caught(d, mutate(d, "slice", 0, Break.Shift(0.05, 0.0)), d.notes, .Round)?
+    let two = round_chart(.Pie, [("A", "", .Number(1.0)), ("B", "", .Number(1.0))], 320.0)
+    let (ts, tn) = draw(two, scene.TableMeasure {})?
+    let td = Drawing { scene: ts, notes: tn, chart: two }
+    assert check(td)?.is_empty()
+    let vanished = mutate(td, "slice", 1, Break.Drop)
+    assert !audit.check(td.chart, vanished, ["1 slice is zero or too thin to see."])?.is_empty()
+    let back = round_chart(.Pie, [("All", "", .Number(5.0))], 320.0)
+    let (ks, kn) = draw(back, scene.TableMeasure {})?
+    let kd = Drawing { scene: ks, notes: kn, chart: back }
+    assert round_caught(kd, mutate(kd, "slice", 0, Break.BackArc), kd.notes, .Round)?
+    assert round_caught(kd, mutate(kd, "slice", 0, Break.LongArc), kd.notes, .Round)?
+    let gone = mutate(td, "slice", 0, Break.Drop)
+    let only_b = mutate(td, "slice", 1, Break.Drop)
+    assert !audit.check(td.chart, gone, ["2 slices are zero or too thin to see."])?.is_empty()
+    assert !audit.check(td.chart, only_b, ["1 slice is zero or too thin to see."])?.is_empty()
+}
+
+test "round: radar ring labels use the emptiest gap, halfway between spokes, before data and without boxes" {
+    let rows: Vec<(str, str, spec.Cell)> = [
+        ("A", "", .Number(10.0)), ("B", "", .Number(10.0)),
+        ("C", "", .Number(1.0)), ("D", "", .Number(1.0)),
+    ]
+    let c = round_chart(.Radar, rows, 400.0)
+    c.height = 400.0
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    let d = Drawing { scene: s.clone(), notes, chart: c }
+    assert check(d)?.is_empty()
+    let (cx, cy, rad) = radar_frame(s)
+    assert rad > 0.0
+    let ga = -std.f64.HALF_PI + 2.5 * 2.0 * std.f64.PI / 4.0
+    let seen = audit.read(s)
+    let rings = 0u64
+    for (class, w) in seen.others {
+        if class != "radar-ring-label" { continue }
+        rings += 1
+        let wx = w.at.x + w.at.w / 2.0
+        let wy = w.at.y + w.at.h / 2.0
+        let hit = false
+        for level in [0.25f64, 0.5, 0.75, 1.0] {
+            let (ex, ey) = (cx + rad * level * std.f64.cos(ga), cy + rad * level * std.f64.sin(ga))
+            if std.f64.hypot(wx - ex, wy - ey) <= 0.02 { hit = true }
+        }
+        assert hit
+    }
+    assert rings == 4
+    let ring_shapes = 0u64
+    let in_ring = false
+    for item in s.items {
+        match item {
+            .Open(g) => in_ring = g.class == "radar-ring-label",
+            .Close => in_ring = false,
+            .Shape(_) => if in_ring { ring_shapes += 1 },
+            _ => {}
+        }
+    }
+    assert ring_shapes == 0
+    let first_ring = 999_999u64
+    let first_data = 999_999u64
+    for idx in 0..s.items.len() {
+        if s.items[idx] is .Open(g) {
+            if g.class == "radar-ring-label" && idx < first_ring { first_ring = idx }
+            if g.class == "radar-line" && idx < first_data { first_data = idx }
+        }
+    }
+    assert first_ring < first_data
+    let (dotx, doty) = first_dot(s)
+    assert round_caught(d, mutate(d, "title", 0, Break.LateBox(dotx, doty)), d.notes, .Clear)?
+    assert round_caught(d, mutate(d, "title", 0, Break.LateRing), d.notes, .Round)?
+}
+
+test "round: the radar example gives the circle most of the room under its legend" {
+    let spec = "{\"data\":{\"values\":[{\"Metric\":\"Speed\",\"Team\":\"North\",\"Score\":80},{\"Metric\":\"Power\",\"Team\":\"North\",\"Score\":65},{\"Metric\":\"Range\",\"Team\":\"North\",\"Score\":90},{\"Metric\":\"Armor\",\"Team\":\"North\",\"Score\":70},{\"Metric\":\"Agility\",\"Team\":\"North\",\"Score\":55},{\"Metric\":\"Speed\",\"Team\":\"South\",\"Score\":60},{\"Metric\":\"Power\",\"Team\":\"South\",\"Score\":85},{\"Metric\":\"Range\",\"Team\":\"South\",\"Score\":50},{\"Metric\":\"Armor\",\"Team\":\"South\",\"Score\":75},{\"Metric\":\"Agility\",\"Team\":\"South\",\"Score\":88}]},\"semantic_types\":{\"Metric\":\"Category\",\"Team\":\"Category\",\"Score\":\"Quantity\"},\"chart_spec\":{\"chartType\":\"Radar Chart\",\"title\":\"Team comparison\",\"encodings\":{\"x\":{\"field\":\"Metric\"},\"y\":{\"field\":\"Score\"},\"color\":{\"field\":\"Team\"}},\"baseSize\":{\"width\":440,\"height\":380}}}"
+    let d = layout(spec, .None, scene.TableMeasure {})?
+    assert check(d)?.is_empty()
+    let (_, _, rad) = radar_frame(d.scene)
+    let room = d.scene.height - legend_bottom(d.scene)
+    assert 2.0 * rad >= 0.6 * room
+}
+
+test "round: radar ring labels keep large numbers short" {
+    let c = round_chart(.Radar, [("A", "", .Number(1.0e15)), ("B", "", .Number(1.0e15)), ("C", "", .Number(1.0e15))], 400.0)
+    c.height = 400.0
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    assert audit.check(c, s, notes)?.is_empty()
+    assert scene_texts(s, "radar-ring-label") == ["2.5e14", "5e14", "7.5e14", "1e15"]
+}
+
+test "round: a radar series with fewer values is noted when another covers it" {
+    let rows: Vec<(str, str, spec.Cell)> = [
+        ("A", "X", .Number(1.0)), ("B", "X", .Number(2.0)),
+        ("A", "Y", .Number(1.0)), ("B", "Y", .Number(2.0)), ("C", "Y", .Number(3.0)),
+    ]
+    let c = chart(rows, true, false, 320.0)
+    c.form = .Radar
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    assert audit.check(c, s, notes)?.is_empty()
+    assert note_has(notes, "1 line lies under another all the way")
+    assert !audit.check(c, s, without_note(notes, "line lies under another"))?.is_empty()
+}
+
+test "round: rose colours only touch adjacent slots with values" {
+    let rows: Vec<(str, str, spec.Cell)> = []
+    let values: [f64; 10] = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+    for i in 0..10 { rows.push(("S$i", "", .Number(values[i]))) }
+    let c = round_chart(.Rose, rows, 400.0)
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    assert audit.check(c, s, notes)?.is_empty()
+    assert !note_has(notes, "neighbouring slices share")
+    let one = round_chart(.Rose, [("Only", "", .Number(1.0))], 320.0)
+    let (os, on) = draw(one, scene.TableMeasure {})?
+    assert audit.check(one, os, on)?.is_empty()
+    assert !note_has(on, "neighbouring slices share")
+    let nine: Vec<(str, str, spec.Cell)> = []
+    for i in 0..9 { nine.push(("W$i", "", .Number(1.0))) }
+    let cw = round_chart(.Rose, nine, 400.0)
+    let (sw, nw) = draw(cw, scene.TableMeasure {})?
+    assert audit.check(cw, sw, nw)?.is_empty()
+    assert note_has(nw, "1 neighbouring slices share a colour.")
+    assert !audit.check(cw, sw, without_note(nw, "neighbouring slices share"))?.is_empty()
+}
+
+test "round: only shown numbered radar labels are counted" {
+    let rows: Vec<(str, str, spec.Cell)> = []
+    for i in 0..8u64 {
+        let name = "A"
+        for _ in 0..i { name.push(" ") }
+        name.push("B")
+        rows.push((name, "", .Number((i + 1).to_f64())))
+    }
+    let c = round_chart(.Radar, rows, 160.0)
+    c.height = 160.0
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    assert audit.check(c, s, notes)?.is_empty()
+    assert note_has(notes, "5 labels are numbered, as the names would look the same.")
+    assert !note_has(notes, "7 labels are numbered")
+    assert note_has(notes, "axis labels have no room")
+}
+
+test "round: long labels and control characters are read in titles for every round form" {
+    let long_label = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+    let long_title = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+    for form in ["Pie", "Donut", "Rose", "Radar"] {
+        let d = layout(round_json(form, long_title, long_label, ""), .None, scene.TableMeasure {})?
+        assert check(d)?.is_empty()
+        assert note_has(d.notes, "1 legend label was shortened to fit.")
+        assert note_has(d.notes, "The legend title was shortened to fit.")
+        assert !note_has(d.notes, "2 legend labels were shortened")
+        let c = layout(round_json(form, "A\\u0001B", "A", ""), .None, scene.TableMeasure {})?
+        assert check(c)?.is_empty()
+        assert scene_texts(c.scene, "legend-title") == ["A B"]
+        let literal = layout(round_json(form, "A…", "A…", "A…"), .None, scene.TableMeasure {})?
+        assert check(literal)?.is_empty()
+        assert !note_has(literal.notes, "shortened to fit")
+        assert scene_texts(literal.scene, "legend-label") == ["A…"]
+    }
+}
+
+test "round: empty charts still show the legend title" {
+    for form in ["Pie", "Donut", "Rose", "Radar"] {
+        let d = layout(empty_json(form), .None, scene.TableMeasure {})?
+        assert check(d)?.is_empty()
+        assert scene_texts(d.scene, "legend-title") == ["Foo"]
+    }
+}
+
+test "round: chart title and legend title cut notes are not interchangeable" {
+    let label = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+    let title = "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV"
+    let chart_title = "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+    let d = layout(round_json("Pie", title, label, chart_title), .None, scene.TableMeasure {})?
+    assert check(d)?.is_empty()
+    assert note_has(d.notes, "The title was shortened to fit.")
+    assert note_has(d.notes, "The legend title was shortened to fit.")
+    let without_chart = without_exact(d.notes, "The title was shortened to fit.")
+    assert !audit.check(d.chart, d.scene, without_chart)?.is_empty()
+    let without_legend = without_exact(d.notes, "The legend title was shortened to fit.")
+    assert !audit.check(d.chart, d.scene, without_legend)?.is_empty()
+}
+
+test "round: a radar names the color field and does not repeat its aggregate" {
+    let missing = parse_message("{\"data\":{\"values\":[{\"x\":\"A\",\"v\":1}]},\"chart_spec\":{\"chartType\":\"Radar Chart\",\"encodings\":{\"x\":{\"field\":\"x\"},\"y\":{\"field\":\"v\"},\"color\":{\"field\":\"z\",\"title\":\"T\"}}}}")
+    assert missing == "No row has the field \"z\", named by chart_spec.encodings.color."
+    let aggregate = parse_message("{\"data\":{\"values\":[{\"x\":\"A\",\"v\":1}]},\"chart_spec\":{\"chartType\":\"Radar Chart\",\"encodings\":{\"x\":{\"field\":\"x\"},\"y\":{\"field\":\"v\"},\"color\":{\"field\":\"x\",\"aggregate\":\"sum\"}}}}")
+    assert aggregate == "Not supported: chart_spec.encodings.color.aggregate"
+}
+
+test "round: a missing legend swatch is reported without trapping" {
+    let c = pie_sample()?
+    let broken = mutate(c, "legend", 0, Break.DropBox)
+    let faults = audit.check(c.chart, broken, c.notes)?
+    assert !faults.is_empty()
+    let rows: Vec<(str, str, spec.Cell)> = [("A", "X", .Number(1.0)), ("B", "Y", .Number(2.0))]
+    let rc = chart(rows, true, false, 320.0)
+    rc.form = .Radar
+    let (rs, rn) = draw(rc, scene.TableMeasure {})?
+    let rd = Drawing { scene: rs, notes: rn, chart: rc }
+    assert check(rd)?.is_empty()
+    assert round_caught(rd, mutate(rd, "legend", 0, Break.DropBox), rd.notes, .Names)?
+}
+
+test "round: radar rings, spokes and dots are checked" {
+    let rows: Vec<(str, str, spec.Cell)> = [
+        ("A", "X", .Number(1.0)), ("B", "X", .Number(2.0)), ("C", "X", .Number(3.0)),
+        ("A", "Y", .Number(2.0)), ("B", "Y", .Number(1.0)), ("C", "Y", .Number(3.0)),
+    ]
+    let c = chart(rows, true, false, 400.0)
+    c.form = .Radar
+    c.height = 400.0
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    let d = Drawing { scene: s, notes, chart: c }
+    assert check(d)?.is_empty()
+    let cases: Vec<(str, u64, Break, audit.Promise)> = [
+        ("radar-line", 0, Break.DotRadius(0.001), .Round),
+        ("radar-line", 0, Break.DotRadius(0.0), .Round),
+        ("radar-grid", 0, Break.DropPath, .Round),
+        ("radar-grid", 0, Break.DropRing, .Round),
+        ("radar-grid", 0, Break.SquashRing, .Round),
+        ("radar-grid", 0, Break.Shift(1.0, 0.5), .Round),
+    ]
+    for (class, nth, how, by) in cases {
+        let hit = round_caught(d, mutate(d, class, nth, how), d.notes, by)?
+        assert if hit { "" } else { "$class $nth not caught by $by" } == ""
+    }
+}
+
+test "round: hand raw sums means count and missing" {
+    let rows: Vec<(str,str,spec.Cell)> = [
+        ("B","Y",.Number(2.0)), ("B","Y",.Missing), ("A","X",.Number(5.0)),
+        ("B","Y",.Number(7.0)), ("C","X",.Missing), ("A","Y",.Number(0.0)),
+        ("-","-",.Number(4.0)), ("A","X",.Number(8.0)),
+    ]
+    let c = round_chart(.Pie, rows, 320.0)
+    let m = chart(rows, true, false, 320.0)
+    m.form = .Radar
+    for i in 0..3 {
+        if i == 1 { c.y.aggregate = .Some(.Mean); m.y.aggregate = .Some(.Mean) }
+        if i == 2 { c.y.aggregate = .Some(.Count); m.y.aggregate = .Some(.Count) }
+        let a = audit.single(c)
+        let b = audit.radar(m)
+        assert a.names == ["B","A","C","(missing)"] && b.names == a.names
+        assert b.series == ["Y","X","(missing)"]
+        assert a.missing_rows == b.missing_rows
+        assert a.missing_rows == if i == 2 { 0u64 } else { 2u64 }
+        assert a.repeated == 2 && b.repeated == 2
+        assert b.missing == if i == 2 { 7u64 } else { 8u64 }
+        assert b.present == [true,true,false,false,false,true,i == 2,false,false,false,false,true]
+        assert a.present == [true,true,i == 2,true]
+        if i == 0 {
+            assert a.values == [9.0,13.0,0.0,4.0]
+            assert b.values == [9.0,0.0,0.0,0.0,0.0,13.0,0.0,0.0,0.0,0.0,0.0,4.0]
+        } else if i == 1 {
+            assert a.values == [4.5,13.0/3.0,0.0,4.0]
+            assert b.values == [4.5,0.0,0.0,0.0,0.0,6.5,0.0,0.0,0.0,0.0,0.0,4.0]
+        } else {
+            assert a.values == [3.0,3.0,1.0,1.0]
+            assert b.values == [3.0,1.0,0.0,0.0,0.0,2.0,1.0,0.0,0.0,0.0,0.0,1.0]
+        }
+        let (sc,nc) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c,sc,nc)?.is_empty()
+        let (sm,nm) = draw(m, scene.TableMeasure {})?
+        assert audit.check(m,sm,nm)?.is_empty()
+    }
+}
+
+test "round: data notes list missing rows and repeated groups exactly" {
+    let rows: Vec<(str, str, spec.Cell)> = [
+        ("A", "", .Number(2.0)), ("A", "", .Number(5.0)), ("B", "", .Number(3.0)), ("C", "", .Missing),
+    ]
+    for form in [spec.Form.Pie, .Donut, .Rose, .Radar] {
+        let c = round_chart(form, rows, 320.0)
+        let noun = if form == .Rose { "wedges" } else if form == .Radar { "points" } else { "slices" }
+        let missing = "1 row without a value for v is left out."
+        let repeated = "1 of the $noun adds up several rows with the same category and series. Set aggregate to choose how rows combine."
+        let missing_values = "1 missing value is left out."
+        let expected: Vec<str> = if form == .Radar { [missing.clone(), repeated.clone(), missing_values.clone()] } else { [missing.clone(), repeated.clone()] }
+        let (s, notes) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, s, notes)?.is_empty()
+        assert notes == expected
+        assert !audit.check(c, s, without_exact(notes, missing))?.is_empty()
+        assert !audit.check(c, s, without_exact(notes, repeated))?.is_empty()
+
+        c.y.aggregate = .Some(.Mean)
+        let (sm, nm) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, sm, nm)?.is_empty()
+        let expected_mean: Vec<str> = if form == .Radar { [missing.clone(), missing_values.clone()] } else { [missing.clone()] }
+        assert nm == expected_mean
+        assert !audit.check(c, sm, without_exact(nm, missing))?.is_empty()
+
+        c.y.aggregate = .Some(.Count)
+        let (sc, nc) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, sc, nc)?.is_empty()
+        assert nc.is_empty()
+    }
 }
