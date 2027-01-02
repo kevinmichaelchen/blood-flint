@@ -151,9 +151,9 @@ priv fn flow<M: scene.Measure>(r: Request, k: Look, room: f64, most: f64, m: M) 
     out.title = title
     out.height = y + row
     out.cost = all.cost() + if short { CUT } else { 0.0 }
-    let cut = all.cut + if short { 1 } else { 0 }
     if all.numbered > 0 { out.notes.push(numbered_note(all.numbered)) }
-    if cut > 0 { out.notes.push("${plural(cut, "legend label was", "legend labels were")} shortened to fit.") }
+    if all.cut > 0 { out.notes.push("${plural(all.cut, "legend label was", "legend labels were")} shortened to fit.") }
+    if short { out.notes.push("The legend title was shortened to fit.") }
     out
 }
 
