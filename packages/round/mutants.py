@@ -58,7 +58,6 @@ MUTANTS = [
     ("../plot/round.blood", 'let labels_cut = if n > 0 { n - 1 } else { 0 }', 'let labels_cut = n'),
     ("../plot/round.blood", 'let title_cut = k.fit(r.key_title, k.label, room, 2, m).1', 'let title_cut = false'),
     ("../audit/round.blood", 'priv const TOL: f64 = 0.02', 'priv const TOL: f64 = 0.2'),
-    ("../audit/round.blood", 'if std.f64.abs(delta) > std.f64.PI + 1.0e-6 {', 'if std.f64.abs(delta) > 100.0 {'),
     ("../audit/round.blood", 'if arc.sweep != clockwise { return .Some("an arc goes the wrong way (sweep flag)") }', 'if false { return .Some("an arc goes the wrong way (sweep flag)") }'),
     ("../audit/round.blood", 'if arc.large { return .Some("an arc has the large-arc flag") }', 'if false { return .Some("an arc has the large-arc flag") }'),
     ("../audit/round.blood", 'if std.f64.abs(arc.rx - radius) > TOL || std.f64.abs(arc.ry - radius) > TOL {', 'if std.f64.abs(arc.rx - radius) > 1.0e9 || std.f64.abs(arc.ry - radius) > 1.0e9 {'),

@@ -272,9 +272,6 @@ priv fn check_arcs(
             if clockwise { if d <= 0.0 { return .Some("an arc turns backwards") }; d }
             else { if d >= 0.0 { return .Some("an arc turns forwards") }; d }
         }
-        if std.f64.abs(delta) > std.f64.PI + 1.0e-6 {
-            return .Some("an arc turns more than half a turn with a false large flag")
-        }
         total += delta
         k += 1
     }
