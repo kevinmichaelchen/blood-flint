@@ -240,6 +240,149 @@ test "spread: a change to any shape of any mark is caught" {
     assert caught(d, slip(d, "box", 0, 2, .Last), d.notes, .Spread)?
 }
 
+/// The drawing with the items of its marks replaced.
+priv fn with_items(d: Drawing, items: Vec<scene.Item>) -> scene.Scene {
+    scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height, items: items.clone() }
+}
+
+/// The items of the groups of a class, and all others.
+priv fn parted(d: Drawing, class: str) -> (Vec<scene.Item>, Vec<scene.Item>) {
+    let (those, others, inside): (Vec<scene.Item>, Vec<scene.Item>, bool) = ([], [], false)
+    for item in d.scene.items {
+        if item is .Open(g) && g.class == class { inside = true }
+        if inside { those.push(item.clone()) } else { others.push(item.clone()) }
+        if item is .Close { inside = false }
+    }
+    (those, others)
+}
+
+/// A violin in place of the one there is, of these corners.
+priv fn other_violin(d: Drawing, bounds: scene.Rect, corners: Vec<(f64, f64)>, closed: bool) -> scene.Scene {
+    let segs: Vec<scene.Seg> = []
+    for i in 0..corners.len() { let (x, y) = corners[i]; segs.push(if i == 0 { .Move { x, y } } else { .Line { x, y } }) }
+    if closed { segs.push(.Close) }
+    let (items, inside): (Vec<scene.Item>, bool) = ([], false)
+    for item in d.scene.items {
+        if item is .Open(g) && g.class == "violin" {
+            inside = true
+            items.push(.Open(scene.Group { role: g.role, class: g.class.clone(), id: g.id.clone(), bounds: .Some(bounds) }))
+        } else if inside && item is .Shape(_) {
+            items.push(.Shape(if closed { scene.Shape { geom: .Path { segs: segs.clone() }, fill: .Series(0) } } else { scene.Shape { geom: .Path { segs: segs.clone() }, stroke: .Series(0), width: 2.0 } }))
+        } else { items.push(item.clone()) }
+        if item is .Close { inside = false }
+    }
+    with_items(d, items)
+}
+
+test "spread: marks out of order, unnamed, doubled or of another size are caught" {
+    for down in [false, true] {
+        let d = usual_spread(.Boxplot, down)?
+        let (dots, rest) = parted(d, "points")
+        // Dots under the boxes, and then a box too many.
+        let under = dots.clone()
+        for item in rest { under.push(item.clone()) }
+        assert caught(d, with_items(d, under), d.notes, .Spread)?
+        let (boxes, twice) = parted(d, "box")
+        twice.clear()
+        for item in rest { twice.push(item.clone()) }
+        for i in boxes.len() - 6..boxes.len() { if boxes[i] is .Open(_) { for k in i..boxes.len() { twice.push(boxes[k].clone()) } } }
+        for item in dots { twice.push(item.clone()) }
+        assert caught(d, with_items(d, twice), d.notes, .Spread)?
+        for how in 0u64..3 {
+            let items: Vec<scene.Item> = []
+            for item in d.scene.items {
+                if item is .Open(g) && g.class == "box" && g.bounds is .Some(b) {
+                    items.push(.Open(scene.Group { role: g.role, class: "box", id: if how == 0 { "1" } else { g.id.clone() }, bounds: if how == 1 { .None } else if how == 2 { .Some(b.grow(1.0)) } else { .Some(b) } }))
+                } else { items.push(item.clone()) }
+            }
+            assert "$down $how ${caught(d, with_items(d, items), d.notes, .Spread)?}" == "$down $how true"
+        }
+    }
+    // Smaller dots, each in the middle of its place.
+    let d = drawn(spread_text("Strip Plot", rows_from("a:1,5,9 b:3")))?
+    let items: Vec<scene.Item> = []
+    for item in d.scene.items {
+        if item is .Shape(h) && h.geom is .Ellipse { cx, cy, .. } { items.push(.Shape(scene.Shape { geom: .Ellipse { cx, cy, rx: 2.5, ry: 2.5 }, fill: h.fill, stroke: h.stroke, width: h.width })) } else { items.push(item.clone()) }
+    }
+    assert caught(d, with_items(d, items), d.notes, .Spread)?
+}
+
+test "spread: saying that there is no data is right only without any" {
+    for name in ["Boxplot", "Strip Plot", "Violin Plot"] {
+        let none = drawn(spread_text(name, "{\"c\":\"a\",\"v\":null}"))?
+        let (_, without) = parted(none, "empty")
+        assert caught(none, with_items(none, without), none.notes, .Spread)?
+        let (words, _) = parted(none, "empty")
+        let d = drawn(spread_text(name, rows_from("a:1,2,3,4,5,6")))?
+        let items = d.scene.items.clone()
+        for item in words { items.push(item.clone()) }
+        assert caught(d, with_items(d, items), d.notes, .Spread)?
+    }
+}
+
+test "spread: a violin that should be a line, a line that should be a violin, and one with few corners are caught" {
+    // A line for five different values, with the note that would go with it.
+    let d = drawn(spread_text("Violin Plot", rows_from("a:1,2,3,4,5,6,7,8,9,10,11")))?
+    let (those, _) = parted(d, "violin")
+    let .Open(g) = those[0] else { assert false; return }
+    let b = g.bounds ?? scene.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let y = b.y + b.h / 2.0
+    let line = other_violin(d, scene.Rect { x: b.x, y: y - 1.0, w: b.w, h: 2.0 }, [(b.x, y), (b.right(), y)], false)
+    assert caught(d, line, ["1 violin is less than 2 px long, as the values are the same or close, and drawn as a line."], .Spread)?
+
+    // Every second corner of a curve whose highest point is one of them.
+    let .Shape(shape) = those[1] else { assert false; return }
+    let .Path { segs } = shape.geom else { assert false; return }
+    let all: Vec<(f64, f64)> = []
+    for s in segs { match s { .Move { x, y } | .Line { x, y } => all.push((x, y)), _ => {} } }
+    let n = all.len() / 2
+    assert n % 4 == 1
+    let fewer: Vec<(f64, f64)> = []
+    for i in 0..n { if i % 2 == 0 { fewer.push(all[i]) } }
+    for i in n..all.len() { if (i - n) % 2 == 0 { fewer.push(all[i]) } }
+    assert !caught(d, other_violin(d, b, all, true), d.notes, .Spread)?
+    assert caught(d, other_violin(d, b, fewer, true), d.notes, .Spread)?
+
+    // A shape too flat to see, for values that are next to each other.
+    let text = "a:5,5.00001,5.00002,5.00003,5.00004"
+    let e = drawn(spread_text("Violin Plot", rows_from("$text b:1,9")))?
+    let (flat, _) = parted(e, "violin")
+    let .Open(h) = flat[0] else { assert false; return }
+    let r = h.bounds ?? b
+    let (middle, at, used) = (r.x + r.w / 2.0, r.y + r.h / 2.0, 0u64)
+    let .Some(curve) = data.curve([5.0, 5.00001, 5.00002, 5.00003, 5.00004], mut used)? else { assert false; return }
+    let corners: Vec<(f64, f64)> = []
+    for s in curve.shares { corners.push((middle + s * r.w / 2.0, at)) }
+    for i in 0..curve.shares.len() { corners.push((middle - curve.shares[curve.shares.len() - 1 - i] * r.w / 2.0, at)) }
+    let notes: Vec<str> = [drawn(spread_text("Violin Plot", rows_from(text)))?.notes[0].clone(), "1 category has fewer than five values, too few for a violin, so each value is a dot."]
+    assert caught(e, other_violin(e, scene.Rect { x: r.x, y: at, w: r.w, h: 0.0 }, corners, true), notes, .Spread)?
+}
+
+test "spread: nearly equal values next to another just as near" {
+    // The five differ too little to say how wide the bells should be, and yet fill most of the axis.
+    let d = drawn(spread_text("Violin Plot", rows_from("a:1000000,1000000.0002,1000000.0004,1000000.0006,1000000.0009 b:1000000.0011")))?
+    assert faults_of(d)? == "" && d.notes[0].contains("a bandwidth of 76,830 by Silverman's rule, or from a tenth of the value")
+}
+
+test "spread: marks that could be larger, and little room without a note, are caught" {
+    for form in SPREADS {
+        // Made for a limit that the chart does not have.
+        let d = drawn_from({ let c = spread_of(form, crowd(60, 12, 5), true, true, 400.0); c.max_height = .Some(300.0); c })?
+        let c = d.chart.clone()
+        c.max_height = .None
+        let free = Drawing { scene: d.scene.clone(), notes: d.notes.clone(), chart: c }
+        assert "$form ${caught(free, d.scene, d.notes, .Spread)?}" == "$form true"
+
+        let tight = spread_of(form, crowd(4, 30, 6), true, false, 160.0)
+        tight.height = 160.0
+        tight.max_height = .Some(160.0)
+        let e = drawn_from(tight)?
+        let notes: Vec<str> = []
+        for n in e.notes { if !n.contains("little room") { notes.push(n.clone()) } }
+        assert notes.len() + 1 == e.notes.len() && caught(e, e.scene, notes, .Readable)?
+    }
+}
+
 test "spread: a drawing of other rows is caught" {
     for form in SPREADS { for down in [false, true] {
         let d = usual_spread(form, down)?
