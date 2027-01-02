@@ -629,7 +629,8 @@ priv fn check_title(mut a: Auditor, seen: Seen, class: str, name: str, notes: Ve
     if shown is .Some(s) {
         let c = compare(s, name)
         if c.wrong { a.add(.Names, "the $class says \"$s\"") }
-        if c.cut && !noted(notes, "title was shortened") { a.add(.Names, "the $class is cut, with no note") }
+        let what = match class { "x-title" => "x-axis title", "y-title" => "y-axis title", "legend-title" => "legend title", _ => "title" }
+        if c.cut != notes.contains("The $what was shortened to fit.") { a.add(.Names, "the $class is ${if c.cut { "cut, with no note" } else { "whole, but a note says it is cut" }}") }
     } else {
         a.add(.Names, "the $class is missing")
     }

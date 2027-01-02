@@ -16,7 +16,13 @@ fn Span.at(s: Span, x: f64) -> f64 { s.v0 + (s.v1 - s.v0) * ((x - s.x0) / (s.x1 
 fn Axis.px(x: Axis, v: f64) -> f64 { x.long(std.f64.abs(v)) }
 
 /// The upper and lower side of a shape, or the other way round, each from left to right.
-priv struct Sides { there: Vec<(f64, f64)>, back: Vec<(f64, f64)> }
+struct Sides { there: Vec<(f64, f64)>, back: Vec<(f64, f64)> }
+
+/// The height of a side at `x`, on the piece after corner `i`.
+priv fn on_piece(side: Vec<(f64, f64)>, i: u64, x: f64) -> f64 {
+    let ((xa, ya), (xb, yb)) = (side[i], side[i + 1])
+    if x == xb { yb } else { ya + (yb - ya) * ((x - xa) / (xb - xa)) }
+}
 
 /// The height of a side at `x`.
 priv fn height_at(side: Vec<(f64, f64)>, x: f64) -> f64 {
@@ -25,13 +31,11 @@ priv fn height_at(side: Vec<(f64, f64)>, x: f64) -> f64 {
         let mid = (lo + hi) / 2
         if side[mid].0 <= x { lo = mid } else { hi = mid }
     }
-    if lo + 1 == side.len() { return side[lo].1 }
-    let ((xa, ya), (xb, yb)) = (side[lo], side[lo + 1])
-    ya + (yb - ya) * ((x - xa) / (xb - xa))
+    if lo + 1 == side.len() { side[lo].1 } else { on_piece(side, lo, x) }
 }
 
 /// Cuts an outline at its right end. None unless it goes there and back without turning round.
-priv fn sides(part: Vec<(f64, f64)>) -> Option<Sides> {
+fn sides(part: Vec<(f64, f64)>) -> Option<Sides> {
     let end = 0.0
     for i in 0..part.len() { if i == 0 || part[i].0 > end { end = part[i].0 } }
     let s = Sides { there: [], back: [] }
@@ -49,65 +53,21 @@ priv fn sides(part: Vec<(f64, f64)>) -> Option<Sides> {
     .Some(s)
 }
 
-/// Where a side comes to `x` and where it leaves it.
-priv fn both_at(side: Vec<(f64, f64)>, x: f64) -> (f64, f64) {
-    let (lo, hi) = (0u64, side.len())
-    while lo < hi { let mid = (lo + hi) / 2; if side[mid].0 < x { lo = mid + 1 } else { hi = mid } }
-    let after = height_at(side, x)
-    (if lo < side.len() && side[lo].0 == x { side[lo].1 } else { after }, after)
-}
-
-/// How many px of a shape between two places are at least a pixel thick, as the SVG writes it.
-priv fn seen_between(s: Sides, from: f64, to: f64) -> f64 {
-    let at: Vec<f64> = []
-    for side in [s.there.clone(), s.back.clone()] {
-        let (lo, hi) = (0u64, side.len())
-        while lo < hi { let mid = (lo + hi) / 2; if side[mid].0 < from - 1.0e-6 { lo = mid + 1 } else { hi = mid } }
-        while lo < side.len() && side[lo].0 <= to + 1.0e-6 { at.push(side[lo].0); lo += 1 }
-    }
-    at.push(from)
-    at.push(to)
-    at.sort_by { (p: f64, q: f64) -> Ordering => by_size(p, q) }
-    let px = 0.0
-    for i in 1..std.num.max(at.len(), 1) {
-        let (x0, x1) = (at[i - 1], at[i])
-        if x0 == x1 { continue }
-        let ((_, a), (_, b)) = (both_at(s.there, x0), both_at(s.back, x0))
-        let ((c, _), (d, _)) = (both_at(s.there, x1), both_at(s.back, x1))
-        px += solid_px(written(x1) - written(x0), std.f64.abs(written(a) - written(b)), std.f64.abs(written(c) - written(d)))
+/// How many px of a shape are at least a pixel thick, going once along both sides.
+fn seen_px(s: Sides) -> f64 {
+    let (i, k, px, x) = (0u64, 0u64, 0.0f64, s.there[0].0)
+    while true {
+        // Past corners that are straight above each other.
+        while i + 1 < s.there.len() && s.there[i + 1].0 <= x { i += 1 }
+        while k + 1 < s.back.len() && s.back[k + 1].0 <= x { k += 1 }
+        if i + 1 == s.there.len() || k + 1 == s.back.len() { return px }
+        let next = std.f64.min(s.there[i + 1].0, s.back[k + 1].0)
+        let thick: [f64; 2] = [0.0, 0.0]
+        for e in 0u64..2 { let at = if e == 0 { x } else { next }; thick[e] = std.f64.abs(written(on_piece(s.there, i, at)) - written(on_piece(s.back, k, at))) }
+        px += solid_px(written(next) - written(x), thick[0], thick[1])
+        x = next
     }
     px
-}
-
-/// The corner that a place must be, as the places here come from labels, which are rounded.
-priv fn nearest(s: Sides, x: f64) -> f64 {
-    let (best, off) = (x, 0.05f64)
-    for side in [s.there.clone(), s.back.clone()] {
-        let (lo, hi) = (0u64, side.len())
-        while lo < hi { let mid = (lo + hi) / 2; if side[mid].0 < x { lo = mid + 1 } else { hi = mid } }
-        for k in (if lo > 0 { lo - 1 } else { 0 })..std.num.min(lo + 1, side.len()) {
-            if std.f64.abs(side[k].0 - x) < off { best = side[k].0; off = std.f64.abs(side[k].0 - x) }
-        }
-    }
-    best
-}
-
-/// From where to where a run is not zero, each time. `at` has the places of the categories.
-priv fn stretches(run: Vec<(u64, f64)>, at: Vec<f64>, shape: Sides) -> Vec<(f64, f64)> {
-    let out: Vec<(f64, f64)> = []
-    let from = nearest(shape, at[run[0].0])
-    for i in 1..run.len() {
-        let ((c, v), (d, w)) = (run[i - 1], run[i])
-        if v == 0.0 { from = nearest(shape, at[c]) }
-        if (v < 0.0 && w > 0.0) || (v > 0.0 && w < 0.0) {
-            let x = nearest(shape, at[c] + (at[d] - at[c]) * (v / (v - w)))
-            out.push((from, x))
-            from = x
-        }
-        // One ends at a zero, and at the end of the run.
-        if (w == 0.0 && v != 0.0) || (w != 0.0 && i + 1 == run.len()) { out.push((from, nearest(shape, at[d]))) }
-    }
-    out
 }
 
 /// A streamgraph is `centred`: its stacks have zero in the middle.
@@ -121,19 +81,11 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, centred: b
 
     // The unbroken runs of each series.
     let runs: Vec<Vec<Vec<(u64, f64)>>> = []
-    let holes: Vec<Vec<u64>> = []
-    for _ in 0..std.num.max(t.series.len(), 1) { runs.push([]); holes.push([]) }
-    for (c, s) in t.gaps { holes[s].push(c) }
-    let passed = Vec.filled<u64>(runs.len(), 0)
-    let lost: u64 = 0
-    for v in t.values {
-        if v.category >= at.len() { lost += 1; continue }
-        let s = v.series
-        let broken = runs[s].is_empty()
-        while passed[s] < holes[s].len() && holes[s][passed[s]] < v.category { passed[s] += 1; broken = true }
-        if broken { runs[s].push([]) }
-        let n = runs[s].len() - 1
-        runs[s][n].push((v.category, v.value))
+    let lost = t.values.len()
+    for list in runs_of(t, at.len()) {
+        let all: Vec<Vec<(u64, f64)>> = []
+        for r in list { let run: Vec<(u64, f64)> = []; for i in r { run.push((t.values[i].category, t.values[i].value)) }; lost -= run.len(); all.push(move run) }
+        runs.push(move all)
     }
     check_lost(mut a, .Areas, lost, notes)
 
@@ -158,7 +110,7 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, centred: b
                     let b = drawn.boxes[boxes]
                     alone[run[0].0].push((s, run[0].1, b))
                     lone.push((run[0].0, written(b.x)))
-                    if std.f64.abs(written(b.y) - written(b.bottom())) < 1.0 { thin += 1 }
+                    if written(b.h) < 1.0 { thin += 1 }
                 }
                 boxes += 1
                 continue
@@ -168,9 +120,7 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, centred: b
                 let .Some(shape) = sides(drawn.parts[parts]) else { a.add(.Areas, "the area \"$name\" turns back"); return }
                 let (l, r) = (shape.there[0].0, shape.there[shape.there.len() - 1].0)
                 if std.f64.abs(l - x0) > 0.05 || std.f64.abs(r - x1) > 0.05 { a.add(.Areas, "the area \"$name\" goes from $l to $r, not $x0 to $x1"); return }
-                let all = stretches(run, at, shape)
-                if all.is_empty() { thin += 1 }
-                for (from, to) in all { if is_unseen(seen_between(shape, from, to)) { thin += 1 } }
+                if is_unseen(seen_px(shape)) { thin += 1 }
                 shapes[s].push(move shape)
             }
             parts += 1
