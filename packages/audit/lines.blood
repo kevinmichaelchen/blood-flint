@@ -58,7 +58,7 @@ fn check_points(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Ve
     let want: Vec<data.Value> = []
     for v in t.values { if v.category < places.len() { want.push(v) } }
     let lost = t.values.len() - want.len()
-    if lost > 0 && !noted(notes, "$lost of the values") { a.add(.Points, "$lost values have no place, with no note") }
+    check_lost(mut a, .Points, lost, notes)
     if seen.dots.len() != want.len() { a.add(.Points, "${want.len()} values but ${seen.dots.len()} dots"); return }
     for i in 0..want.len() {
         let d = seen.dots[i]
@@ -78,10 +78,11 @@ fn check_points(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Ve
     if same > 0 && !said { a.add(.Points, "$same dots cover others, with no note") }
 }
 
-priv fn plot_area(seen: Seen) -> scene.Rect {
-    let (floor, x0, x1) = seen.grid[0]
-    let roof = seen.grid[seen.grid.len() - 1].0
-    scene.Rect { x: x0, y: roof, w: x1 - x0, h: floor - roof }
+fn plot_area(seen: Seen) -> scene.Rect {
+    let (y0, x0, x1) = seen.grid[0]
+    // Standings run down, so the first line can be the highest.
+    let y1 = seen.grid[seen.grid.len() - 1].0
+    scene.Rect { x: x0, y: std.f64.min(y0, y1), w: x1 - x0, h: std.f64.abs(y1 - y0) }
 }
 
 /// Counts the rows of each bin again, straight from the spec.
@@ -115,7 +116,7 @@ fn check_steps(mut a: Auditor, t: data.Table, bars: Vec<Ends>, seen: Seen, axis:
 }
 
 /// No text may be where lines and dots can go.
-priv fn keep_out(mut a: Auditor, seen: Seen, plot: scene.Rect) {
+fn keep_out(mut a: Auditor, seen: Seen, plot: scene.Rect) {
     stay_out(mut a, seen.ticks, plot)
     stay_out(mut a, seen.names, plot)
     stay_out(mut a, seen.keys, plot)
@@ -125,6 +126,10 @@ priv fn keep_out(mut a: Auditor, seen: Seen, plot: scene.Rect) {
 /// Lines may go anywhere in the plot, so no text may.
 priv fn stay_out(mut a: Auditor, labels: Vec<Words>, plot: scene.Rect) {
     for w in labels { if w.at.grow(-0.6).overlaps(plot) { a.add(.Clear, "\"${w.text}\" is inside the plot") } }
+}
+
+fn check_lost(mut a: Auditor, by: Promise, lost: u64, notes: Vec<str>) {
+    check_count(mut a, by, lost, " of the values has no place on the x axis, so it is left out.", " of the values have no place on the x axis, so they are left out.", notes)
 }
 
 fn check_lines(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
@@ -149,7 +154,7 @@ fn check_lines(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
         let n = want[s].len() - 1
         want[s][n].push((places[v.category], axis.y_of(v.value)))
     }
-    if lost > 0 && !noted(notes, "$lost of the values") { a.add(.Lines, "$lost values have no place, with no note") }
+    check_lost(mut a, .Lines, lost, notes)
 
     let drawn: u64 = 0
     for s in 0..want.len() {
@@ -163,10 +168,7 @@ fn check_lines(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
     }
     if seen.lines.len() != drawn { a.add(.Lines, "$drawn series but ${seen.lines.len()} lines") }
     for l in seen.lines { for part in l.parts { for (x, y) in part { if !plot.grow(SLACK).contains(x, y) { a.add(.Lines, "the line ${l.name} leaves the plot"); return } } } }
-    let covered: u64 = 0
-    for i in 0..seen.lines.len() { for j in i + 1..seen.lines.len() { if covers(seen.lines[j], seen.lines[i]) { covered += 1; break } } }
-    let said = for n in notes { if n.starts_with("$covered line") { break true } } else { false }
-    if covered > 0 && !said { a.add(.Lines, "$covered lines are covered by others, with no note") }
+    check_hidden(mut a, seen.lines, notes)
 }
 
 /// Dots are drawn after the path, so parts are put in order first.
@@ -176,7 +178,7 @@ priv fn in_order(l: Trace) -> Vec<Vec<(f64, f64)>> {
     parts
 }
 
-priv fn compare_line(mut a: Auditor, name: str, want: Vec<Vec<(Option<f64>, f64)>>, l: Trace) {
+fn compare_line(mut a: Auditor, name: str, want: Vec<Vec<(Option<f64>, f64)>>, l: Trace) {
     let got = in_order(l)
     if got.len() != want.len() { a.add(.Lines, "the line \"$name\" has ${got.len()} parts, not ${want.len()}"); return }
     let last = std.f64.NEG_INFINITY
@@ -190,15 +192,4 @@ priv fn compare_line(mut a: Auditor, name: str, want: Vec<Vec<(Option<f64>, f64)
             last = x
         }
     }
-}
-
-/// Whether nothing of `under` can be seen, as `over` is never half a pixel away from it.
-priv fn covers(over: Trace, under: Trace) -> bool {
-    if over.parts.len() != under.parts.len() { return false }
-    let (p, q) = (in_order(over), in_order(under))
-    for i in 0..p.len() {
-        if p[i].len() != q[i].len() { return false }
-        for k in 0..p[i].len() { if p[i][k].0 != q[i][k].0 || std.f64.abs(p[i][k].1 - q[i][k].1) > 0.5 { return false } }
-    }
-    true
 }

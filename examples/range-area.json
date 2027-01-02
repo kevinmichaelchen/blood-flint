@@ -1,0 +1,176 @@
+{
+ "data": {
+  "values": [
+   {
+    "Month": "2026-01-15",
+    "City": "Seattle",
+    "Low": -0.5,
+    "High": 10.5
+   },
+   {
+    "Month": "2026-02-15",
+    "City": "Seattle",
+    "Low": 0.6,
+    "High": 11.6
+   },
+   {
+    "Month": "2026-03-15",
+    "City": "Seattle",
+    "Low": 3.5,
+    "High": 14.5
+   },
+   {
+    "Month": "2026-04-15",
+    "City": "Seattle",
+    "Low": 7.5,
+    "High": 18.5
+   },
+   {
+    "Month": "2026-05-15",
+    "City": "Seattle",
+    "Low": 11.5,
+    "High": 22.5
+   },
+   {
+    "Month": "2026-06-15",
+    "City": "Seattle",
+    "Low": 14.4,
+    "High": 25.4
+   },
+   {
+    "Month": "2026-07-15",
+    "City": "Seattle",
+    "Low": 15.5,
+    "High": 26.5
+   },
+   {
+    "Month": "2026-08-15",
+    "City": "Seattle",
+    "Low": 14.4,
+    "High": 25.4
+   },
+   {
+    "Month": "2026-09-15",
+    "City": "Seattle",
+    "Low": 11.5,
+    "High": 22.5
+   },
+   {
+    "Month": "2026-10-15",
+    "City": "Seattle",
+    "Low": 7.5,
+    "High": 18.5
+   },
+   {
+    "Month": "2026-11-15",
+    "City": "Seattle",
+    "Low": 3.5,
+    "High": 14.5
+   },
+   {
+    "Month": "2026-12-15",
+    "City": "Seattle",
+    "Low": 0.6,
+    "High": 11.6
+   },
+   {
+    "Month": "2026-01-15",
+    "City": "Phoenix",
+    "Low": 7.5,
+    "High": 18.5
+   },
+   {
+    "Month": "2026-02-15",
+    "City": "Phoenix",
+    "Low": 9.0,
+    "High": 20.0
+   },
+   {
+    "Month": "2026-03-15",
+    "City": "Phoenix",
+    "Low": 13.0,
+    "High": 24.0
+   },
+   {
+    "Month": "2026-04-15",
+    "City": "Phoenix",
+    "Low": 18.5,
+    "High": 29.5
+   },
+   {
+    "Month": "2026-05-15",
+    "City": "Phoenix",
+    "Low": 24.0,
+    "High": 35.0
+   },
+   {
+    "Month": "2026-06-15",
+    "City": "Phoenix",
+    "Low": 28.0,
+    "High": 39.0
+   },
+   {
+    "Month": "2026-07-15",
+    "City": "Phoenix",
+    "Low": 29.5,
+    "High": 40.5
+   },
+   {
+    "Month": "2026-08-15",
+    "City": "Phoenix",
+    "Low": 28.0,
+    "High": 39.0
+   },
+   {
+    "Month": "2026-09-15",
+    "City": "Phoenix",
+    "Low": 24.0,
+    "High": 35.0
+   },
+   {
+    "Month": "2026-10-15",
+    "City": "Phoenix",
+    "Low": 18.5,
+    "High": 29.5
+   },
+   {
+    "Month": "2026-11-15",
+    "City": "Phoenix",
+    "Low": 13.0,
+    "High": 24.0
+   },
+   {
+    "Month": "2026-12-15",
+    "City": "Phoenix",
+    "Low": 9.0,
+    "High": 20.0
+   }
+  ]
+ },
+ "semantic_types": {
+  "Month": "Date",
+  "City": "Category",
+  "Low": "Quantity",
+  "High": "Quantity"
+ },
+ "field_display_names": {
+  "Month": "Month",
+  "City": "City",
+  "Low": "Low \u00b0C",
+  "High": "High \u00b0C"
+ },
+ "chart_spec": {
+  "chartType": "Range Area Chart",
+  "title": "Average monthly temperature range",
+  "encodings": {
+   "x": "Month",
+   "y": "Low",
+   "y2": "High",
+   "color": "City"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 320
+  }
+ }
+}

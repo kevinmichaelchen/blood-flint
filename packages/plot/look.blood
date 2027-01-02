@@ -71,15 +71,29 @@ priv fn used(y: scale.Linear, low: f64, high: f64) -> f64 {
     if y.ticks.len() < 2 { 1.0 } else { (high - low) / (y.high - y.low) }
 }
 
+/// An axis with no more than `n` steps, or for `h` px if it has no ticks.
+priv fn axis_for(r: Request, n: u64, h: f64) -> scale.Linear {
+    match r.runs { .Up => scale.linear(r.low, r.high, n, r.whole), .Down => scale.standings(r.low, r.high, n, r.whole), .Middle => scale.centred(std.f64.max(-r.low, r.high), h, r.whole) }
+}
+
+/// How many times the smallest step between two ticks fits into the axis.
+priv fn steps_in(r: Request, y: scale.Linear) -> f64 {
+    if r.runs != .Down || y.ticks.len() < 3 { return (y.ticks.len() - 1).to_f64() }
+    let least = y.high - y.low
+    for i in 1..y.ticks.len() { least = std.f64.min(least, y.ticks[i] - y.ticks[i - 1]) }
+    (y.high - y.low) / least
+}
+
 /// The ticks that suit a plot of height `h` best, from all the steps that leave room for the labels.
 priv fn best_ticks(r: Request, k: Look, h: f64) -> (scale.Linear, f64) {
     let want = goal(r) * DATA_SHARE
-    let best = scale.linear(r.low, r.high, 1, r.whole)
+    let best = axis_for(r, 1, h)
+    if r.runs == .Middle { return (best, squashed(h * used(best, r.low, r.high), want)) }
     let least = std.f64.INFINITY
     for n in 1..=std.num.clamp(std.f64.max(h / (k.line() + 8.0), 2.0).to_u64(), 2, 12) {
-        let y = scale.linear(r.low, r.high, n, r.whole)
+        let y = axis_for(r, n, h)
         let gaps = y.ticks.len() - 1
-        if gaps > 0 && h / gaps.to_f64() < k.line() + 1.0 { continue }
+        if gaps > 0 && h / steps_in(r, y) < k.line() + 1.0 { continue }
         let share = used(y, r.low, r.high)
         // Fewer than four steps make values hard to read off. An empty part of the axis is a
         // little wasteful even in a large plot.

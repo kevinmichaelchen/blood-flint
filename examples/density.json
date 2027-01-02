@@ -1,0 +1,506 @@
+{
+ "data": {
+  "values": [
+   {
+    "score": 68.0,
+    "batch": "Morning"
+   },
+   {
+    "score": 78.4,
+    "batch": "Morning"
+   },
+   {
+    "score": 40.3,
+    "batch": "Morning"
+   },
+   {
+    "score": 63.2,
+    "batch": "Morning"
+   },
+   {
+    "score": 56.8,
+    "batch": "Morning"
+   },
+   {
+    "score": 42.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 82.1,
+    "batch": "Morning"
+   },
+   {
+    "score": 61.1,
+    "batch": "Morning"
+   },
+   {
+    "score": 57.0,
+    "batch": "Morning"
+   },
+   {
+    "score": 75.4,
+    "batch": "Morning"
+   },
+   {
+    "score": 37.5,
+    "batch": "Morning"
+   },
+   {
+    "score": 55.9,
+    "batch": "Morning"
+   },
+   {
+    "score": 69.7,
+    "batch": "Morning"
+   },
+   {
+    "score": 47.2,
+    "batch": "Morning"
+   },
+   {
+    "score": 80.7,
+    "batch": "Morning"
+   },
+   {
+    "score": 65.8,
+    "batch": "Morning"
+   },
+   {
+    "score": 43.8,
+    "batch": "Morning"
+   },
+   {
+    "score": 70.4,
+    "batch": "Morning"
+   },
+   {
+    "score": 43.4,
+    "batch": "Morning"
+   },
+   {
+    "score": 53.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 81.5,
+    "batch": "Morning"
+   },
+   {
+    "score": 51.4,
+    "batch": "Morning"
+   },
+   {
+    "score": 70.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 66.5,
+    "batch": "Morning"
+   },
+   {
+    "score": 35.0,
+    "batch": "Morning"
+   },
+   {
+    "score": 67.7,
+    "batch": "Morning"
+   },
+   {
+    "score": 56.7,
+    "batch": "Morning"
+   },
+   {
+    "score": 53.4,
+    "batch": "Morning"
+   },
+   {
+    "score": 86.0,
+    "batch": "Morning"
+   },
+   {
+    "score": 52.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 55.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 67.3,
+    "batch": "Morning"
+   },
+   {
+    "score": 35.5,
+    "batch": "Morning"
+   },
+   {
+    "score": 67.5,
+    "batch": "Morning"
+   },
+   {
+    "score": 71.5,
+    "batch": "Morning"
+   },
+   {
+    "score": 51.3,
+    "batch": "Morning"
+   },
+   {
+    "score": 80.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 52.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 42.9,
+    "batch": "Morning"
+   },
+   {
+    "score": 70.9,
+    "batch": "Morning"
+   },
+   {
+    "score": 44.9,
+    "batch": "Morning"
+   },
+   {
+    "score": 66.5,
+    "batch": "Morning"
+   },
+   {
+    "score": 80.7,
+    "batch": "Morning"
+   },
+   {
+    "score": 46.3,
+    "batch": "Morning"
+   },
+   {
+    "score": 68.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 55.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 37.9,
+    "batch": "Morning"
+   },
+   {
+    "score": 76.4,
+    "batch": "Morning"
+   },
+   {
+    "score": 57.9,
+    "batch": "Morning"
+   },
+   {
+    "score": 61.0,
+    "batch": "Morning"
+   },
+   {
+    "score": 81.2,
+    "batch": "Morning"
+   },
+   {
+    "score": 41.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 56.3,
+    "batch": "Morning"
+   },
+   {
+    "score": 63.8,
+    "batch": "Morning"
+   },
+   {
+    "score": 41.3,
+    "batch": "Morning"
+   },
+   {
+    "score": 79.1,
+    "batch": "Morning"
+   },
+   {
+    "score": 68.0,
+    "batch": "Morning"
+   },
+   {
+    "score": 50.6,
+    "batch": "Morning"
+   },
+   {
+    "score": 75.0,
+    "batch": "Morning"
+   },
+   {
+    "score": 42.0,
+    "batch": "Morning"
+   },
+   {
+    "score": 90.0,
+    "batch": "Evening"
+   },
+   {
+    "score": 103.4,
+    "batch": "Evening"
+   },
+   {
+    "score": 58.3,
+    "batch": "Evening"
+   },
+   {
+    "score": 87.5,
+    "batch": "Evening"
+   },
+   {
+    "score": 79.7,
+    "batch": "Evening"
+   },
+   {
+    "score": 61.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 107.8,
+    "batch": "Evening"
+   },
+   {
+    "score": 81.6,
+    "batch": "Evening"
+   },
+   {
+    "score": 77.3,
+    "batch": "Evening"
+   },
+   {
+    "score": 101.2,
+    "batch": "Evening"
+   },
+   {
+    "score": 56.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 78.5,
+    "batch": "Evening"
+   },
+   {
+    "score": 94.2,
+    "batch": "Evening"
+   },
+   {
+    "score": 65.2,
+    "batch": "Evening"
+   },
+   {
+    "score": 105.5,
+    "batch": "Evening"
+   },
+   {
+    "score": 88.0,
+    "batch": "Evening"
+   },
+   {
+    "score": 62.7,
+    "batch": "Evening"
+   },
+   {
+    "score": 96.3,
+    "batch": "Evening"
+   },
+   {
+    "score": 63.3,
+    "batch": "Evening"
+   },
+   {
+    "score": 74.4,
+    "batch": "Evening"
+   },
+   {
+    "score": 107.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 69.7,
+    "batch": "Evening"
+   },
+   {
+    "score": 93.9,
+    "batch": "Evening"
+   },
+   {
+    "score": 90.5,
+    "batch": "Evening"
+   },
+   {
+    "score": 53.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 92.9,
+    "batch": "Evening"
+   },
+   {
+    "score": 78.3,
+    "batch": "Evening"
+   },
+   {
+    "score": 72.7,
+    "batch": "Evening"
+   },
+   {
+    "score": 112.0,
+    "batch": "Evening"
+   },
+   {
+    "score": 71.9,
+    "batch": "Evening"
+   },
+   {
+    "score": 77.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 92.5,
+    "batch": "Evening"
+   },
+   {
+    "score": 53.6,
+    "batch": "Evening"
+   },
+   {
+    "score": 91.4,
+    "batch": "Evening"
+   },
+   {
+    "score": 94.8,
+    "batch": "Evening"
+   },
+   {
+    "score": 69.6,
+    "batch": "Evening"
+   },
+   {
+    "score": 106.2,
+    "batch": "Evening"
+   },
+   {
+    "score": 73.5,
+    "batch": "Evening"
+   },
+   {
+    "score": 62.7,
+    "batch": "Evening"
+   },
+   {
+    "score": 96.9,
+    "batch": "Evening"
+   },
+   {
+    "score": 63.8,
+    "batch": "Evening"
+   },
+   {
+    "score": 88.7,
+    "batch": "Evening"
+   },
+   {
+    "score": 105.6,
+    "batch": "Evening"
+   },
+   {
+    "score": 64.4,
+    "batch": "Evening"
+   },
+   {
+    "score": 93.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 78.2,
+    "batch": "Evening"
+   },
+   {
+    "score": 56.5,
+    "batch": "Evening"
+   },
+   {
+    "score": 102.2,
+    "batch": "Evening"
+   },
+   {
+    "score": 78.2,
+    "batch": "Evening"
+   },
+   {
+    "score": 81.4,
+    "batch": "Evening"
+   },
+   {
+    "score": 107.0,
+    "batch": "Evening"
+   },
+   {
+    "score": 60.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 79.2,
+    "batch": "Evening"
+   },
+   {
+    "score": 88.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 59.4,
+    "batch": "Evening"
+   },
+   {
+    "score": 104.1,
+    "batch": "Evening"
+   },
+   {
+    "score": 90.0,
+    "batch": "Evening"
+   },
+   {
+    "score": 69.6,
+    "batch": "Evening"
+   },
+   {
+    "score": 101.0,
+    "batch": "Evening"
+   },
+   {
+    "score": 61.7,
+    "batch": "Evening"
+   }
+  ]
+ },
+ "semantic_types": {
+  "score": "Quantity",
+  "batch": "Category"
+ },
+ "field_display_names": {
+  "score": "Score",
+  "batch": "Batch"
+ },
+ "chart_spec": {
+  "chartType": "Density Plot",
+  "title": "Score distributions by batch",
+  "encodings": {
+   "x": "score",
+   "color": "batch"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 320
+  }
+ }
+}

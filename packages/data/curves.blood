@@ -1,0 +1,222 @@
+/// The tables of the curve charts: range areas, ECDF plots, density plots, streamgraphs and bump charts.
+namespace data
+
+/// Each row with both ends is a band, which holds its upper end as the value and its lower end as the start.
+pub fn range(c: spec.Chart) -> Table fails { spec.Error } {
+    let .Some(y2) = c.other else { fail .Invalid { message: "A Range Area Chart needs the channel y2." } }
+    for (kind, channel) in [(c.y.kind, "y"), (y2.kind, "y2")] {
+        if kind is .Some(.Name) | .Some(.Date) { fail .Unsupported { names: ["a category or date on $channel (chart_spec.encodings.$channel must be a measure)"] } }
+    }
+    let (at, categories) = number_categories(c.x)?
+    let (of, series) = number_series(c)
+    let width = std.num.max(series.len(), 1)
+    let found: Vec<(u64, f64, f64)> = []
+    let holes: Vec<u64> = []
+    let swapped: u64 = 0
+    for i in 0..c.rows {
+        for (cell, field) in [(c.y.cells[i].clone(), c.y.field.clone()), (y2.cells[i].clone(), y2.field.clone())] {
+            if cell is .Text(_) | .Flag(_) { fail .Invalid { message: "Row ${i + 1}: $field is not a number." } }
+        }
+        let code = at[i] * width + of[i]
+        if c.y.cells[i] is .Number(a) && y2.cells[i] is .Number(b) {
+            if a > b { swapped += 1 }
+            found.push((code, std.f64.min(a, b) + 0.0, std.f64.max(a, b) + 0.0))
+        } else { holes.push(code) }
+    }
+    found.sort_by { (a: (u64, f64, f64), b: (u64, f64, f64)) -> Ordering => a.0.cmp(b.0) }
+
+    let t = Table { categories, series, values: [], gaps: [], notes: [] }
+    let codes: Vec<u64> = []
+    let (repeated, rows): (u64, u64) = (0, 0)
+    for (code, low, high) in found {
+        let n = codes.len()
+        if n > 0 && codes[n - 1] == code {
+            t.starts[n - 1] = std.f64.min(t.starts[n - 1], low)
+            t.values[n - 1].value = std.f64.max(t.values[n - 1].value, high)
+            rows += 1
+            if rows == 2 { repeated += 1 }
+            continue
+        }
+        rows = 1
+        codes.push(code)
+        t.starts.push(low)
+        t.values.push(Value { category: code / width, series: code % width, value: high })
+    }
+    let empty = holes.len()
+    t.gaps = gaps_of(mut holes, codes, width)
+    if swapped > 0 { t.notes.push("${rows_are(swapped)} had the low above the high, so the two were swapped.") }
+    if repeated > 0 { t.notes.push("$repeated of the bands ${if repeated == 1 { "covers" } else { "cover" }} several rows with the same category and series, from the lowest value to the highest.") }
+    if empty > 0 { t.notes.push("${rows_are(empty)} without both ends ${if empty == 1 { "is" } else { "are" }} left out.") }
+    t
+}
+
+/// Each different number that a series has, and how many rows have it. By series, and then from small to large.
+@derive(Copy)
+priv struct Repeat { series: u64, value: f64, rows: u64 }
+
+/// Sorts the numbers of a chart that only has x. Gives the names of the series and the note on rows left out as well.
+priv fn repeats(c: spec.Chart, what: str) -> (Vec<Repeat>, Vec<str>, Vec<str>) fails { spec.Error } {
+    if c.x.kind is .Some(.Name) | .Some(.Date) { fail .Unsupported { names: ["$what of names or dates (chart_spec.encodings.x must be a measure)"] } }
+    let (at, labels) = number_numbers(c.x.cells, c.x.field)?
+    let (of, series) = number_series(c)
+    let codes: Vec<(u64, u64)> = []
+    for i in 0..c.rows { if at[i] < labels.placed() { codes.push((of[i], at[i])) } }
+    codes.sort_by { (a: (u64, u64), b: (u64, u64)) -> Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
+    let out: Vec<Repeat> = []
+    for i in 0..codes.len() {
+        if i > 0 && codes[i] == codes[i - 1] { let n = out.len() - 1; out[n].rows += 1 }
+        else { out.push(Repeat { series: codes[i].0, value: labels.position(codes[i].1), rows: 1 }) }
+    }
+    let notes: Vec<str> = []
+    note_left_out(mut notes, c.rows - codes.len(), c.x.field)
+    (out, series, notes)
+}
+
+/// Where the numbers of the series that `all[from]` belongs to end, and how many rows they have.
+priv fn end_of(all: Vec<Repeat>, from: u64) -> (u64, u64) {
+    let (end, rows) = (from, 0u64)
+    while end < all.len() && all[end].series == all[from].series { rows += all[end].rows; end += 1 }
+    (end, rows)
+}
+
+/// A table from points that each have a place along x, a series and a value.
+priv fn table_along(mut points: Vec<(f64, u64, f64)>, series: Vec<str>, notes: Vec<str>) -> Table {
+    points.sort_by { (a: (f64, u64, f64), b: (f64, u64, f64)) -> Ordering => if a.0 != b.0 { by_size(a.0, b.0) } else { a.1.cmp(b.1) } }
+    let places: Vec<f64> = []
+    let values: Vec<Value> = []
+    for (x, s, v) in points {
+        if places.is_empty() || places[places.len() - 1] != x { places.push(x) }
+        values.push(Value { category: places.len() - 1, series: s, value: v })
+    }
+    Table { categories: .Numbers { values: places, missing: false }, series: series.clone(), values, gaps: [], notes: notes.clone() }
+}
+
+/// For each different number of a series, the share of its rows that are no larger.
+pub fn ecdf(c: spec.Chart) -> Table fails { spec.Error } {
+    let (all, series, notes) = repeats(c, "an ECDF Plot")?
+    let points: Vec<(f64, u64, f64)> = []
+    let i: u64 = 0
+    while i < all.len() {
+        let (end, rows) = end_of(all, i)
+        let below: u64 = 0
+        for k in i..end {
+            below += all[k].rows
+            points.push((all[k].value, all[k].series, below.to_f64() / rows.to_f64()))
+        }
+        i = end
+    }
+    table_along(mut points, series, notes)
+}
+
+/// Points of a curve in the width of one bandwidth. With so many, straight lines between them look like a curve.
+priv const PER_BANDWIDTH: f64 = 4.0
+/// How far a curve goes past its data, in bandwidths. There is next to nothing beyond.
+priv const PAST: f64 = 3.0
+priv const MAX_POINTS: u64 = 100_000
+/// Each point of a curve looks at every different number of its series.
+priv const MAX_WORK: u64 = 3_000_000
+/// Values closer than this share of their size are as good as equal.
+priv const SAME: f64 = 1.0e-9
+
+pub struct Estimate {
+    pub table: Table
+    /// One for each series that has values.
+    pub bandwidths: Vec<f64> = []
+    /// Whether any series has values that are all the same, which say nothing about how wide to make its curve.
+    pub guessed: bool = false
+}
+
+/// Silverman's rule of thumb: 1.06 times the smaller of the standard deviation and the quartile range over 1.34, over
+/// the fifth root of the number of rows. None if the values are all the same.
+priv fn silverman(part: [Repeat], rows: u64) -> Option<f64> {
+    let (first, last) = (part[0].value, part[part.len() - 1].value)
+    let size = std.f64.max(std.f64.abs(first), std.f64.abs(last))
+    if last - first <= SAME * size { return .None }
+    // Counted from the first value and as shares of the whole, as the square of a large number may be past any number.
+    let span = last - first
+    let n = rows.to_f64()
+    let (mean, square) = (0.0f64, 0.0f64)
+    for p in part { mean += (p.value - first) / span * (p.rows.to_f64() / n) }
+    for p in part { let d = (p.value - first) / span - mean; square += d * d * (p.rows.to_f64() / n) }
+    let spread = std.f64.sqrt(square) * span
+    // The quarters of the rows, counted from 0.
+    let (low, high) = ((rows - 1) / 4, (rows - 1) * 3 / 4)
+    let (q1, q3, seen) = (last, last, 0u64)
+    for p in part {
+        if seen <= low && low < seen + p.rows { q1 = p.value }
+        if seen <= high && high < seen + p.rows { q3 = p.value }
+        seen += p.rows
+    }
+    let middle = (q3 - q1) / 1.34
+    .Some(1.06 * (if middle > SAME * size { std.f64.min(spread, middle) } else { spread }) * std.f64.pow(n, -0.2))
+}
+
+/// A smooth curve for each series: the sum of one bell for each row, as wide as the bandwidth, scaled to an area of 1.
+pub fn density(c: spec.Chart) -> Estimate fails { spec.Error } {
+    let (all, series, notes) = repeats(c, "a Density Plot")?
+    let out = Estimate { table: Table { categories: .Numbers { values: [], missing: false }, series: [], values: [], gaps: [], notes: [] } }
+    let points: Vec<(f64, u64, f64)> = []
+    let (i, work): (u64, u64) = (0, 0)
+    while i < all.len() {
+        let (end, rows) = end_of(all, i)
+        let (first, last) = (all[i].value, all[end - 1].value)
+        let width = if silverman(all[i..end], rows) is .Some(w) { w } else {
+            out.guessed = true
+            let size = std.f64.max(std.f64.abs(first), std.f64.abs(last))
+            1.06 * (if size > 0.0 { size / 10.0 } else { 1.0 }) * std.f64.pow(rows.to_f64(), -0.2)
+        }
+        let (from, to) = (first - PAST * width, last + PAST * width)
+        let steps = std.f64.ceil((to - from) / width * PER_BANDWIDTH - 1.0e-9)
+        if points.len().to_f64() + steps >= MAX_POINTS.to_f64() { fail .Limit { what: "points of density curves${if steps >= MAX_POINTS.to_f64() { ", as the values are far apart for how close most of them are" } else { "" }}", max: MAX_POINTS } }
+        let n = steps.to_u64()
+        work += (n + 1) * (end - i)
+        if work > MAX_WORK { fail .Limit { what: "steps to work out the density curves", max: MAX_WORK } }
+        let curve: Vec<(f64, f64)> = []
+        let area = 0.0
+        for k in 0..=n {
+            let x = if k == n { to } else { from + (to - from) * (k.to_f64() / steps) }
+            let sum = 0.0
+            for p in all[i..end] { let z = (x - p.value) / width; sum += p.rows.to_f64() * std.f64.exp(-0.5 * z * z) }
+            curve.push((x, sum))
+            // The ends count half, as in a row of trapezia.
+            area += if k == 0 || k == n { sum / 2.0 } else { sum }
+        }
+        let scale = 1.0 / area / ((to - from) / steps)
+        for (x, sum) in curve { points.push((x, all[i].series, sum * scale)) }
+        out.bandwidths.push(width)
+        i = end
+    }
+    out.table = table_along(mut points, series, notes)
+    out
+}
+
+/// The sizes of a streamgraph, which has no side for values below zero.
+pub fn stream(c: spec.Chart) -> Table fails { spec.Error } {
+    let t = group(c)?
+    if c.y.aggregate != .Some(.Count) { for cell in c.y.cells { if cell is .Number(n) && n < 0.0 { fail .Unsupported { names: ["negative values in a Streamgraph (${c.y.field})"] } } } }
+    t
+}
+
+/// Whether the values are sizes and not standings. A rank says which comes first, and a score only leads to it.
+priv fn is_ranked(c: spec.Chart) -> bool { c.y.semantic == "Score" || c.y.semantic == "Level" }
+
+/// The standings of a bump chart, as given or worked out. Equal values share a rank, and the next one is skipped.
+pub fn bump(c: spec.Chart) -> Table fails { spec.Error } {
+    let t = group(c)?
+    if !is_ranked(c) { return t }
+    let i: u64 = 0
+    while i < t.values.len() {
+        let order: Vec<(f64, u64)> = []
+        let end = i
+        while end < t.values.len() && t.values[end].category == t.values[i].category { order.push((t.values[end].value, end)); end += 1 }
+        order.sort_by { (a: (f64, u64), b: (f64, u64)) -> Ordering => by_size(b.0, a.0) }
+        let rank: u64 = 0
+        for k in 0..order.len() {
+            if k == 0 || order[k].0 != order[k - 1].0 { rank = k + 1 }
+            t.values[order[k].1].value = rank.to_f64()
+        }
+        i = end
+    }
+    t.notes.push("Ranks are worked out from the values, with the largest first.")
+    t
+}

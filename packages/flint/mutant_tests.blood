@@ -1,7 +1,7 @@
 /// Breaks good drawings on purpose. A check that misses one of these proves nothing.
 namespace flint
 
-priv enum Edit { Shift(f64, f64), Taller(f64), Wider(f64), Paint(u32), Say(str), Small, Hide, Drop, Join }
+priv enum Edit { Shift(f64, f64), Taller(f64), Wider(f64), Paint(u32), Say(str), Small, Hide, Bare, Stroke(f64), Size(f64), Drop, Join }
 
 /// Changes the `nth` group of a class, with everything in it.
 priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
@@ -25,13 +25,14 @@ priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
             }
             .Shape(shape) => {
                 if inside && how is .Drop { continue }
-                let fill = if inside && how is .Hide { scene.Paint.None } else if inside && how is .Paint(n) && shape.fill != .None { scene.Paint.Series(n) } else { shape.fill }
-                let stroke = if inside && how is .Paint(n) && shape.stroke != .None { scene.Paint.Series(n) } else { shape.stroke }
+                let fill = if inside && how is .Hide | .Bare { scene.Paint.None } else if inside && how is .Paint(n) && shape.fill != .None { scene.Paint.Series(n) } else { shape.fill }
+                let width = if inside && how is .Stroke(w) { w } else { shape.width }
+                let stroke = if inside && how is .Bare { scene.Paint.None } else if inside && how is .Paint(n) && shape.stroke != .None { scene.Paint.Series(n) } else { shape.stroke }
                 let (dx, dy) = if inside && how is .Shift(dx, dy) { (dx, dy) } else { (0.0f64, 0.0f64) }
                 match shape.geom {
-                    .Box { rect, radius } => s.shape(scene.Shape { geom: .Box { rect: if inside { moved(rect, how) } else { rect }, radius }, fill, stroke }),
-                    .Path { segs } => s.shape(scene.Shape { geom: .Path { segs: shifted(segs, dx, dy, inside && how is .Join) }, fill, stroke, width: shape.width }),
-                    .Ellipse { cx, cy, rx, ry } => s.shape(scene.Shape { geom: .Ellipse { cx: cx + dx, cy: cy + dy, rx, ry }, fill, stroke }),
+                    .Box { rect, radius } => s.shape(scene.Shape { geom: .Box { rect: if inside { moved(rect, how) } else { rect }, radius }, fill, stroke, width }),
+                    .Path { segs } => s.shape(scene.Shape { geom: .Path { segs: shifted(segs, dx, dy, inside && how is .Join) }, fill, stroke, width }),
+                    .Ellipse { cx, cy, rx, ry } => s.shape(scene.Shape { geom: .Ellipse { cx: cx + dx, cy: cy + dy, rx: if inside && how is .Size(r) { r } else { rx }, ry: if inside && how is .Size(r) { r } else { ry } }, fill, stroke, width }),
                 }
             }
             .Text(t) => {
@@ -53,7 +54,7 @@ priv fn shifted(segs: Vec<scene.Seg>, dx: f64, dy: f64, join: bool) -> Vec<scene
         match s {
             .Move { x, y } => out.push(if join && !out.is_empty() { .Line { x: x + dx, y: y + dy } } else { .Move { x: x + dx, y: y + dy } }),
             .Line { x, y } => out.push(.Line { x: x + dx, y: y + dy }),
-            _ => {}
+            other => out.push(other)
         }
     }
     out

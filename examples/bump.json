@@ -1,0 +1,179 @@
+{
+ "data": {
+  "values": [
+   {
+    "year": "2019-01-01",
+    "team": "Alpha",
+    "score": 82
+   },
+   {
+    "year": "2019-01-01",
+    "team": "Bravo",
+    "score": 70
+   },
+   {
+    "year": "2019-01-01",
+    "team": "Charlie",
+    "score": 88
+   },
+   {
+    "year": "2019-01-01",
+    "team": "Delta",
+    "score": 60
+   },
+   {
+    "year": "2019-01-01",
+    "team": "Echo",
+    "score": 74
+   },
+   {
+    "year": "2020-01-01",
+    "team": "Alpha",
+    "score": 80
+   },
+   {
+    "year": "2020-01-01",
+    "team": "Bravo",
+    "score": 74
+   },
+   {
+    "year": "2020-01-01",
+    "team": "Charlie",
+    "score": 86
+   },
+   {
+    "year": "2020-01-01",
+    "team": "Delta",
+    "score": 66
+   },
+   {
+    "year": "2020-01-01",
+    "team": "Echo",
+    "score": 69
+   },
+   {
+    "year": "2021-01-01",
+    "team": "Alpha",
+    "score": 84
+   },
+   {
+    "year": "2021-01-01",
+    "team": "Bravo",
+    "score": 71
+   },
+   {
+    "year": "2021-01-01",
+    "team": "Charlie",
+    "score": 79
+   },
+   {
+    "year": "2021-01-01",
+    "team": "Delta",
+    "score": 72
+   },
+   {
+    "year": "2021-01-01",
+    "team": "Echo",
+    "score": 65
+   },
+   {
+    "year": "2022-01-01",
+    "team": "Alpha",
+    "score": 88
+   },
+   {
+    "year": "2022-01-01",
+    "team": "Bravo",
+    "score": 76
+   },
+   {
+    "year": "2022-01-01",
+    "team": "Charlie",
+    "score": 74
+   },
+   {
+    "year": "2022-01-01",
+    "team": "Delta",
+    "score": 70
+   },
+   {
+    "year": "2022-01-01",
+    "team": "Echo",
+    "score": 64
+   },
+   {
+    "year": "2023-01-01",
+    "team": "Alpha",
+    "score": 86
+   },
+   {
+    "year": "2023-01-01",
+    "team": "Bravo",
+    "score": 79
+   },
+   {
+    "year": "2023-01-01",
+    "team": "Charlie",
+    "score": 78
+   },
+   {
+    "year": "2023-01-01",
+    "team": "Delta",
+    "score": 68
+   },
+   {
+    "year": "2023-01-01",
+    "team": "Echo",
+    "score": 70
+   },
+   {
+    "year": "2024-01-01",
+    "team": "Alpha",
+    "score": 90
+   },
+   {
+    "year": "2024-01-01",
+    "team": "Bravo",
+    "score": 78
+   },
+   {
+    "year": "2024-01-01",
+    "team": "Charlie",
+    "score": 82
+   },
+   {
+    "year": "2024-01-01",
+    "team": "Delta",
+    "score": 73
+   },
+   {
+    "year": "2024-01-01",
+    "team": "Echo",
+    "score": 66
+   }
+  ]
+ },
+ "semantic_types": {
+  "year": "Year",
+  "team": "Category",
+  "score": "Score"
+ },
+ "field_display_names": {
+  "year": "Year",
+  "team": "Team",
+  "score": "Score"
+ },
+ "chart_spec": {
+  "chartType": "Bump Chart",
+  "title": "Team standings over five years",
+  "encodings": {
+   "x": "year",
+   "y": "score",
+   "color": "team"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 360
+  }
+ }
+}

@@ -3,9 +3,6 @@ namespace line
 
 /// Half the width of a dot. A value with no neighbour has no line, so it gets a dot.
 priv const DOT: f64 = 3.0
-/// Lines closer than this everywhere look like one.
-priv const SAME: f64 = 0.5
-
 /// A point of a line. `breaks` when nothing joins it to the one before.
 @derive(Copy)
 priv struct Point { category: u64, value: f64, breaks: bool, x: f64 = 0.0, y: f64 = 0.0 }
@@ -34,65 +31,81 @@ priv fn joined(line: Vec<Point>) -> u64 {
     n
 }
 
-/// Whether two lines look like one.
-priv fn alike(a: Vec<Point>, b: Vec<Point>) -> bool {
-    if a.len() != b.len() || a.is_empty() { return false }
-    for i in 0..a.len() { if a[i].category != b[i].category || a[i].breaks != b[i].breaks || std.f64.abs(a[i].y - b[i].y) > SAME { return false } }
-    true
+/// The corners of each unbroken part of a line.
+priv fn parts_of(line: Vec<Point>) -> Vec<Vec<(f64, f64)>> {
+    let out: Vec<Vec<(f64, f64)>> = []
+    for p in line {
+        if p.breaks { out.push([]) }
+        let n = out.len() - 1
+        out[n].push((p.x, p.y))
+    }
+    out
 }
 
-priv fn draw_line(mut s: scene.Scene, name: str, series: u64, line: Vec<Point>) {
+fn draw_line(mut s: scene.Scene, name: str, series: u64, line: Vec<Vec<(f64, f64)>>) {
     s.open(scene.Group { class: "line", id: name.clone() })
     let segs: Vec<scene.Seg> = []
-    let dots: Vec<Point> = []
-    for i in 0..line.len() {
-        let p = line[i]
-        if p.breaks && (i + 1 == line.len() || line[i + 1].breaks) { dots.push(p) }
-        else if p.breaks { segs.push(.Move { x: p.x, y: p.y }) }
-        else { segs.push(.Line { x: p.x, y: p.y }) }
-    }
+    for part in line { if part.len() > 1 { for i in 0..part.len() { let (x, y) = part[i]; segs.push(if i == 0 { .Move { x, y } } else { .Line { x, y } }) } } }
     let paint = scene.Paint.Series(series.to_u32())
     if !segs.is_empty() { s.shape(scene.Shape { geom: .Path { segs }, stroke: paint, width: 2.0 }) }
-    for p in dots { s.shape(scene.Shape { geom: .Ellipse { cx: p.x, cy: p.y, rx: DOT, ry: DOT }, fill: paint }) }
+    for part in line { if part.len() == 1 { s.shape(scene.Shape { geom: .Ellipse { cx: part[0].0, cy: part[0].1, rx: DOT, ry: DOT }, fill: paint }) } }
     s.close()
 }
 
+fn name_of(t: data.Table, series: u64) -> str { if t.series.is_empty() { "" } else { t.series[series].clone() } }
+
+/// The least and the largest value with a place along x, and how many there are.
+fn extent(t: data.Table) -> (f64, f64, u64) {
+    let (low, high, kept) = (0.0f64, 0.0f64, 0u64)
+    for v in t.values {
+        if v.category >= t.categories.placed() { continue }
+        low = if kept == 0 { v.value } else { std.f64.min(low, v.value) }
+        high = if kept == 0 { v.value } else { std.f64.max(high, v.value) }
+        kept += 1
+    }
+    (low, high, kept)
+}
+
+/// A bump chart is a line chart of standings, which run down from the first and have no zero to be read from.
 pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
-    let t = data.group(c)?
+    let bump = c.form == .Bump
+    let t = if bump { data.bump(c)? } else { data.group(c)? }
     plot.check_limits(t, "points", spec.MAX_ROWS)?
     let lines = points(t, t.categories.placed())
-    let (low, high) = (0.0f64, 0.0f64)
-    let kept: u64 = 0
-    for line in lines { for p in line { low = std.f64.min(low, p.value); high = std.f64.max(high, p.value); kept += 1 } }
-    let r = plot.request(c, t, "line-chart", low, high)
+    let (low, high, kept) = extent(t)
+    if !bump { low = std.f64.min(low, 0.0); high = std.f64.max(high, 0.0) }
+    let r = plot.request(c, t, if bump { "bump-chart" } else { "line-chart" }, low, high)
     r.spaced = true
+    if bump {
+        r.runs = .Down
+        r.whole = for v in t.values { if std.f64.floor(v.value) != v.value { break false } } else { true }
+        // A standing by itself needs another one to be read from, as it would have in a race.
+        if low == high && r.whole && low >= 1.0 { r.low = 1.0; r.high = std.f64.max(high, 2.0) }
+        else { let (from, to) = scale.range(low, high); r.low = from; r.high = to }
+    }
     let p = plot.frame(r, m)
-    plot.describe(mut p, "Line chart", t, low, high)
+    plot.describe(mut p, if bump { "Bump chart" } else { "Line chart" }, t, low, high)
     for line in mut lines { for q in mut line {
         q.x = p.x_at(t.categories, q.category)
         q.y = p.y_at(q.value)
     } }
 
-    plot.baseline(mut p)
+    if !bump { plot.baseline(mut p) }
     // Dots and short lines go on top, so that a long one cannot cover them.
     let order: Vec<u64> = []
-    for i in 0..lines.len() { order.push(i) }
+    for i in 0..lines.len() { if !lines[i].is_empty() { order.push(i) } }
     order.sort_by { (a: u64, b: u64) -> Ordering => joined(lines[b]).cmp(joined(lines[a])) }
+    let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
     p.scene.open(scene.Group { class: "lines" })
     for i in order {
-        if !lines[i].is_empty() { draw_line(mut p.scene, if t.series.is_empty() { "" } else { t.series[i].clone() }, i, lines[i]) }
+        drawn.push(parts_of(lines[i]))
+        draw_line(mut p.scene, name_of(t, i), i, drawn[drawn.len() - 1])
     }
     p.scene.close()
     if kept == 0 { plot.no_data(mut p, m) }
 
     let notes = plot.all_notes(t, p)
     plot.note_lost(mut notes, t.values.len() - kept)
-    let hidden: u64 = 0
-    for i in 0..order.len() {
-        for j in i + 1..order.len() {
-            if alike(lines[order[i]], lines[order[j]]) { hidden += 1; break }
-        }
-    }
-    if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "line lies" } else { "lines lie" }} under another all the way, and cannot be seen.") }
+    note_hidden(mut notes, drawn)
     (p.scene, notes)
 }

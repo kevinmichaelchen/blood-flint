@@ -1,0 +1,68 @@
+/// Checks that everything drawn can be seen.
+namespace audit
+
+priv fn is_series(p: scene.Paint) -> bool { p is .Series(_) }
+
+priv fn line_fault(shape: scene.Shape, paint: bool, width: bool) -> Option<str> {
+    if shape.fill != .None { .Some("is a line with a fill") } else if !paint { .Some("has the paint ${shape.stroke}") } else if !width { .Some("is ${shape.width} px wide") } else { .None }
+}
+
+priv fn fill_fault(shape: scene.Shape, paint: bool) -> Option<str> {
+    if shape.stroke != .None { .Some("has an edge") } else if !paint { .Some("has the paint ${shape.fill}") } else { .None }
+}
+
+/// What is wrong with a shape in a group of this class, or nothing. Each class has one way to be drawn.
+priv fn fault_in(class: str, shape: scene.Shape, drawing: scene.Rect, first: bool) -> Option<str> {
+    if shape.dash != .Solid || shape.flow != .Still { return .Some("has dashes") }
+    match shape.geom {
+        .Box { rect, .. } => match class {
+            "" => if !first || rect != drawing || shape.stroke != .None || shape.fill != .Background { .Some("is not the background") } else { .None },
+            "bar" | "legend" => fill_fault(shape, is_series(shape.fill)),
+            "goal" => fill_fault(shape, shape.fill == .Ink),
+            "zone" => fill_fault(shape, shape.fill is .Fixed(_)),
+            "area" => if rect.w != 2.0 { .Some("is ${rect.w} px wide") } else { fill_fault(shape, is_series(shape.fill)) },
+            "edge" => if rect.w != 2.0 { .Some("is ${rect.w} px wide") } else { line_fault(shape, is_series(shape.stroke), shape.width == 1.5) },
+            _ => .Some("does not belong there"),
+        },
+        .Path { segs } => match class {
+            "" | "scale-bar" => line_fault(shape, shape.stroke == .Ink, shape.width == 1.0),
+            "grid" => line_fault(shape, shape.stroke == .SurfaceAlt, shape.width == 1.0),
+            "x-tick" | "links" => line_fault(shape, shape.stroke == .Muted, shape.width == 1.0),
+            // The checks of the sticks say how thin they may be.
+            "stick" => line_fault(shape, is_series(shape.stroke), shape.width > 0.0 && shape.width <= 2.0),
+            "line" => line_fault(shape, is_series(shape.stroke), shape.width == 2.0),
+            "area" => if segs[segs.len() - 1] != .Close { .Some("is not closed") } else { fill_fault(shape, is_series(shape.fill)) },
+            "edge" => if segs[segs.len() - 1] != .Close { .Some("is not closed") } else { line_fault(shape, is_series(shape.stroke), shape.width == 1.5) },
+            _ => .Some("does not belong there"),
+        },
+        .Ellipse { rx, ry, .. } => match class {
+            "line" => if rx != 3.0 || ry != 3.0 { .Some("is a dot of $rx by $ry px") } else { fill_fault(shape, is_series(shape.fill)) },
+            "stick" => fill_fault(shape, is_series(shape.fill)),
+            // A thin edge in the colour of the page keeps them apart.
+            "points" => if !is_series(shape.fill) { .Some("has the paint ${shape.fill}") } else if shape.stroke == .None || (shape.stroke == .Background && shape.width == 0.5 && rx > 2.0) { .None } else { .Some("has the edge ${shape.stroke}") },
+            _ => .Some("does not belong there"),
+        },
+    }
+}
+
+/// Checks the paint and the thickness of every shape, and the paint of every text.
+fn check_paint(mut a: Auditor, s: scene.Scene) {
+    let open: Vec<str> = []
+    let first = true
+    let drawing = scene.Rect { x: 0.0, y: 0.0, w: s.width, h: s.height }
+    for item in s.items {
+        match item {
+            .Open(g) => open.push(g.class.clone()),
+            .Close => { let _ = open.pop() ?? "" }
+            .Text(t) => if t.paint != .Ink && t.paint != .Muted { a.add(.Paint, "the text \"${t.text}\" has the paint ${t.paint}") },
+            .Icon(_) => a.add(.Paint, "there is an icon, which no chart has"),
+            .Shape(shape) => {
+                let class = if open.is_empty() { "" } else { open[open.len() - 1].clone() }
+                if shape.geom is .Path { segs } && segs.len() < 2 { a.add(.Paint, "a path in \"$class\" draws nothing"); first = false; continue }
+                if first && !(class.is_empty() && shape.geom is .Box { .. }) { a.add(.Paint, "the drawing has no background") }
+                if fault_in(class, shape, drawing, first) is .Some(what) { a.add(.Paint, "a shape in \"$class\" $what") }
+                first = false
+            }
+        }
+    }
+}

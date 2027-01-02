@@ -1,0 +1,127 @@
+/// Finds lines that cannot be seen, from the corners that the SVG writes.
+namespace line
+
+// A line as drawn is a list of its unbroken parts, each with its corners from left to right. A part with one corner is a dot.
+
+/// How far, in px, a line may be from the one over it, in a straight line between them. Places have two decimals, so
+/// none is exactly this far away.
+priv const NEAR: f64 = 0.505
+
+/// A size as the SVG writes it.
+fn written(v: f64) -> f64 { std.f64.round(v * 100.0) / 100.0 }
+
+/// All the corners of a part that are at one place along x: the first, the last, and how far they reach.
+@derive(Copy)
+priv struct Stop { x: f64, first: f64, last: f64, low: f64, high: f64 }
+
+priv fn stops(part: Vec<(f64, f64)>) -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    for (x0, y0) in part {
+        let (x, y, n) = (written(x0), written(y0), out.len())
+        if n > 0 && out[n - 1].x == x { out[n - 1].last = y; out[n - 1].low = std.f64.min(out[n - 1].low, y); out[n - 1].high = std.f64.max(out[n - 1].high, y) }
+        else { out.push(Stop { x, first: y, last: y, low: y, high: y }) }
+    }
+    out
+}
+
+/// The line at `x`, which is at `from` or between there and `to`.
+priv fn Stop.towards(from: Stop, to: Stop, x: f64) -> Stop {
+    if x == from.x { return from }
+    if x == to.x { return to }
+    let y = from.last + (to.first - from.last) * ((x - from.x) / (to.x - from.x))
+    Stop { x, first: y, last: y, low: y, high: y }
+}
+
+/// Whether `over` runs along all of `under`, whichever corners each of them has on the way.
+priv fn runs_along(over: Vec<Stop>, under: Vec<Stop>) -> bool {
+    let (i, j): (u64, u64) = (0, 0)
+    while j + 1 < over.len() && over[j + 1].x <= under[0].x { j += 1 }
+    if over[j].x > under[0].x || over[over.len() - 1].x < under[under.len() - 1].x { return false }
+    let (a, b) = (under[0], if over[j].x == under[0].x { over[j] } else { over[j].towards(over[j + 1], under[0].x) })
+    let before = NEAR
+    while i + 1 < under.len() {
+        let x = std.f64.min(under[i + 1].x, over[j + 1].x)
+        let (c, d) = (under[i].towards(under[i + 1], x), over[j].towards(over[j + 1], x))
+        let slope = std.f64.min(std.f64.abs(c.first - a.last), std.f64.abs(d.first - b.last)) / (x - a.x)
+        let near = NEAR * std.f64.sqrt(1.0 + slope * slope)
+        if std.f64.abs(a.last - b.last) > near || std.f64.abs(c.first - d.first) > near { return false }
+        let most = std.f64.max(before, near)
+        if a.low < b.low - most || a.high > b.high + most { return false }
+        a = c
+        b = d
+        before = near
+        if under[i + 1].x == x { i += 1 }
+        if over[j + 1].x == x { j += 1 }
+    }
+    a.low >= b.low - before && a.high <= b.high + before
+}
+
+/// The parts of a line in order, apart from those that are all at one place along x. Of these there can be any number
+/// at the same place, each with its ends.
+struct Shown { wide: Vec<Vec<Stop>> = [], dots: Vec<(f64, f64, f64)> = [], narrow: Vec<(f64, f64, f64)> = [] }
+
+fn sort_places(mut all: Vec<(f64, f64, f64)>) { all.sort_by { (a: (f64, f64, f64), b: (f64, f64, f64)) -> Ordering => if a.0 != b.0 { by_size(a.0, b.0) } else { by_size(a.1, b.1) } } }
+
+priv fn by_size(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+fn shown(t: Vec<Vec<(f64, f64)>>) -> Shown {
+    let out = Shown {}
+    for part in t {
+        let s = stops(part)
+        if part.len() == 1 { out.dots.push((s[0].x, s[0].low, s[0].high)) }
+        else if s.len() == 1 { out.narrow.push((s[0].x, s[0].low, s[0].high)) }
+        else if !s.is_empty() { out.wide.push(move s) }
+    }
+    sort_places(mut out.dots)
+    sort_places(mut out.narrow)
+    out
+}
+
+/// Whether each of `under` has one in `over` at the same place that reaches as far both ways. Both are in order.
+priv fn reach_past(over: Vec<(f64, f64, f64)>, under: Vec<(f64, f64, f64)>) -> bool {
+    let j: u64 = 0
+    let (at, most) = (0.0f64, std.f64.NEG_INFINITY)
+    for (x, low, high) in under {
+        while j < over.len() && (over[j].0 < x || (over[j].0 == x && over[j].1 <= low + NEAR)) {
+            most = if over[j].0 == at { std.f64.max(most, over[j].2) } else { over[j].2 }
+            at = over[j].0
+            j += 1
+        }
+        if at != x || most < high - NEAR { return false }
+    }
+    true
+}
+
+/// Whether nothing of `under` can be seen once `over` is drawn.
+fn hides(over: Shown, under: Shown) -> bool {
+    if !reach_past(over.dots, under.dots) || !reach_past(over.narrow, under.narrow) { return false }
+    let j: u64 = 0
+    for part in under.wide {
+        while j + 1 < over.wide.len() && over.wide[j + 1][0].x <= part[0].x { j += 1 }
+        if j >= over.wide.len() || !runs_along(over.wide[j], part) { return false }
+    }
+    true
+}
+
+/// Notes the lines that others cover, and the parts of lines that are too short to see. `all` is in the order of drawing.
+fn note_hidden(mut notes: Vec<str>, all: Vec<Vec<Vec<(f64, f64)>>>) {
+    let traces: Vec<Shown> = []
+    let short: u64 = 0
+    for t in all {
+        traces.push(shown(t))
+        for part in t { if part.len() > 1 && is_short(part) { short += 1 } }
+    }
+    let hidden: u64 = 0
+    for i in 0..traces.len() {
+        for j in i + 1..traces.len() { if hides(traces[j], traces[i]) { hidden += 1; break } }
+    }
+    if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "line lies" } else { "lines lie" }} under another all the way, and cannot be seen.") }
+    if short > 0 { notes.push("$short ${if short == 1 { "part of a line is" } else { "parts of lines are" }} too short to see.") }
+}
+
+/// Whether a part is less than a pixel both ways.
+priv fn is_short(part: Vec<(f64, f64)>) -> bool {
+    let (low, high) = (part[0].1, part[0].1)
+    for (_, y) in part { low = std.f64.min(low, y); high = std.f64.max(high, y) }
+    written(part[part.len() - 1].0) - written(part[0].0) < 1.0 && written(high) - written(low) < 1.0
+}

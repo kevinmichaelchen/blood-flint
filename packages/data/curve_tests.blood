@@ -1,0 +1,118 @@
+/// The numbers of the curve charts, worked out by hand.
+namespace data
+
+priv fn numbers_in(field: str, text: str) -> spec.Encoding {
+    let cells: Vec<spec.Cell> = []
+    for w in text.split(" ") { cells.push(if w == "-" { .Missing } else { .Number(std.num.parse_f64(w) ?? 0.0) }) }
+    spec.Encoding { field: field.clone(), title: field.clone(), kind: .Some(.Measure), cells }
+}
+
+/// A chart whose columns are written as words: x, the value, the other end of a band and the series. Empty means none.
+priv fn curve_of(form: spec.Form, x: str, y: str = "", z: str = "", g: str = "") -> spec.Chart {
+    let c = spec.Chart { form, x: numbers_in("x", x), y: if y.is_empty() { spec.Encoding {} } else { numbers_in("y", y) }, other: if z.is_empty() { .None } else { .Some(numbers_in("z", z)) }, width: 400.0, height: 320.0 }
+    c.rows = c.x.cells.len()
+    if !g.is_empty() {
+        let e = spec.Encoding { field: "g", title: "g", kind: .Some(.Name) }
+        for w in g.split(" ") { e.cells.push(.Text(w.clone())) }
+        c.group = .Some(e)
+    }
+    c
+}
+
+/// Each value as its place, its series, where it starts if it does, and itself.
+priv fn written_out(t: Table) -> str {
+    let out: Vec<str> = []
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        let s = "${t.categories.position(v.category)}"
+        if !t.series.is_empty() { s.push("/${t.series[v.series]}") }
+        out.push("$s:${if t.starts.is_empty() { "" } else { "${t.starts[i]}-" }}${v.value}")
+    }
+    std.text.join(out, " ").replace(".0 ", " ").replace(".0-", "-").replace(".0/", "/").replace(".0:", ":")
+}
+
+test "curve data: a band goes from the lowest to the highest value of its rows" {
+    let t = range(curve_of(.RangeArea, "3 1 1 2 2", "1 5 2 - 4", "2 3 9 7 -"))?
+    assert written_out(t) == "1:2-9 3:1-2.0"
+    // Both rows at 2 lack an end, and the line is broken there once.
+    assert t.gaps.len() == 1 && t.gaps[0].0 == 1
+    assert t.notes == [
+        "1 row had the low above the high, so the two were swapped.",
+        "1 of the bands covers several rows with the same category and series, from the lowest value to the highest.",
+        "2 rows without both ends are left out.",
+    ]
+    // A row that is not complete does not break a band that another row gives.
+    let u = range(curve_of(.RangeArea, "1 1 2", "1 - 3", "2 7 4", "a a a"))?
+    assert written_out(u) == "1/a:1-2 2/a:3-4.0" && u.gaps.is_empty()
+    assert u.notes == ["1 row without both ends is left out."]
+}
+
+test "curve data: an ECDF counts the rows that are no larger" {
+    assert written_out(ecdf(curve_of(.Ecdf, "3 1 2 2"))?) == "1:0.25 2:0.75 3:1.0"
+    let t = ecdf(curve_of(.Ecdf, "5 1 5 - 1 9", "", "", "a b a a b b"))?
+    assert written_out(t) == "1/b:${2.0f64 / 3.0} 5/a:1 9/b:1.0"
+    assert t.notes.len() == 1
+}
+
+/// The bandwidths of one series.
+priv fn width_of(text: str) -> f64 fails { spec.Error } { density(curve_of(.Density, text))?.bandwidths[0] }
+
+priv fn about(a: f64, b: f64) -> bool { std.f64.abs(a - b) <= 1.0e-9 * std.f64.abs(b) }
+
+test "curve data: the bandwidth is Silverman's" {
+    // The deviation of 0 and 2 is 1 and their quarters are both 0, which says nothing.
+    assert about(width_of("0 2")?, 1.06 * std.f64.pow(2.0, -0.2))
+    // The quarters of 0 to 4 are 1 and 3, and 2 / 1.34 is more than the deviation of the square root of 2.
+    assert about(width_of("4 0 3 1 2")?, 1.06 * std.f64.sqrt(2.0) * std.f64.pow(5.0, -0.2))
+    // One far away changes the deviation and not the quarters.
+    assert about(width_of("0 1 2 3 100")?, 1.06 * (2.0 / 1.34) * std.f64.pow(5.0, -0.2))
+    // Moved and scaled as the values are.
+    assert about(width_of("1000 1100 1200 1300 11000")?, 100.0 * width_of("0 1 2 3 100")?)
+    assert about(width_of("1e200 2e200 3e200")?, 1.0e200 * width_of("1 2 3")?)
+    // All the same: a tenth of their size, or 1.
+    for (text, want) in [("7", 0.742f64), ("-7 -7", 0.742 * std.f64.pow(2.0, -0.2)), ("0", 1.06)] {
+        let e = density(curve_of(.Density, text))?
+        assert e.guessed && about(e.bandwidths[0], want)
+    }
+    assert !density(curve_of(.Density, "1 2"))?.guessed
+}
+
+test "curve data: each density has an area of 1 and ends three bandwidths past its values" {
+    for text in ["0 2", "1 1 1", "4 0 3 1 2 2 2", "-5 1e6 2e6", "0.0001 0.0002 0.0005"] {
+        let e = density(curve_of(.Density, text))?
+        let (t, w) = (e.table, e.bandwidths[0])
+        let area = 0.0
+        for i in 1..t.values.len() { area += (t.categories.position(i) - t.categories.position(i - 1)) * (t.values[i].value + t.values[i - 1].value) / 2.0 }
+        assert about(area, 1.0)
+        let (low, high) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+        for s in text.split(" ") { let v = std.num.parse_f64(s) ?? 0.0; low = std.f64.min(low, v); high = std.f64.max(high, v) }
+        let last = t.values.len() - 1
+        assert std.f64.abs(t.categories.position(0) - (low - 3.0 * w)) < 1.0e-6 * w && std.f64.abs(t.categories.position(last) - (high + 3.0 * w)) < 1.0e-6 * w
+        assert t.categories.position(1) - t.categories.position(0) <= w / 4.0 * 1.000001
+    }
+    // A single value has the bell itself, with 1 over its width and the root of two pi at the top.
+    let e = density(curve_of(.Density, "0"))?
+    let top = 0.0
+    for v in e.table.values { top = std.f64.max(top, v.value) }
+    // The bell is cut off at three bandwidths, which leaves out 0.27% of it.
+    assert std.f64.abs(top * 1.06 * 2.5066282746310002 * 0.9973 - 1.0) < 0.0002
+}
+
+test "curve data: ranks are worked out only for scores, and ties share one" {
+    let c = curve_of(.Bump, "1 1 1 1 2 2", "5 9 9 1 3 4", "", "a b c d a b")
+    assert written_out(bump(c)?) == "1/a:5 1/b:9 1/c:9 1/d:1 2/a:3 2/b:4.0" && bump(c)?.notes.is_empty()
+    for kind in ["Score", "Level"] {
+        c.y.semantic = kind.clone()
+        assert written_out(bump(c)?) == "1/a:3 1/b:1 1/c:1 1/d:4 2/a:2 2/b:1.0"
+        assert bump(c)?.notes == ["Ranks are worked out from the values, with the largest first."]
+    }
+    for kind in ["Rank", "Quantity"] { c.y.semantic = kind.clone(); assert bump(c)?.notes.is_empty() }
+}
+
+test "curve data: a streamgraph takes counts and sums, and nothing below zero" {
+    let c = curve_of(.Streamgraph, "1 1 2", "1 2 0")
+    c.y = spec.Encoding { aggregate: .Some(.Count) }
+    assert written_out(stream(c)?) == "1:2 2:1.0"
+    let _ = stream(curve_of(.Streamgraph, "1 1", "5 -1")) catch { e => { assert e.message() == "Not supported: negative values in a Streamgraph (y)"; return } }
+    assert false
+}

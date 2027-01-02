@@ -40,6 +40,8 @@ pub enum Promise {
     Names
     /// Different names never look the same.
     Distinct
+    /// Every line, shape and text has a paint that shows, and every line the thickness of its kind. Nothing else is drawn.
+    Paint
     /// A bar has the colour of its legend entry. Two entries share one only if a note says so.
     Colour
     /// The data fills a quarter of the height, or of the width in a sideways chart, and no text is under 10 px, or a
@@ -50,7 +52,7 @@ pub enum Promise {
     Round
 }
 
-pub const PROMISES: [Promise; 15] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Colour, .Readable, .Round]
+pub const PROMISES: [Promise; 16] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -235,26 +237,38 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
     let notes = without_fields(all)
     let a = Auditor {}
     for f in plot.check(s) { a.add(.Clear, f) }
-    check_size(mut a, c, s, notes)
     if c.form is .Pie | .Donut | .Rose | .Radar {
-        // Its notes are compared word for word.
+        check_size(mut a, c, s, read(s), notes)
+        // Its notes are compared word for word, and it checks the paint of its own marks.
         check_round(mut a, c, s, read(s), all)
         return a.faults
     }
-    let t = data.table(c)?
+    let t = table_of(c)?
+    if is_curve(c.form) { check_rows(mut a, t, all) }
+    check_paint(mut a, s)
     let seen = see(t, s)
+    check_size(mut a, c, s, seen, notes)
     if t.sideways { check_side(mut a, s, notes) }
     if c.form == .Pyramid { count_both_ways(mut seen) }
     if c.form == .Gantt { check_gantt(mut a, c, t, s, mut seen, notes) }
+    else if c.form == .Streamgraph {}
     else if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() {
         a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels")
         return a.faults
     }
     let along = is_along(c.form, t)
+    if c.form is .Gantt | .Streamgraph | .RangeArea | .Bump && !seen.plain.is_empty() { a.add(.Axis, "there is a line for zero, which has no meaning here") }
     if c.form == .Gantt {}
-    else if check_axis(mut a, c.form, ends(c.form, t), seen) is .Some(axis) {
-        if c.form == .Line { check_lines(mut a, t, seen, axis, notes) }
-        else if c.form == .Area { check_areas(mut a, t, seen, axis, notes) }
+    else if c.form == .Streamgraph {
+        let .Some(axis) = read_bar(mut a, t, s, seen) else { return a.faults }
+        check_areas(mut a, t, seen, axis, true, notes)
+    } else if check_axis(mut a, c.form, ends(c.form, t), seen) is .Some(axis) {
+        if !(c.form is .RangeArea | .Bump) { check_zero(mut a, seen, axis) }
+        if c.form is .Line | .Bump { check_lines(mut a, t, seen, axis, notes) }
+        else if c.form == .Area { check_areas(mut a, t, seen, axis, false, notes) }
+        else if c.form == .RangeArea { check_range(mut a, t, s, seen, axis, notes) }
+        else if c.form == .Ecdf { check_ecdf(mut a, t, seen, axis, notes) }
+        else if c.form == .Density { check_density(mut a, c, t, seen, axis, notes) }
         else if c.form == .Scatter { check_points(mut a, t, seen, axis, notes) }
         else if c.form == .Lollipop { check_sticks(mut a, t, seen, axis, notes) }
         else if c.form == .Pyramid { check_halves(mut a, t, seen, axis, notes) }
@@ -269,7 +283,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
     check_readable(mut a, c.form, t, s, seen, notes)
     if !along { check_categories(mut a, t, seen, notes) }
     check_keys(mut a, t, seen, notes)
-    for (class, name) in [("title", c.title.clone()), ("x-title", if t.sideways { data.measure_title(c) } else { c.x.title.clone() }), ("y-title", if t.sideways { data.names_of(c).title.clone() } else { c.y.title.clone() })] {
+    for (class, name) in [("title", c.title.clone()), ("x-title", if t.sideways { data.measure_title(c) } else { c.x.title.clone() }), ("y-title", if t.sideways { data.names_of(c).title.clone() } else { title_up(c) })] {
         check_title(mut a, seen, class, name, notes)
     }
     a.faults
@@ -281,7 +295,26 @@ fn size_note(c: spec.Chart, s: scene.Scene) -> Option<str> {
     if s.height > h { .Some("The drawing is ${s.height.to_u64()} px high, more than the ${h.to_u64()} px allowed, as its text needs the room.") } else { .None }
 }
 
-priv fn check_size(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
+/// Checks that one line marks zero, all across the plot, if the axis has a zero.
+priv fn check_zero(mut a: Auditor, seen: Seen, axis: Axis) {
+    let any = axis.low <= 0.0 && axis.low + axis.span >= 0.0
+    if seen.plain.len() != if any { 1 } else { 0 } { a.add(.Axis, "there are ${seen.plain.len()} lines for zero"); return }
+    if !any { return }
+    let ((x0, y0), (x1, y1)) = seen.plain[0]
+    let (_, left, right) = seen.grid[0]
+    for d in [x0 - left, x1 - right, y0 - axis.zero, y1 - axis.zero] { if !(std.f64.abs(d) <= SLACK) { a.add(.Axis, "the line for zero goes from $x0, $y0 to $x1, $y1 and not along ${axis.zero}"); return } }
+}
+
+priv fn is_curve(form: spec.Form) -> bool { form is .RangeArea | .Ecdf | .Density | .Streamgraph | .Bump }
+
+priv fn table_of(c: spec.Chart) -> data.Table fails { spec.Error } { if is_curve(c.form) { raw_table(c) } else { data.table(c)? } }
+
+/// The room that a chart may leave on the right of its plot.
+priv const MARGIN: f64 = 12.0
+
+priv fn check_size(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, notes: Vec<str>) {
+    // A sideways chart has labels there, which can need more.
+    if seen.grid.len() > 0 && seen.grid[0].2 > 0.0 && !(s.width - seen.grid[0].2 <= MARGIN + SLACK) && seen.grid[0].1 > 0.0 && read(s).grid == seen.grid { a.add(.Size, "${s.width - seen.grid[0].2} px are left empty beside the plot") }
     if c.max_width is .Some(w) && s.width > w { a.add(.Size, "${s.width} px wide, past the limit of $w") }
     let want = size_note(c, s)
     let said = false
@@ -306,7 +339,9 @@ fn Axis.y_of(x: Axis, v: f64) -> f64 { if x.span > 0.0 { x.bottom - x.long(v - x
 struct Ends { from: f64, to: f64, part: bool }
 
 /// Whether the chart keeps the distances between its dates or numbers.
-priv fn is_along(form: spec.Form, t: data.Table) -> bool { form is .Line | .Area | .Scatter | .Histogram && !(t.categories is .Names(_)) }
+priv fn is_along(form: spec.Form, t: data.Table) -> bool {
+    (form is .Line | .Area | .Scatter | .Histogram || is_curve(form)) && !(t.categories is .Names(_))
+}
 
 /// Whether the chart has to leave this value out, as it has no date or number.
 priv fn is_lost(form: spec.Form, t: data.Table, v: data.Value) -> bool { is_along(form, t) && v.category >= t.categories.placed() }
@@ -317,7 +352,9 @@ priv fn ends(form: spec.Form, t: data.Table) -> Vec<Ends> {
     for i in 0..t.values.len() {
         let v = t.values[i]
         if is_lost(form, t, v) { continue }
-        let e = Ends { from: if form == .Scatter { v.value } else { 0.0 }, to: if form == .Pyramid && v.series == 0 { -v.value } else { v.value }, part: false }
+        // The curves themselves have to stay in the plot.
+        if form == .Density { continue }
+        let e = Ends { from: if form == .RangeArea { t.starts[i] } else if form is .Scatter | .Bump { v.value } else { 0.0 }, to: if form == .Pyramid && v.series == 0 { -v.value } else { v.value }, part: false }
         if form == .Waterfall {
             for j in 0..i { e.from += t.values[j].value }
             // The first is a total, and so is a last one that matches the sum so far.
@@ -351,10 +388,14 @@ priv fn check_axis(mut a: Auditor, form: spec.Form, bars: Vec<Ends>, seen: Seen)
         let .Some(v) = read_number(w.text) else { a.add(.Axis, "tick ${w.text} is not a number"); return .None }
         if v == 0.0 { has_zero = true }
         if i > 0 && v <= values[i - 1] { a.add(.Axis, "tick ${w.text} is out of order or repeated") }
+        // Standings run down from the first, and all other values up.
+        if i > 0 && (y > seen.grid[i - 1].0) != (form == .Bump) { a.add(.Axis, "tick ${w.text} is on the wrong side of the one before") }
         values.push(v)
     }
+    let whole = form == .Bump && for b in bars { if std.f64.floor(b.to) != b.to { break false } } else { true }
+    if whole { for v in values { if std.f64.floor(v) != v { a.add(.Axis, "there is a tick at $v, but no standing between whole ones"); break } } }
     // A dot is read by where it is, and a bar or a line also by how far it is from zero.
-    if !has_zero && form != .Scatter { a.add(.Axis, "no tick for zero"); return .None }
+    if !has_zero && !(form is .Scatter | .RangeArea | .Bump) { a.add(.Axis, "no tick for zero"); return .None }
     let last = values.len() - 1
     if last == 0 {
         for b in bars { if b.to != 0.0 || !has_zero { a.add(.Axis, "only one tick, but there are other values"); return .None } }
@@ -450,7 +491,7 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, c
 
 /// The share of the height, or of the width in a sideways chart, between the highest and lowest end of any bar. None if all are zero.
 pub fn data_share(c: spec.Chart, s: scene.Scene) -> Option<f64> fails { spec.Error } {
-    let t = data.table(c)?
+    let t = table_of(c)?
     share_of(c.form, t, s, see(t, s))
 }
 
@@ -459,6 +500,12 @@ priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> 
     for v in t.values { if v.value != 0.0 && !is_lost(form, t, v) { any = true } }
     for g in t.goals { if g is .Some(v) && v != 0.0 { any = true } }
     if !any { return .None }
+    // Values that are all the same take no room, where they are only read by their place.
+    if form is .Bump | .RangeArea {
+        let (low, high) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+        for b in ends(form, t) { low = std.f64.min(low, b.from); high = std.f64.max(high, b.to) }
+        if high - low <= 1.0e-9 * std.f64.max(std.f64.abs(low), std.f64.abs(high)) { return .None }
+    }
     let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
     for b in seen.bars { top = std.f64.min(top, b.at.y); bottom = std.f64.max(bottom, b.at.bottom()) }
     for d in seen.dots { let y = d.at.y + d.at.h / 2.0; top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) }
@@ -470,7 +517,7 @@ priv fn share_of(form: spec.Form, t: data.Table, s: scene.Scene, seen: Seen) -> 
     }
     for l in seen.lines { for part in l.parts { for (_, y) in part { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } } }
     // A line is read by its distance from zero, as a bar is.
-    for i in 0..seen.ticks.len() { if seen.bars.is_empty() && seen.ticks[i].text == "0" { top = std.f64.min(top, seen.grid[i].0); bottom = std.f64.max(bottom, seen.grid[i].0) } }
+    for i in 0..seen.ticks.len() { if seen.bars.is_empty() && !(form is .RangeArea | .Bump) && seen.ticks[i].text == "0" { top = std.f64.min(top, seen.grid[i].0); bottom = std.f64.max(bottom, seen.grid[i].0) } }
     .Some((bottom - top) / if t.sideways { s.width } else { s.height })
 }
 

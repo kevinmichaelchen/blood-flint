@@ -49,13 +49,26 @@ priv fn sides(part: Vec<(f64, f64)>) -> Option<Sides> {
     .Some(s)
 }
 
-/// How many areas a note speaks of, and whether one says so.
-priv fn counted(notes: Vec<str>, n: u64, what: str) -> bool {
-    for note in notes { if note.starts_with("$n $what") { return true } }
-    n == 0
+/// Where a side comes to `x` and where it leaves it.
+priv fn both_at(side: Vec<(f64, f64)>, x: f64) -> (f64, f64) {
+    let (lo, hi) = (0u64, side.len())
+    while lo < hi { let mid = (lo + hi) / 2; if side[mid].0 < x { lo = mid + 1 } else { hi = mid } }
+    (side[lo].1, height_at(side, x))
 }
 
-fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+/// Whether the SVG shows less than a pixel of a shape, one way or the other.
+priv fn is_thin(s: Sides) -> bool {
+    let n = s.there.len() - 1
+    if written(s.there[n].0) - written(s.there[0].0) < 1.0 { return true }
+    for side in [s.there.clone(), s.back.clone()] { for (x, _) in side {
+        let ((p, q), (r, v)) = (both_at(s.there, x), both_at(s.back, x))
+        if std.f64.abs(written(p) - written(r)) >= 1.0 || std.f64.abs(written(q) - written(v)) >= 1.0 { return false }
+    } }
+    true
+}
+
+/// A streamgraph is `centred`: its stacks have zero in the middle.
+fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, centred: bool, notes: Vec<str>) {
     let known = places(mut a, t, seen, notes)
     let plot = plot_area(seen)
     keep_out(mut a, seen, plot)
@@ -79,7 +92,7 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
         let n = runs[s].len() - 1
         runs[s][n].push((v.category, v.value))
     }
-    if lost > 0 && !noted(notes, "$lost of the values") { a.add(.Areas, "$lost values have no place, with no note") }
+    check_lost(mut a, .Areas, lost, notes)
 
     // Each series has one area, with a shape for each run and a box for each lone value.
     let shapes: Vec<Vec<Sides>> = []
@@ -87,6 +100,7 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
     let alone: Vec<Vec<(u64, f64, scene.Rect)>> = []
     for _ in at { over.push([]); alone.push([]) }
     let (next, thin, filled) = (0u64, 0u64, 0u64)
+    let lone: Vec<(u64, f64)> = []
     for s in 0..runs.len() {
         shapes.push([])
         if runs[s].is_empty() { continue }
@@ -95,12 +109,15 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
         let drawn = seen.areas[next]
         next += 1
         let (parts, boxes) = (0u64, 0u64)
-        let most = 0.0
         for run in runs[s] {
             if run.len() == 1 {
-                if boxes < drawn.boxes.len() { alone[run[0].0].push((s, run[0].1, drawn.boxes[boxes])) }
+                if boxes < drawn.boxes.len() {
+                    let b = drawn.boxes[boxes]
+                    alone[run[0].0].push((s, run[0].1, b))
+                    lone.push((run[0].0, written(b.x)))
+                    if std.f64.abs(written(b.y) - written(b.bottom())) < 1.0 { thin += 1 }
+                }
                 boxes += 1
-                most = std.f64.max(most, axis.px(run[0].1))
                 continue
             }
             let (x0, x1) = (at[run[0].0], at[run[run.len() - 1].0])
@@ -108,25 +125,22 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
                 let .Some(shape) = sides(drawn.parts[parts]) else { a.add(.Areas, "the area \"$name\" turns back"); return }
                 let (l, r) = (shape.there[0].0, shape.there[shape.there.len() - 1].0)
                 if std.f64.abs(l - x0) > 0.05 || std.f64.abs(r - x1) > 0.05 { a.add(.Areas, "the area \"$name\" goes from $l to $r, not $x0 to $x1"); return }
+                if is_thin(shape) { thin += 1 }
                 shapes[s].push(move shape)
             }
             parts += 1
-            let high = axis.px(run[0].1)
             for i in 1..run.len() {
                 let (c, v) = run[i - 1]
                 let (d, w) = run[i]
-                high = std.f64.max(high, axis.px(w))
                 filled += d - c - 1
                 for k in c..d { over[k].push(Span { series: s, x0: at[c], v0: v, x1: at[d], v1: w }) }
             }
-            most = std.f64.max(most, std.f64.min(high, x1 - x0))
         }
         if parts != drawn.parts.len() || boxes != drawn.boxes.len() { a.add(.Areas, "the area \"$name\" has ${drawn.parts.len()} shapes and ${drawn.boxes.len()} boxes, not $parts and $boxes"); return }
-        if most < 1.0 { thin += 1 }
     }
     if next != seen.areas.len() { a.add(.Areas, "$next series but ${seen.areas.len()} areas") }
-    if !counted(notes, filled, "missing value") { a.add(.Areas, "$filled values are estimated, with no note") }
-    if !counted(notes, thin, "area") { a.add(.Areas, "$thin areas are too thin to see, with no note") }
+    check_count(mut a, .Areas, filled, " missing value is estimated along a straight line, as the areas are stacked.", " missing values are estimated along a straight line, as the areas are stacked.", notes)
+    check_thin(mut a, thin, lone, notes)
     let room = plot.grow(1.0 + SLACK)
     for l in seen.areas {
         for part in l.parts { for (x, y) in part { if !room.contains(x, y) || y < plot.y - SLACK || y > plot.bottom() + SLACK { a.add(.Areas, "the area ${l.name} leaves the plot"); return } } }
@@ -144,6 +158,10 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
             up = std.f64.max(up, high)
             down = std.f64.min(down, low)
         }
+        if centred {
+            up /= 2.0
+            if over[c].is_empty() && (c == 0 || over[c - 1].is_empty()) { for (_, v, _) in alone[c] { up -= v / 2.0 } }
+        }
         for (s, v, b) in alone[c] {
             let from = if v < 0.0 { down } else { up }
             if v < 0.0 { down += v } else { up += v }
@@ -157,6 +175,7 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
             // Too close to a step to tell which side it is on.
             if x - at[c] < OFF || at[c + 1] - x < OFF { continue }
             let (high, low, steep) = (0.0f64, 0.0f64, 0.0f64)
+            if centred { for s in over[c] { high -= s.at(x) / 2.0 } }
             for s in over[c] {
                 let v = s.at(x)
                 let from = if v < 0.0 { low } else { high }

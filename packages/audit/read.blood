@@ -39,10 +39,16 @@ pub struct Seen {
     /// The dots that stand alone, each in a box of its size.
     pub dots: Vec<Mark> = []
     pub areas: Vec<Area> = []
+    /// The outlines of the areas in a range area chart.
+    pub edges: Vec<Area> = []
+    /// The ends of each line of a scale bar.
+    pub scale: Vec<((f64, f64), (f64, f64))> = []
     /// Where each small line under an axis of time or numbers is.
     pub marks: Vec<f64> = []
     /// Height and ends of each grid line.
     pub grid: Vec<(f64, f64, f64)> = []
+    /// The ends of each line in no group, as the one for zero is.
+    pub plain: Vec<((f64, f64), (f64, f64))> = []
     /// Titles and other single labels, with their class.
     pub others: Vec<(str, Words)> = []
 }
@@ -55,6 +61,7 @@ pub fn read(s: scene.Scene) -> Seen {
             .Open(g) => {
                 open.push(g.class.clone())
                 if g.class == "area" { seen.areas.push(Area { name: g.id.clone(), paint: .None, parts: [], boxes: [] }) }
+                if g.class == "edge" { seen.edges.push(Area { name: g.id.clone(), paint: .None, parts: [], boxes: [] }) }
                 if g.class == "line" { seen.lines.push(Trace { name: g.id.clone(), paint: .None, parts: [] }) }
                 if g.class == "stick" { seen.sticks.push(Stick {}) }
                 if g.role != .Label { continue }
@@ -78,10 +85,14 @@ pub fn read(s: scene.Scene) -> Seen {
             }
             .Close => { let _ = open.pop() ?? "" }
             .Shape(shape) => {
-                if open.is_empty() { continue }
+                if open.is_empty() {
+                    if shape.geom is .Path { segs } && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } { seen.plain.push(((x0, y0), (x1, y1))) }
+                    continue
+                }
                 match shape.geom {
                     .Box { rect, .. } => {
                         if open[open.len() - 1] == "area" { let n = seen.areas.len() - 1; seen.areas[n].paint = shape.fill; seen.areas[n].boxes.push(rect) }
+                        if open[open.len() - 1] == "edge" { let n = seen.edges.len() - 1; seen.edges[n].paint = shape.stroke; seen.edges[n].boxes.push(rect) }
                         if open[open.len() - 1] == "bar" { seen.bars.push(Mark { at: rect, paint: shape.fill }) }
                         if open[open.len() - 1] == "goal" { seen.goals.push(Mark { at: rect, paint: shape.fill }) }
                         if open[open.len() - 1] == "zone" { seen.zones.push(Mark { at: rect, paint: shape.fill }) }
@@ -93,12 +104,13 @@ pub fn read(s: scene.Scene) -> Seen {
                         }
                         if open[open.len() - 1] == "links" && segs.len() == 2 && segs[0] is .Move { x: x0, y } && segs[1] is .Line { x: x1, .. } { seen.links.push((y, x0, x1)) }
                         if open[open.len() - 1] == "x-tick" && segs.len() == 2 && segs[0] is .Move { x, .. } { seen.marks.push(x) }
-                        if open[open.len() - 1] == "area" {
-                            let n = seen.areas.len() - 1
+                        if open[open.len() - 1] == "scale-bar" && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } { seen.scale.push(((x0, y0), (x1, y1))) }
+                        if open[open.len() - 1] is "area" | "edge" {
                             let corners: Vec<(f64, f64)> = []
                             for g in segs { match g { .Move { x, y } => corners.push((x, y)), .Line { x, y } => corners.push((x, y)), _ => {} } }
-                            seen.areas[n].paint = shape.fill
-                            seen.areas[n].parts.push(move corners)
+                            let (n, m) = (seen.areas.len(), seen.edges.len())
+                            if open[open.len() - 1] == "area" { seen.areas[n - 1].paint = shape.fill; seen.areas[n - 1].parts.push(move corners) }
+                            else { seen.edges[m - 1].paint = shape.stroke; seen.edges[m - 1].parts.push(move corners) }
                         }
                         if open[open.len() - 1] == "stick" && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } {
                             let n = seen.sticks.len() - 1
@@ -107,13 +119,12 @@ pub fn read(s: scene.Scene) -> Seen {
                             seen.sticks[n].line = shape.stroke
                             seen.sticks[n].thick = shape.width
                         }
-                        // A thinner line could be missed.
-                        if open[open.len() - 1] == "line" && shape.width >= 1.5 { seen.lines[seen.lines.len() - 1].follow(segs, shape.stroke) }
+                        if open[open.len() - 1] == "line" { seen.lines[seen.lines.len() - 1].follow(segs, shape.stroke) }
                     }
                     .Ellipse { cx, cy, rx, ry } => {
                         if open[open.len() - 1] == "stick" { let n = seen.sticks.len() - 1; seen.sticks[n].dot = .Some(Mark { at: scene.Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry }, paint: shape.fill }) }
                         if open[open.len() - 1] == "points" { seen.dots.push(Mark { at: scene.Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry }, paint: shape.fill }) }
-                        if open[open.len() - 1] == "line" && rx >= 2.0 && ry >= 2.0 {
+                        if open[open.len() - 1] == "line" {
                             let n = seen.lines.len() - 1
                             seen.lines[n].paint = shape.fill
                             seen.lines[n].parts.push([(cx, cy)])
@@ -179,10 +190,10 @@ pub fn read_date(label: str, mut far: str) -> Option<i64> {
 /// The number a tick label stands for.
 pub fn read_number(label: str) -> Option<f64> {
     let s = label.replace(",", "").replace("−", "-")
-    let unit = 1.0
-    for (mark, size) in [("M", 1.0e6f64), ("B", 1.0e9), ("T", 1.0e12)] {
-        if s.ends_with(mark) { unit = size; s = s[0..s.len() - 1].clone(); break }
+    // As one text, since a product could be off in its last digit.
+    for (mark, power) in [("M", "e6"), ("B", "e9"), ("T", "e12")] {
+        if s.ends_with(mark) { s = "${s[0..s.len() - 1]}$power"; break }
     }
     let v = std.num.parse_f64(s) catch { std.Malformed { .. } => return .None }
-    .Some(v * unit)
+    .Some(v)
 }

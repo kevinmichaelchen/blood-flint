@@ -28,48 +28,9 @@ pub struct Matrix {
     pub repeated: u64 = 0,
 }
 
-priv fn word(c: spec.Cell) -> Option<str> { if c is .Missing { .None } else { .Some(name_in(c)) } }
-
-/// The name number of every row, and the names in order of first use, missing last.
-priv fn names_of(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
-    let map = std.Map.new<str, u64>()
-    let names: Vec<str> = []
-    let ids = Vec.filled<u64>(cells.len(), 0)
-    let missing = false
-    for i in 0..cells.len() {
-        match word(cells[i]) {
-            .Some(s) => {
-                match map.lookup(s) {
-                    .Some(id) => ids[i] = id,
-                    .None => {
-                        let id = names.len()
-                        names.push(s.clone())
-                        map.insert(move s, id)
-                        ids[i] = id
-                    }
-                }
-            }
-            .None => missing = true,
-        }
-    }
-    if missing {
-        let k: u64 = match map.lookup(MISSING) {
-            .Some(id) => id,
-            .None => {
-                let id = names.len()
-                names.push(MISSING.clone())
-                map.insert(MISSING.clone(), id)
-                id
-            }
-        }
-        for i in 0..cells.len() { if cells[i] is .Missing { ids[i] = k } }
-    }
-    (ids, names)
-}
-
 /// Totals, means or counts for one category channel, such as a pie's colours or a rose's spokes.
 pub fn single(c: spec.Chart) -> Single {
-    let (ids, names) = names_of(c.x.cells)
+    let (ids, names) = by_name(c.x.cells)
     let n = names.len()
     let sums: Vec<Exact> = []
     for _ in 0..n { sums.push(Exact {}) }
@@ -108,12 +69,12 @@ pub fn single(c: spec.Chart) -> Single {
 
 /// Totals, means or counts for every axis and series of a radar, with missing spokes empty.
 pub fn radar(c: spec.Chart) -> Matrix {
-    let (xids, names) = names_of(c.x.cells)
+    let (xids, names) = by_name(c.x.cells)
     let n = names.len()
     let series: Vec<str> = []
     let gids: Vec<u64> = Vec.filled<u64>(c.x.cells.len(), 0)
     if c.group is .Some(g) {
-        let (ids, names) = names_of(g.cells)
+        let (ids, names) = by_name(g.cells)
         gids = ids
         series = names
     }

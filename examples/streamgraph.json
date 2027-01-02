@@ -1,0 +1,194 @@
+{
+ "data": {
+  "values": [
+   {
+    "year": "2010",
+    "region": "Asia",
+    "people": 4200.0
+   },
+   {
+    "year": "2010",
+    "region": "Africa",
+    "people": 1090.0
+   },
+   {
+    "year": "2010",
+    "region": "Europe",
+    "people": 730.0
+   },
+   {
+    "year": "2011",
+    "region": "Asia",
+    "people": 4282.9
+   },
+   {
+    "year": "2011",
+    "region": "Africa",
+    "people": 1145.1
+   },
+   {
+    "year": "2011",
+    "region": "Europe",
+    "people": 731.3
+   },
+   {
+    "year": "2012",
+    "region": "Asia",
+    "people": 4354.1
+   },
+   {
+    "year": "2012",
+    "region": "Africa",
+    "people": 1191.6
+   },
+   {
+    "year": "2012",
+    "region": "Europe",
+    "people": 732.2
+   },
+   {
+    "year": "2013",
+    "region": "Asia",
+    "people": 4404.7
+   },
+   {
+    "year": "2013",
+    "region": "Africa",
+    "people": 1232.8
+   },
+   {
+    "year": "2013",
+    "region": "Europe",
+    "people": 732.4
+   },
+   {
+    "year": "2014",
+    "region": "Asia",
+    "people": 4430.9
+   },
+   {
+    "year": "2014",
+    "region": "Africa",
+    "people": 1273.4
+   },
+   {
+    "year": "2014",
+    "region": "Europe",
+    "people": 731.7
+   },
+   {
+    "year": "2015",
+    "region": "Asia",
+    "people": 4434.8
+   },
+   {
+    "year": "2015",
+    "region": "Africa",
+    "people": 1318.0
+   },
+   {
+    "year": "2015",
+    "region": "Europe",
+    "people": 730.0
+   },
+   {
+    "year": "2016",
+    "region": "Asia",
+    "people": 4424.1
+   },
+   {
+    "year": "2016",
+    "region": "Africa",
+    "people": 1370.4
+   },
+   {
+    "year": "2016",
+    "region": "Europe",
+    "people": 727.1
+   },
+   {
+    "year": "2017",
+    "region": "Asia",
+    "people": 4409.9
+   },
+   {
+    "year": "2017",
+    "region": "Africa",
+    "people": 1432.5
+   },
+   {
+    "year": "2017",
+    "region": "Europe",
+    "people": 723.2
+   },
+   {
+    "year": "2018",
+    "region": "Asia",
+    "people": 4404.3
+   },
+   {
+    "year": "2018",
+    "region": "Africa",
+    "people": 1503.9
+   },
+   {
+    "year": "2018",
+    "region": "Europe",
+    "people": 718.6
+   },
+   {
+    "year": "2019",
+    "region": "Asia",
+    "people": 4417.2
+   },
+   {
+    "year": "2019",
+    "region": "Africa",
+    "people": 1581.6
+   },
+   {
+    "year": "2019",
+    "region": "Europe",
+    "people": 713.4
+   },
+   {
+    "year": "2020",
+    "region": "Asia",
+    "people": 4454.1
+   },
+   {
+    "year": "2020",
+    "region": "Africa",
+    "people": 1661.3
+   },
+   {
+    "year": "2020",
+    "region": "Europe",
+    "people": 708.1
+   }
+  ]
+ },
+ "semantic_types": {
+  "year": "Year",
+  "region": "Category",
+  "people": "Quantity"
+ },
+ "field_display_names": {
+  "year": "Year",
+  "region": "Region",
+  "people": "Population (millions)"
+ },
+ "chart_spec": {
+  "chartType": "Streamgraph",
+  "title": "Population by region, centred",
+  "encodings": {
+   "x": "year",
+   "y": "people",
+   "color": "region"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 320
+  }
+ }
+}

@@ -1,7 +1,7 @@
 /// Tables that a chart type works out from the rows, where it does not draw them as they are.
 namespace data
 
-/// The table a chart draws.
+/// The table a chart draws. The curve charts each have a function of their own.
 pub fn table(c: spec.Chart) -> Table fails { spec.Error } {
     match c.form {
         .Histogram => bins(c)?,
@@ -30,15 +30,9 @@ priv fn bins(c: spec.Chart) -> Table fails { spec.Error } {
             .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${c.x.field} is not a number." },
         }
     }
-    let of = Vec.filled<u64>(c.rows, 0)
-    let series: Vec<str> = []
-    if c.group is .Some(g) {
-        let (ids, names) = number_names(g.cells)
-        of = ids
-        series = names
-    }
+    let (of, series) = number_series(c)
     let notes: Vec<str> = []
-    if lost > 0 { notes.push("${rows_are(lost)} without a value for ${c.x.field} ${if lost == 1 { "is" } else { "are" }} left out.") }
+    note_left_out(mut notes, lost, c.x.field)
     if numbers.is_empty() { return Table { categories: .Numbers { values: [], missing: false }, series, values: [], gaps: [], notes } }
 
     let (low, high) = (numbers[0].0, numbers[0].0)
@@ -55,6 +49,10 @@ priv fn bins(c: spec.Chart) -> Table fails { spec.Error } {
     let values: Vec<Value> = []
     for i in 0..counts.len() { if counts[i] > 0 { values.push(Value { category: i / width, series: i % width, value: counts[i].to_f64() }) } }
     Table { categories: .Numbers { values: edges, missing: false }, series, values, gaps: [], notes }
+}
+
+priv fn note_left_out(mut notes: Vec<str>, lost: u64, field: str) {
+    if lost > 0 { notes.push("${rows_are(lost)} without a value for $field ${if lost == 1 { "is" } else { "are" }} left out.") }
 }
 
 /// At least two round edges around the values.

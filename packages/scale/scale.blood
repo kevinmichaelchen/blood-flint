@@ -8,6 +8,8 @@ pub struct Linear {
     pub ticks: Vec<f64>
     /// One for each tick.
     pub labels: Vec<str>
+    /// A bar of this size tells the scale in place of the ticks, and has the only label.
+    pub bar: Option<f64> = .None
 }
 
 /// Where `v` is between the ends, from 0 to 1.
@@ -47,6 +49,29 @@ pub fn linear(min: f64, max: f64, intervals: u64, whole: bool = false) -> Linear
     let labels: Vec<str> = []
     for t in ticks { labels.push(number(t, step, top)) }
     Linear { low: std.f64.max(step.times(from), -std.f64.MAX), high: std.f64.min(step.times(to), std.f64.MAX), ticks, labels }
+}
+
+/// An axis for standings. There is no place 0, so where whole standings would start from there, they start at 1.
+pub fn standings(low: f64, high: f64, intervals: u64, whole: bool) -> Linear {
+    let y = linear(low, high, intervals, whole)
+    if !whole || low < 1.0 || y.low != 0.0 || y.ticks.len() < 2 { return y }
+    y.low = 1.0
+    y.ticks[0] = 1.0
+    y.labels[0] = "1"
+    // The next tick is left out if it came too close.
+    if y.ticks.len() > 2 && y.ticks[1] - 1.0 < 0.75 * (y.ticks[2] - y.ticks[1]) { let _ = y.ticks.remove(1) ?? 0.0; let _ = y.labels.remove(1) ?? "" }
+    y
+}
+
+/// The least height of a scale bar, in px, where the plot has the room.
+priv const BAR: f64 = 28.0
+
+/// An axis for sizes around a middle that means nothing, `height` px high. No number belongs to a place on it.
+pub fn centred(reach: f64, height: f64, whole: bool) -> Linear {
+    let step = data.step_between(0.0, 2.0 * reach, std.num.max((height / BAR).to_u64(), 4))
+    if whole && step.exponent < 0 { step = data.Step { digit: 1, exponent: 0 } }
+    let size = step.times(1)
+    Linear { low: -reach, high: reach, ticks: [-reach, reach], labels: [number(size, step, size)], bar: .Some(size) }
 }
 
 /// Writes `v` with every digit that `step` needs. `top` is the largest size on the axis: all

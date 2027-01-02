@@ -11,6 +11,16 @@ priv const UPRIGHT: f64 = 60.0
 /// The least height of a plot.
 priv const LEAST: f64 = 60.0
 
+/// Which way the values of an upright chart run.
+@derive(Copy, Eq, Show)
+pub enum Runs {
+    Up
+    /// Standings, with the first at the top.
+    Down
+    /// Sizes around the middle, told by a scale bar. `low` and `high` are how far they go from it.
+    Middle
+}
+
 pub struct Request {
     /// For the class and role description of the SVG.
     pub kind: str
@@ -35,6 +45,7 @@ pub struct Request {
     pub mirrored: bool = false
     /// For a sideways chart along time or numbers, which then need not show zero.
     pub timeline: Option<data.Labels> = .None
+    pub runs: Runs = .Up
     /// How many bars stand side by side in each category.
     pub lanes: u64 = 1
     /// For a sideways chart: the least height of a category in which every bar can be seen.
@@ -56,9 +67,10 @@ pub struct Plot {
     pub y: scale.Linear
     pub notes: Vec<str>
     pub sideways: bool = false
+    pub down: bool = false
 }
 
-pub fn Plot.y_at(p: Plot, v: f64) -> f64 { p.area.bottom() - p.y.place(v) * p.area.h }
+pub fn Plot.y_at(p: Plot, v: f64) -> f64 { if p.down { p.area.y + p.y.place(v) * p.area.h } else { p.area.bottom() - p.y.place(v) * p.area.h } }
 
 /// Where a sideways chart has the value `v`.
 pub fn Plot.across(p: Plot, v: f64) -> f64 { if p.along is .Some(a) { a.place(v) } else { p.area.x + p.y.place(v) * p.area.w } }
@@ -181,6 +193,25 @@ priv fn widest<M: scene.Measure>(labels: Vec<str>, font: scene.Font, m: M) -> f6
     w
 }
 
+/// How far the middle of a scale bar and the end of its label are from the plot.
+priv const BAR: f64 = 10.0
+priv const BAR_LABEL: f64 = 15.0
+
+/// The room on the left of the plot for what tells the values.
+priv fn margin<M: scene.Measure>(y: scale.Linear, k: Look, m: M) -> f64 { k.pad + widest(y.labels, k.label, m) + if y.bar is .Some(_) { BAR_LABEL } else { 8.0 } }
+
+/// A bar beside the plot that shows how high a size is.
+priv fn draw_bar<M: scene.Measure>(mut p: Plot, size: f64, k: Look, width: f64, m: M) {
+    let (x, middle) = (p.area.x - BAR, p.area.y + p.area.h / 2.0)
+    let half = (p.y_at(0.0) - p.y_at(size)) / 2.0
+    p.scene.open(scene.Group { class: "scale-bar" })
+    rule(mut p.scene, x, middle - half, x, middle + half, .Ink)
+    for y in [middle - half, middle + half] { rule(mut p.scene, x - 3.0, y, x + 3.0, y, .Ink) }
+    p.scene.close()
+    let (l, _) = k.fit(p.y.labels[0], k.label, width, 1, m)
+    put(mut p.scene, l, p.area.x - BAR_LABEL, middle, .End, .Ink, "scale-label")
+}
+
 /// One way to draw the frame, with everything in its place, and what it costs the reader.
 priv struct Plan {
     look: Look
@@ -262,7 +293,7 @@ priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M)
     let guess = k.gap + 2.0 * k.line() + x_title + k.pad
     let fair = std.f64.min(r.height * 0.55, cap(r) - top - guess)
     let (guessed, _) = best_ticks(r, k, std.f64.max(std.f64.max(goal(r) - top - guess, fair), LEAST))
-    let left = k.pad + widest(guessed.labels, k.label, m) + 8.0
+    let left = margin(guessed, k, m)
     let band = scale.Band { start: left, width: width - left - k.pad, count: r.categories.len() }
 
     let choices = label_choices(r.categories, spaced_of(r, band), r.edges, band, width, k, m)
@@ -277,11 +308,11 @@ priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M)
         let h = std.f64.max(std.f64.max(goal(r) - top - under, share), LEAST)
         let (ticks, lost) = best_ticks(r, k, h)
         // Wider tick labels than the first guess would run off the left.
-        if k.pad + widest(ticks.labels, k.label, m) + 8.0 > left + 0.001 {
+        if margin(ticks, k, m) > left + 0.001 {
             ticks = copy_linear(guessed)
             lost = squashed(h * used(ticks, r.low, r.high), goal(r) * DATA_SHARE)
         }
-        h = std.f64.max(h, (ticks.ticks.len() - 1).to_f64() * (k.line() + 1.0))
+        h = std.f64.max(h, steps_in(r, ticks) * (k.line() + 1.0))
         let all = std.f64.ceil(top + h + under)
         let cost = fixed + choices[c].cost + lost + 40.0 * std.f64.max(all / goal(r) - 1.0, 0.0)
         if is_cramped(r, ticks, h, all) { cost += CRAMPED }
@@ -296,13 +327,12 @@ priv fn plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, m: M)
 
 priv fn is_cramped(r: Request, y: scale.Linear, plot: f64, height: f64) -> bool { plot * used(y, r.low, r.high) < height * LEAST_SHARE }
 
-priv fn copy_linear(y: scale.Linear) -> scale.Linear { scale.Linear { low: y.low, high: y.high, ticks: y.ticks.clone(), labels: y.labels.clone() } }
+priv fn copy_linear(y: scale.Linear) -> scale.Linear { scale.Linear { low: y.low, high: y.high, ticks: y.ticks.clone(), labels: y.labels.clone(), bar: y.bar } }
 
 /// Draws everything but the data, in the way that costs the reader least of all those tried.
 pub fn frame<M: scene.Measure>(r: Request, m: M) -> Plot {
     if r.sideways { return side_frame(r, m) }
-    let guess = scale.linear(r.low, r.high, 6, r.whole)
-    let width = choose_width(r, widest(guess.labels, LABEL, m) + LOOKS[0].pad + 8.0, m)
+    let width = choose_width(r, margin(axis_for(r, 6, goal(r)), LOOKS[0], m), m)
     // Each plan costs less than the one before. The first look always gives one.
     let plans: Vec<Plan> = []
     let least = std.f64.INFINITY
@@ -325,14 +355,15 @@ priv fn draw_frame<M: scene.Measure>(r: Request, p: Plan, width: f64, m: M) -> P
         notes.push(too_high(p.height, limit))
     }
     for n in p.below.notes { notes.push(n.clone()) }
-    let out = Plot { scene: draw_head(r, p.head, k, width, p.height), area, band: p.band, along: spaced_of(r, p.band), y: copy_linear(p.y), notes }
+    let out = Plot { scene: draw_head(r, p.head, k, width, p.height), area, band: p.band, along: spaced_of(r, p.band), y: copy_linear(p.y), notes, down: r.runs == .Down }
     out.scene.open(scene.Group { class: "grid" })
     for t in out.y.ticks { let at = out.y_at(t); rule(mut out.scene, left, at, area.right(), at, .SurfaceAlt) }
     out.scene.close()
-    for i in 0..out.y.ticks.len() {
+    if out.y.bar is .Some(size) { draw_bar(mut out, size, k, width, m) }
+    else { for i in 0..out.y.ticks.len() {
         let (l, _) = k.fit(out.y.labels[i], k.label, width, 1, m)
         put(mut out.scene, l, left - 8.0, out.y_at(out.y.ticks[i]), .End, .Ink, "y-label")
-    }
+    } }
     if out.along is .Some(_) {
         out.scene.open(scene.Group { class: "x-tick" })
         for x in p.below.ticks { rule(mut out.scene, x, area.bottom(), x, area.bottom() + 4.0, .Muted) }

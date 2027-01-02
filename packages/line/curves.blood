@@ -1,0 +1,200 @@
+/// Range area charts, ECDF plots and density plots.
+namespace line
+
+priv fn outline(there: Vec<(f64, f64)>, back: Vec<(f64, f64)>) -> scene.Geom {
+    let segs: Vec<scene.Seg> = []
+    for i in 0..there.len() { let (x, y) = there[i]; segs.push(if i == 0 { .Move { x, y } } else { .Line { x, y } }) }
+    for i in 0..back.len() { let (x, y) = back[back.len() - 1 - i]; segs.push(.Line { x, y }) }
+    segs.push(.Close)
+    .Path { segs }
+}
+
+/// The bands of one series as drawn: the shapes, and the lines along their tops and bottoms. The top has both ends.
+priv struct Bands { shapes: Vec<scene.Geom> = [], tops: Vec<Vec<(f64, f64)>> = [], bottoms: Vec<Vec<(f64, f64)>> = [], lone: Vec<(f64, f64, f64)> = [], places: Vec<(f64, f64)> = [], thin: u64 = 0 }
+
+priv fn bands_of(p: plot.Plot, t: data.Table, low: Vec<Point>, high: Vec<Point>) -> Bands {
+    let out = Bands {}
+    let i: u64 = 0
+    while i < high.len() {
+        let first = i
+        let (there, back): (Vec<(f64, f64)>, Vec<(f64, f64)>) = ([], [])
+        let thick = 0.0
+        while i < high.len() && (i == first || !high[i].breaks) {
+            let x = p.x_at(t.categories, high[i].category)
+            let (a, b) = (p.y_at(low[i].value), p.y_at(high[i].value))
+            there.push((x, b))
+            back.push((x, a))
+            thick = std.f64.max(thick, written(a) - written(b))
+            i += 1
+        }
+        let n = there.len() - 1
+        let ((x0, y0), (x1, y1)) = (there[0], back[n])
+        if thick < 1.0 || (n > 0 && written(x1) - written(x0) < 1.0) { out.thin += 1 }
+        if n == 0 {
+            out.shapes.push(.Box { rect: scene.Rect { x: x0 - SLIVER, y: y0, w: 2.0 * SLIVER, h: y1 - y0 }, radius: 0.0 })
+            out.lone.push((written(x0 - SLIVER), written(y0), written(y1)))
+            out.places.push((t.categories.position(high[first].category), written(x0 - SLIVER)))
+            continue
+        }
+        out.shapes.push(outline(there, back))
+        let top: Vec<(f64, f64)> = [(x0, back[0].1)]
+        for q in there { top.push(q) }
+        top.push((x1, y1))
+        out.tops.push(move top)
+        out.bottoms.push(move back)
+    }
+    out
+}
+
+/// Bands from a low to a high value. The edges of all bands are on top of all the fills, so that no band can hide
+/// inside another.
+pub fn draw_range<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.range(c)?
+    plot.check_limits(t, "points", spec.MAX_ROWS)?
+    let floor = t.duplicate()
+    for i in 0..t.starts.len() { floor.values[i].value = t.starts[i] }
+    let ((low, _, kept), (_, high, _)) = (extent(floor), extent(t))
+    let (from, to) = scale.range(low, high)
+    let r = plot.request(c, t, "range-area-chart", from, to)
+    r.spaced = true
+    let p = plot.frame(r, m)
+    plot.describe(mut p, "Range area chart", t, low, high)
+
+    let (lows, highs) = (points(floor, t.categories.placed()), points(t, t.categories.placed()))
+    let all: Vec<Bands> = []
+    for s in 0..highs.len() { all.push(bands_of(p, t, lows[s], highs[s])) }
+    for edge in [false, true] {
+        p.scene.open(scene.Group { class: if edge { "edges" } else { "areas" } })
+        for s in 0..all.len() {
+            if all[s].shapes.is_empty() { continue }
+            let paint = scene.Paint.Series(s.to_u32())
+            p.scene.open(scene.Group { class: if edge { "edge" } else { "area" }, id: name_of(t, s) })
+            for g in all[s].shapes { p.scene.shape(if edge { scene.Shape { geom: g.clone(), stroke: paint, width: 1.5 } } else { scene.Shape { geom: g.clone(), fill: paint } }) }
+            p.scene.close()
+        }
+        p.scene.close()
+    }
+    if kept == 0 { plot.no_data(mut p, m) }
+
+    let notes = plot.all_notes(t, p)
+    plot.note_lost(mut notes, t.values.len() - kept)
+    let (thin, hidden): (u64, u64) = (0, 0)
+    let (tops, bottoms, lone): (Vec<Shown>, Vec<Shown>, Vec<(f64, f64)>) = ([], [], [])
+    for b in all {
+        thin += b.thin
+        for at in b.places { lone.push(at) }
+        if b.shapes.is_empty() { continue }
+        let top = shown(b.tops)
+        top.dots = b.lone.clone()
+        tops.push(move top)
+        bottoms.push(shown(b.bottoms))
+    }
+    for i in 0..tops.len() {
+        for j in i + 1..tops.len() { if hides(tops[j], tops[i]) && hides(bottoms[j], bottoms[i]) { hidden += 1; break } }
+    }
+    if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "band lies" } else { "bands lie" }} under another all the way, and cannot be seen.") }
+    note_thin(mut notes, thin, crowded(mut lone))
+    (p.scene, notes)
+}
+
+/// Steps from 0 to 1. Each curve runs over the whole axis, as no value is below the first or above the last.
+pub fn draw_ecdf<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = data.ecdf(c)?
+    plot.check_limits(t, "points", spec.MAX_ROWS)?
+    let r = plot.request(c, t, "ecdf-plot", 0.0, 1.0)
+    r.spaced = true
+    let p = plot.frame(r, m)
+    plot.describe(mut p, "ECDF plot", t, 0.0, 1.0)
+    plot.baseline(mut p)
+    let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
+    let lines = points(t, t.categories.placed())
+    p.scene.open(scene.Group { class: "lines" })
+    for s in 0..lines.len() {
+        if lines[s].is_empty() { continue }
+        let y = p.y_at(0.0)
+        let curve: Vec<(f64, f64)> = [(p.area.x, y)]
+        for q in lines[s] {
+            let x = p.x_at(t.categories, q.category)
+            curve.push((x, y))
+            y = p.y_at(q.value)
+            curve.push((x, y))
+        }
+        curve.push((p.area.right(), y))
+        drawn.push([move curve])
+        draw_line(mut p.scene, name_of(t, s), s, drawn[drawn.len() - 1])
+    }
+    p.scene.close()
+    if drawn.is_empty() { plot.no_data(mut p, m) }
+    let notes = plot.all_notes(t, p)
+    note_hidden(mut notes, drawn)
+    (p.scene, notes)
+}
+
+/// With four digits, as no one can see more in a curve.
+priv fn rough(v: f64) -> str {
+    let step = data.Step { digit: 1, exponent: std.f64.floor(std.f64.log10(v)).to_i64() - 3 }
+    scale.short_number(step.times(std.f64.round(step.count(v)).to_i64()))
+}
+
+/// How the curves were made, without which their heights mean little.
+priv fn method(e: data.Estimate) -> str {
+    let (low, high) = (e.bandwidths[0], e.bandwidths[0])
+    for w in e.bandwidths { low = std.f64.min(low, w); high = std.f64.max(high, w) }
+    let (a, b) = (rough(low), rough(high))
+    let width = if a == b { "a bandwidth of $a" } else { "bandwidths from $a to $b" }
+    "Densities are Gaussian estimates with $width by Silverman's rule${if e.guessed { ", or from a tenth of the value where all are the same" } else { "" }}. Each has an area of 1."
+}
+
+/// The least that a curve can have of its width, its height and its area, and still be read.
+priv fn is_distorted(p: plot.Plot, t: data.Table, curve: Vec<(f64, f64)>) -> bool {
+    let n = curve.len()
+    let (floor, top, area) = (written(p.y_at(0.0)), std.f64.INFINITY, 0.0f64)
+    for i in 0..n {
+        top = std.f64.min(top, written(curve[i].1))
+        if i > 0 { area += (written(curve[i].0) - written(curve[i - 1].0)) * (floor - (written(curve[i].1) + written(curve[i - 1].1)) / 2.0) }
+    }
+    let last = t.categories.placed() - 1
+    let across = (t.categories.position(last) - t.categories.position(0)) / (p.x_at(t.categories, last) - p.x_at(t.categories, 0))
+    let whole = area * across * ((p.y.high - p.y.low) / p.area.h)
+    written(curve[n - 1].0) - written(curve[0].0) < 1.0 || floor - top < 1.0 || std.f64.abs(whole - 1.0) > 0.05
+}
+
+/// One curve is filled. Several are lines, as fills would cover each other.
+pub fn draw_density<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let e = data.density(c)?
+    let t = e.table
+    plot.check_limits(t, "points", spec.MAX_ROWS)?
+    let (_, high, _) = extent(t)
+    let r = plot.request(c, t, "density-plot", 0.0, high)
+    r.spaced = true
+    let p = plot.frame(r, m)
+    plot.describe(mut p, "Density plot", t, 0.0, high)
+    let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
+    let lines = points(t, t.categories.placed())
+    let one = e.bandwidths.len() == 1
+    if !one { plot.baseline(mut p) }
+    let odd: u64 = 0
+    p.scene.open(scene.Group { class: if one { "areas" } else { "lines" } })
+    for s in 0..lines.len() {
+        if lines[s].is_empty() { continue }
+        let curve: Vec<(f64, f64)> = []
+        for q in lines[s] { curve.push((p.x_at(t.categories, q.category), p.y_at(q.value))) }
+        if is_distorted(p, t, curve) { odd += 1 }
+        if one {
+            let floor: Vec<(f64, f64)> = [(curve[0].0, p.y_at(0.0)), (curve[curve.len() - 1].0, p.y_at(0.0))]
+            p.scene.open(scene.Group { class: "area", id: name_of(t, s) })
+            p.scene.shape(scene.Shape { geom: outline(curve, floor), fill: .Series(s.to_u32()) })
+            p.scene.close()
+        }
+        drawn.push([move curve])
+        if !one { draw_line(mut p.scene, name_of(t, s), s, drawn[drawn.len() - 1]) }
+    }
+    p.scene.close()
+    if one { plot.baseline(mut p) }
+    if drawn.is_empty() { plot.no_data(mut p, m) }
+    let notes = plot.all_notes(t, p)
+    if !drawn.is_empty() { notes.push(method(e)) }
+    if !one { note_hidden(mut notes, drawn) }
+    if odd > 0 { notes.push("$odd ${if odd == 1 { "curve is" } else { "curves are" }} too narrow or too flat to be seen at ${if odd == 1 { "its" } else { "their" }} true size.") }
+    (p.scene, notes)
+}

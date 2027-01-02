@@ -945,10 +945,10 @@ priv fn Spot.meets(p: Spot, q: Spot) -> bool {
 }
 
 /// Where a series is drawn: its dots, and its lines by the spoke they start at.
-priv struct Ink { dots: Vec<Spot> = [], lines: Vec<Option<(Spot, Spot)>> = [], centre: Option<Spot> = .None, at: Vec<Option<Spot>> = [] }
+priv struct RadarInk { dots: Vec<Spot> = [], lines: Vec<Option<(Spot, Spot)>> = [], centre: Option<Spot> = .None, at: Vec<Option<Spot>> = [] }
 
-priv fn ink_of(s0: u64, n: u64, present: Vec<bool>, values: Vec<f64>, outer: f64, rad: f64) -> Ink {
-    let ink = Ink {}
+priv fn radar_ink(s0: u64, n: u64, present: Vec<bool>, values: Vec<f64>, outer: f64, rad: f64) -> RadarInk {
+    let ink = RadarInk {}
     for i in 0..n {
         if !present[s0 * n + i] { ink.at.push(.None); continue }
         let p = Spot { spoke: i, out: if outer > 0.0 { values[s0 * n + i] / outer * rad } else { 0.0 } }
@@ -965,7 +965,7 @@ priv fn ink_of(s0: u64, n: u64, present: Vec<bool>, values: Vec<f64>, outer: f64
 }
 
 /// Whether all of `a` is under `b`.
-priv fn is_under(a: Ink, b: Ink) -> bool {
+priv fn is_under(a: RadarInk, b: RadarInk) -> bool {
     let n = a.at.len()
     for p in a.dots {
         let hit = (b.centre is .Some(q) && p.meets(q)) || (b.at[p.spoke] is .Some(q) && p.meets(q))
@@ -1142,8 +1142,8 @@ priv fn check_radar(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, n
     }
     // Hidden series: every dot and line lies under a later one.
     let order: Vec<u64> = []
-    let inks: Vec<Ink> = []
-    for s0 in 0..m { if active[s0] { order.push(s0); inks.push(ink_of(s0, n, raw.present, raw.values, outer, rad)) } }
+    let inks: Vec<RadarInk> = []
+    for s0 in 0..m { if active[s0] { order.push(s0); inks.push(radar_ink(s0, n, raw.present, raw.values, outer, rad)) } }
     let hidden_lines = 0u64
     for ia in 0..order.len() {
         for ib in ia + 1..order.len() {

@@ -1,0 +1,220 @@
+/// Works out from the rows of a spec what a curve chart should show. Nothing here comes from the code that draws it.
+namespace audit
+
+/// The number in these places, or 0 in a shorter text.
+priv fn digits_in(s: str, from: u64, to: u64) -> i64 { if s.len() < to { 0 } else { std.num.parse_i64(s[from..to]) ?? 0 } }
+
+/// The time that a cell names, in seconds. None unless it is written in one of a few shapes.
+fn seconds_of(text: str) -> Option<i64> {
+    let s = if text.len() > 16 && text.ends_with("Z") { text[0..text.len() - 1].clone() } else { text.clone() }
+    // A fraction of a second, which has to be nothing.
+    if s.len() > 20 && s.byte(19) == '.' { for i in 20..s.len() { if s.byte(i) != '0' { return .None } }; s = s[0..19].clone() }
+    let shape = ""
+    for i in 0..s.len() { let b = s.byte(i); shape.push(if b >= '0' && b <= '9' { "9" } else if b == 'T' && i == 10 { " " } else if b >= 128 { "?" } else { s[i..i + 1] }) }
+    let (month, day): (i64, i64) = match shape {
+        "9999" => (1i64, 1i64),
+        "9999-Q9" => (digits_in(s, 6, 7) * 3 - 2, 1),
+        "9999-99" => (digits_in(s, 5, 7), 1),
+        "9999-99-99" | "9999-99-99 99:99" | "9999-99-99 99:99:99" => (digits_in(s, 5, 7), digits_in(s, 8, 10)),
+        _ => return .None,
+    }
+    let (h, m, sec) = (digits_in(s, 11, 13), digits_in(s, 14, 16), digits_in(s, 17, 19))
+    if month < 1 || month > 12 || day < 1 || day > 31 || h > 23 || m > 59 || sec > 59 { return .None }
+    let d = std.time.date(digits_in(s, 0, 4).to_i32(), std.time.Month(month.to_u8()), std.time.Day(day.to_u8())) catch { std.Malformed { .. } => return .None }
+    .Some(std.time.days_from_civil(d) * 86_400 + h * 3600 + m * 60 + sec)
+}
+
+/// Numbers the names in the order they come up. The rows without one are last, unless another spells it out.
+priv fn by_name(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
+    let known = std.BTreeMap.new<str, u64>()
+    let names: Vec<str> = []
+    let of: Vec<u64> = []
+    for round in [false, true] {
+        for i in 0..cells.len() {
+            if !round { of.push(0) }
+            if (cells[i] == .Missing) != round { continue }
+            let name = name_in(cells[i])
+            if known.get_cloned(name) is .Some(id) { of[i] = id; continue }
+            of[i] = names.len()
+            let _ = known.insert(name.clone(), names.len())
+            names.push(name)
+        }
+    }
+    (of, names)
+}
+
+priv fn by_series(c: spec.Chart) -> (Vec<u64>, Vec<str>) {
+    let none: Vec<str> = []
+    if c.group is .Some(g) { by_name(g.cells) } else { (Vec.filled<u64>(c.rows, 0), none) }
+}
+
+/// Where each row is along x, and what the axis there should have. Rows without a place come after the last one.
+priv fn by_place(e: spec.Encoding) -> (Vec<u64>, data.Labels) {
+    let (numbers, texts, dates, all) = (0u64, 0u64, 0u64, 0u64)
+    for c in e.cells { match c { .Missing => {}, .Number(_) => { numbers += 1; all += 1 }, .Text(s) => { texts += 1; all += 1; if s.len() >= 7 && seconds_of(s) is .Some(_) { dates += 1 } }, .Flag(_) => all += 1 } }
+    let numeric = if e.kind is .Some(k) { k == .Measure } else { all > 0 && numbers == all }
+    let dated = if e.kind is .Some(k) { k == .Date } else { all > 0 && dates == all }
+    if !numeric && !dated { let (of, names) = by_name(e.cells); return (of, .Names(names)) }
+    let at: Vec<Option<f64>> = []
+    for c in e.cells { at.push(if c == .Missing { .None } else if dated { seconds_of(name_in(c)).map { move t => t.to_f64() } } else if c is .Number(n) { .Some(n + 0.0) } else { .None }) }
+    let sorted: Vec<f64> = []
+    for p in at { if p is .Some(v) { sorted.push(v) } }
+    sorted.sort_by { (p: f64, q: f64) -> Ordering => by_size(p, q) }
+    let places: Vec<f64> = []
+    for v in sorted { if places.is_empty() || places[places.len() - 1] < v { places.push(v) } }
+    let of: Vec<u64> = []
+    for p in at { of.push(if p is .Some(v) { first_not_below(places, v) } else { places.len() }) }
+    let gone = places.len() < of.len() && at.contains(.None)
+    if !dated { return (of, .Numbers { values: places, missing: gone }) }
+    let moments: Vec<data.Moment> = []
+    for v in places { moments.push(data.Moment { seconds: v.to_i64(), unit: .Day }) }
+    (of, .Dates { moments, undated: gone })
+}
+
+/// How many of the numbers, which are in order, are below `v`.
+fn first_not_below(sorted: Vec<f64>, v: f64) -> u64 {
+    let (low, high) = (0u64, sorted.len())
+    while low < high { let mid = (low + high) / 2; if sorted[mid] < v { low = mid + 1 } else { high = mid } }
+    low
+}
+
+priv fn rows_with(n: u64, one: str, many: str) -> str { if n == 1 { "1 row $one" } else { "$n rows $many" } }
+
+priv fn is_score(c: spec.Chart) -> bool { c.form == .Bump && (c.y.semantic == "Score" || c.y.semantic == "Level") }
+
+/// What the title above the plot should say.
+fn title_up(c: spec.Chart) -> str {
+    let y = c.y.title
+    if is_score(c) { return if y.trim().is_empty() { "Rank" } else { "Rank (from $y)" } }
+    if c.form != .RangeArea { return y.clone() }
+    let z = if c.other is .Some(e) { e.title.trim() } else { "" }
+    if y.trim() == z || z.is_empty() { y.trim().clone() } else if y.trim().is_empty() { z } else { "${y.trim()} to $z" }
+}
+
+/// The table of a curve chart, with the notes that its rows call for, word for word. A density plot has a value for
+/// each series that has a curve, at the start of its axis.
+fn raw_table(c: spec.Chart) -> data.Table {
+    let (of, series) = by_series(c)
+    if c.form is .Ecdf | .Density { return only_x(c, of, series) }
+    let (at, categories) = by_place(c.x)
+    let t = data.Table { categories, series, values: [], gaps: [], notes: [] }
+    let width = std.num.max(t.series.len(), 1)
+    let groups = std.BTreeMap.new<u64, Vec<u64>>()
+    for i in 0..c.rows {
+        let code = at[i] * width + of[i]
+        let rows = groups.remove(code) ?? []
+        rows.push(i)
+        let _ = groups.insert(code, move rows)
+    }
+    let band = c.form == .RangeArea
+    let counting = c.y.aggregate == .Some(.Count)
+    let (empty, several, turned): (u64, u64, u64) = (0, 0, 0)
+    for (code, rows) in groups.entries_cloned() {
+        let found: Vec<(f64, f64)> = []
+        for i in rows {
+            if counting { found.push((1.0, 1.0)); continue }
+            let (low, high) = (c.y.cells[i].clone(), if band && c.other is .Some(e) { e.cells[i].clone() } else { c.y.cells[i].clone() })
+            if low is .Number(a) && high is .Number(b) { if a > b { turned += 1; found.push((b, a)) } else { found.push((a, b)) } } else { empty += 1 }
+        }
+        if found.is_empty() { t.gaps.push((code / width, code % width)); continue }
+        if found.len() > 1 { several += 1 }
+        let (low, high) = found[0]
+        if band { for (a, b) in found { low = std.f64.min(low, a); high = std.f64.max(high, b) } }
+        else if counting { high = found.len().to_f64() }
+        else if found.len() > 1 {
+            let sum = Exact {}
+            for (a, _) in found { sum.add(a) }
+            high = sum.value() / if c.y.aggregate == .Some(.Mean) { found.len().to_f64() } else { 1.0 }
+        }
+        t.values.push(data.Value { category: code / width, series: code % width, value: high + 0.0 })
+        if band { t.starts.push(low + 0.0) }
+    }
+    if band {
+        if turned > 0 { t.notes.push(rows_with(turned, "had the low above the high, so the two were swapped.", "had the low above the high, so the two were swapped.")) }
+        if several > 0 { t.notes.push("$several of the bands cover${if several == 1 { "s" } else { "" }} several rows with the same category and series, from the lowest value to the highest.") }
+        if empty > 0 { t.notes.push(rows_with(empty, "without both ends is left out.", "without both ends are left out.")) }
+        return t
+    }
+    let gap = "without a value for ${c.y.field} left a gap."
+    if empty > 0 { t.notes.push(rows_with(empty, gap, gap)) }
+    if several > 0 && c.y.aggregate is .None { t.notes.push("$several of the points add${if several == 1 { "s" } else { "" }} up several rows with the same category and series. Set aggregate to choose how rows combine.") }
+    if is_score(c) { rank(mut t) }
+    t
+}
+
+/// Each value becomes one more than how many of its category are larger.
+priv fn rank(mut t: data.Table) {
+    let i: u64 = 0
+    while i < t.values.len() {
+        let all: Vec<f64> = []
+        let end = i
+        while end < t.values.len() && t.values[end].category == t.values[i].category { all.push(-t.values[end].value); end += 1 }
+        all.sort_by { (p: f64, q: f64) -> Ordering => by_size(p, q) }
+        for k in i..end { t.values[k].value = first_not_below(all, -t.values[k].value).to_f64() + 1.0 }
+        i = end
+    }
+    t.notes.push("Ranks are worked out from the values, with the largest first.")
+}
+
+/// The numbers of each series in order, one for each row.
+fn samples(c: spec.Chart, of: Vec<u64>, count: u64) -> Vec<Vec<f64>> {
+    let out: Vec<Vec<f64>> = []
+    for _ in 0..count { out.push([]) }
+    for i in 0..c.rows { if c.x.cells[i] is .Number(n) { out[of[i]].push(n + 0.0) } }
+    for list in mut out { list.sort_by { (p: f64, q: f64) -> Ordering => by_size(p, q) } }
+    out
+}
+
+/// The same for a chart with its table, which has the names.
+fn samples_of(c: spec.Chart, t: data.Table) -> Vec<Vec<f64>> {
+    let (of, _) = by_series(c)
+    samples(c, of, std.num.max(t.series.len(), 1))
+}
+
+priv fn only_x(c: spec.Chart, of: Vec<u64>, series: Vec<str>) -> data.Table {
+    let all = samples(c, of, std.num.max(series.len(), 1))
+    let t = data.Table { categories: .Numbers { values: [], missing: false }, series: series.clone(), values: [], gaps: [], notes: [] }
+    let found: u64 = 0
+    for list in all { found += list.len() }
+    if found < c.rows { t.notes.push(rows_with(c.rows - found, "without a value for ${c.x.field} is left out.", "without a value for ${c.x.field} are left out.")) }
+    if c.form == .Density {
+        let (from, to) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+        for s in 0..all.len() {
+            if all[s].is_empty() { continue }
+            let (w, _) = bell_width(all[s])
+            from = std.f64.min(from, all[s][0] - 3.0 * w)
+            to = std.f64.max(to, all[s][all[s].len() - 1] + 3.0 * w)
+            t.values.push(data.Value { category: 0, series: s, value: 1.0 })
+        }
+        if found > 0 { t.categories = .Numbers { values: [from, to], missing: false } }
+        return t
+    }
+    let points: Vec<data.Value> = []
+    let (_, places) = by_place(c.x)
+    let .Numbers { values: at, .. } = places else { return t }
+    for s in 0..all.len() { for i in 0..all[s].len() {
+        // The last of equal numbers has all of them behind it.
+        if i + 1 < all[s].len() && all[s][i + 1] == all[s][i] { continue }
+        points.push(data.Value { category: first_not_below(at, all[s][i]), series: s, value: (i + 1).to_f64() / all[s].len().to_f64() })
+    } }
+    points.sort_by { (p: data.Value, q: data.Value) -> Ordering => if p.category != q.category { p.category.cmp(q.category) } else { p.series.cmp(q.series) } }
+    t.categories = .Numbers { values: at.clone(), missing: false }
+    t.values = points
+    t
+}
+
+/// The bandwidth of a density curve by Silverman's rule of thumb, and whether it had to be guessed.
+fn bell_width(sorted: Vec<f64>) -> (f64, bool) {
+    let n = sorted.len()
+    let (first, last) = (sorted[0], sorted[n - 1])
+    let size = std.f64.max(std.f64.abs(first), std.f64.abs(last))
+    let shrink = 1.06 / std.f64.pow(n.to_f64(), 0.2)
+    if last - first <= 1.0e-9 * size { return (shrink * if size == 0.0 { 1.0 } else { 0.1 * size }, true) }
+    // The mean of the squares less the square of the mean, in units of the largest size from the first.
+    let (sum, squares) = (0.0f64, 0.0f64)
+    for v in sorted { let d = (v - first) / (last - first) - 0.5; sum += d; squares += d * d }
+    let mean = sum / n.to_f64()
+    let spread = std.f64.sqrt(squares / n.to_f64() - mean * mean) * (last - first)
+    let quarters = (sorted[3 * (n - 1) / 4] - sorted[(n - 1) / 4]) / 1.34
+    (shrink * if quarters > 1.0e-9 * size && quarters < spread { quarters } else { spread }, false)
+}

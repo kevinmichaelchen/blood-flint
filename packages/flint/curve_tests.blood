@@ -1,0 +1,543 @@
+/// Range area charts, ECDF plots, density plots, streamgraphs and bump charts.
+namespace flint
+
+priv const CURVES: [spec.Form; 5] = [.RangeArea, .Ecdf, .Density, .Streamgraph, .Bump]
+
+/// One row: its place along x, its series, its value, and the other end of a band.
+priv struct Row { x: spec.Cell, g: str = "a", y: spec.Cell = .Missing, z: spec.Cell = .Missing }
+
+priv fn curve(form: spec.Form, rows: Vec<Row>, grouped: bool, kind: spec.Kind, width: f64 = 320.0) -> spec.Chart {
+    let x = spec.Encoding { field: "x", title: "Place", kind: .Some(kind) }
+    let y = spec.Encoding { field: "y", title: if form == .Ecdf { "Cumulative proportion" } else if form == .Density { "Density" } else { "Value" }, kind: .Some(.Measure) }
+    let z = spec.Encoding { field: "z", title: "Top", kind: .Some(.Measure) }
+    let g = spec.Encoding { field: "g", title: "Series", kind: .Some(.Name) }
+    for r in rows { x.cells.push(r.x.clone()); y.cells.push(r.y.clone()); z.cells.push(r.z.clone()); g.cells.push(words(r.g)) }
+    spec.Chart { form, x, y, other: if form == .RangeArea { .Some(z) } else { .None }, group: if grouped { .Some(g) } else { .None }, rows: rows.len(), width, height: 320.0, max_width: .Some(width) }
+}
+
+priv fn drawn_from(c: spec.Chart) -> Drawing fails { spec.Error } {
+    let (s, notes) = draw(c, scene.TableMeasure {})?
+    Drawing { scene: s, notes, chart: c.clone() }
+}
+
+priv fn refused(c: spec.Chart) -> str {
+    let _ = draw(c, scene.TableMeasure {}) catch { e => return e.message() }
+    ""
+}
+
+/// A spec of one of the five types with rows of x, y, z and g.
+priv fn curve_text(name: str, rows: str, more: str = "") -> str {
+    let channels = match name { "Range Area Chart" => "\"x\":\"x\",\"y\":\"y\",\"y2\":\"z\"", "ECDF Plot" | "Density Plot" => "\"x\":\"x\"", _ => "\"x\":\"x\",\"y\":\"y\"" }
+    "{\"data\":{\"values\":[$rows]},\"chart_spec\":{\"chartType\":\"$name\",\"encodings\":{$channels${if rows.contains("\"g\"") { ",\"color\":\"g\"" } else { "" }}}}$more}"
+}
+
+/// Lines drawn by hand, as x:y and then the series, for the types with a value.
+priv fn xy(text: str) -> str {
+    let out: Vec<str> = []
+    for part in text.split(" ") {
+        let f: Vec<str> = []
+        for p in part.split(":") { f.push(p.clone()) }
+        out.push("{\"x\":${f[0]},\"y\":${f[1]}${if f.len() > 2 { ",\"g\":\"${f[2]}\"" } else { "" }}${if f.len() > 3 { ",\"z\":${f[3]}" } else { "" }}}")
+    }
+    std.text.join(out, ",")
+}
+
+priv fn faults_of(d: Drawing) -> str fails { spec.Error } { std.text.join(check(d)?, "; ") }
+
+/// The notes that hold these words.
+priv fn said(d: Drawing, words: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in d.notes { if n.contains(words) { out.push(n.clone()) } }
+    out
+}
+
+/// What a row can hold: nothing at all, no value, or one of these. Bands have two ends.
+priv fn state(form: spec.Form, k: u64, mut r: Row) -> bool {
+    if k == 0 { return false }
+    if form == .RangeArea {
+        let (low, high): (f64, f64) = match k { 2 => (1.0, 3.0), 3 => (3.0, 1.0), 4 => (0.0, 0.0), 5 => (-2.0, 7.0), _ => (1.0, 3.01) }
+        if k != 1 { r.y = .Number(low) }
+        r.z = .Number(high)
+        return true
+    }
+    let values: [f64; 7] = if form is .Bump | .Area { [0.0, 0.0, 1.0, 2.0, 2.0, 2.5, -4.0] } else { [0.0, 0.0, 0.0, 0.01, 2.5, 3.0, 7.0] }
+    if k != 1 { r.y = .Number(values[k]) }
+    true
+}
+
+priv fn curve_values(form: spec.Form, cats: u64, keys: u64, kind: spec.Kind, ranked: bool = false) -> Tally fails { spec.Error } {
+    let t = tally()
+    let total: u64 = 1
+    for _ in 0..cats * keys { total *= 7 }
+    for code in 0..total {
+        let rows: Vec<Row> = []
+        let rest = code
+        for i in 0..cats * keys {
+            let r = Row { x: if kind == .Date { .Text(UNEVEN[i / keys].clone()) } else if kind == .Name { .Text("c${i / keys}") } else { .Number([0.0f64, 1.0, 1.001, 4.0, 9.0][i / keys]) }, g: "s${i % keys}" }
+            if state(form, rest % 7, mut r) { rows.push(move r) }
+            rest /= 7
+        }
+        let c = curve(form, rows, keys > 1, kind)
+        if ranked { c.y.semantic = "Score" }
+        t.try_chart(c)?
+    }
+    t
+}
+
+test "curves: every pattern of bands in 3 uneven dates and 2 series" { assert curve_values(.RangeArea, 3, 2, .Date)?.broken(117_000) == "" }
+test "curves: every pattern of sizes in streamgraphs of 3 uneven dates and 2 series" { assert curve_values(.Streamgraph, 3, 2, .Date)?.broken(117_000) == "" }
+test "curves: every pattern of standings in 3 uneven dates and 2 series" { assert curve_values(.Bump, 3, 2, .Date)?.broken(117_000) == "" }
+// Streams are area charts with the stacks moved, and never cross zero.
+test "curves: every pattern of values of any sign in areas over 3 uneven numbers and 2 series" { assert curve_values(.Area, 3, 2, .Measure)?.broken(117_000) == "" }
+test "curves: every pattern of scores in 2 names and 3 series" { assert curve_values(.Bump, 2, 3, .Name, true)?.broken(117_000) == "" }
+test "curves: every pattern of values over 5 places or in 4 series" {
+    for form in [spec.Form.RangeArea, .Streamgraph, .Bump] {
+        assert curve_values(form, 5, 1, .Measure)?.broken(16_000) == ""
+        assert curve_values(form, 1, 4, .Name)?.broken(2_400) == ""
+        assert curve_values(form, 2, 2, .Name)?.broken(2_400) == ""
+    }
+}
+
+/// Every choice of a number, or none, for up to 5 rows in 1 to 3 series.
+priv fn curve_samples(form: spec.Form, grouped: bool) -> Tally fails { spec.Error } {
+    let t = tally()
+    let refused: u64 = 0
+    let pool: [f64; 6] = [0.0, -1.0, 0.0, 0.000001, 4.0, 1000.0]
+    for count in 0u64..6 {
+        let total: u64 = 1
+        for _ in 0..count { total *= 6 }
+        for code in 0..total {
+            let rows: Vec<Row> = []
+            let rest = code
+            for i in 0..count { rows.push(Row { x: if rest % 6 == 0 { .Missing } else { .Number(pool[rest % 6]) }, g: ["a", "b", "a", "c", "b"][i].clone() }); rest /= 6 }
+            // Two different numbers far from a third need more points than a curve may have.
+            t.try_chart(curve(form, rows, grouped, .Measure)) catch { spec.Error.Limit { .. } => { refused += 1 }, _ => ? }
+        }
+    }
+    // Worked out apart from this code.
+    assert refused == if form == .Density && !grouped { 454u64 } else { 0 }
+    t
+}
+
+test "curves: ECDF plots of every choice of up to 5 numbers" { for g in [false, true] { assert curve_samples(.Ecdf, g)?.broken(8_877) == "" } }
+test "curves: density plots of every choice of up to 5 numbers in one series" { assert curve_samples(.Density, false)?.broken(8_877) == "" }
+test "curves: density plots of every choice of up to 5 numbers in three series" { assert curve_samples(.Density, true)?.broken(8_877) == "" }
+
+priv fn usual(form: spec.Form, size: f64, width: f64) -> spec.Chart {
+    let rows: Vec<Row> = []
+    for (x, g, y, z) in [(1.0f64, "North", 3.0f64, 5.0f64), (2.0, "North", 1.0, 4.0), (4.0, "North", 2.0, 2.5), (1.0, "South", 1.0, 9.0), (3.0, "South", 3.0, 7.0), (4.0, "South", 5.0, 6.0)] {
+        rows.push(Row { x: .Number(if form is .Ecdf | .Density { y * size } else { x }), g: g.clone(), y: .Number(y * size), z: .Number(z * size) })
+    }
+    curve(form, rows, true, .Measure, width)
+}
+
+test "curves: every width and every height limit" {
+    for form in CURVES {
+        let t = tally()
+        for w in 160u64..800 { t.try_chart(usual(form, 1000.0, w.to_f64()))? }
+        for h in 160u64..500 { let c = usual(form, 1.0, 400.0); c.max_height = .Some(h.to_f64()); t.try_chart(c)? }
+        for w in 0u64..80 { for h in 0u64..8 { let c = usual(form, 0.01, 160.0 + 8.0 * w.to_f64()); c.title = "How the two parts of the country compare"; c.height = 160.0 + 40.0 * h.to_f64(); t.try_chart(c)? } }
+        assert t.broken(1_600) == ""
+    }
+}
+
+// A value that stands alone on top of a stack makes the stream reach twice as far up as down.
+test "curves: a lopsided stream keeps its share of the height, or says why not" {
+    let t = tally()
+    for h in 160u64..500 { for many in [3u64, 12] {
+        let rows: Vec<Row> = []
+        for s in 0..many { for x in 0u64..3 { rows.push(Row { x: .Number(x.to_f64()), g: "Series number $s", y: .Number(1.0) }) } }
+        rows.push(Row { x: .Number(1.0), g: "Alone", y: .Number(40.0) })
+        let c = curve(.Streamgraph, rows, true, .Measure)
+        c.max_height = .Some(h.to_f64())
+        t.try_chart(c)?
+    } }
+    assert t.broken(680) == ""
+}
+
+test "curves: numbers of any size a spec can hold" {
+    for form in CURVES {
+        let t = tally()
+        for e in -198i64..199 { for n in [1.0f64, 3.7] { t.try_chart(usual(form, std.num.parse_f64("${n}e$e") ?? 0.0, 320.0))? } }
+        assert t.broken(790) == ""
+    }
+}
+
+test "curves: crowded charts of up to 30 series and 300 places" {
+    for form in CURVES {
+        let t = tally()
+        for (places, series) in [(1u64, 30u64), (2, 30), (7, 9), (60, 3), (300, 1), (300, 2), (300, 6)] { for gaps in [0u64, 2, 3, 7] { for near in [false, true] {
+            let rows: Vec<Row> = []
+            for i in 0..places { for s in 0..series {
+                let none = gaps > 0 && (i + s) % gaps == 1
+                let v = ((i * 7 + s * s * 3) % 11).to_f64()
+                // Places in heaps of ten, which are less than a pixel wide.
+                let at = if near { (i / 10).to_f64() * 50.0 + (i % 10).to_f64() * 0.01 } else { i.to_f64() }
+                rows.push(Row { x: if form is .Ecdf | .Density { if none { .Missing } else { .Number(v * 3.0 + at) } } else { .Number(at) }, g: "s$s", y: if none { .Missing } else { .Number(v) }, z: .Number(v + (s % 3).to_f64()) })
+            } }
+            t.try_chart(curve(form, rows, series > 1, .Measure))?
+        } } }
+        assert t.broken(56) == ""
+    }
+}
+
+/// Finds the edits that no promise catches.
+priv fn survivors(d: Drawing, all: Vec<(str, u64, Edit, audit.Promise)>) -> str fails { spec.Error } {
+    let out = faults_of(d)?
+    for (class, nth, how, by) in all {
+        if !caught(d, edit(d, class, nth, how), d.notes, by)? { out.push("$class $nth breaks $by but is not caught; ") }
+    }
+    out
+}
+
+/// What goes wrong in the same way for each type.
+priv fn common_edits() -> Vec<(str, u64, Edit, audit.Promise)> {
+    [
+        ("x-label", 1, .Say("9"), .Names), ("x-label", 1, .Drop, .Names), ("x-tick", 0, .Shift(30.0, 0.0), .Names), ("x-tick", 0, .Bare, .Paint), ("x-title", 0, .Say("Price"), .Names), ("y-title", 0, .Drop, .Names),
+        ("legend-label", 0, .Say("South"), .Names), ("legend-label", 0, .Shift(40.0, 0.0), .Colour), ("legend", 0, .Bare, .Paint), ("legend-label", 1, .Small, .Readable),
+        ("grid", 0, .Bare, .Paint), ("grid", 0, .Stroke(3.0), .Paint), ("y-title", 0, .Shift(60.0, 60.0), .Clear), ("x-label", 0, .Shift(0.0, -40.0), .Clear),
+    ]
+}
+
+test "curves: every kind of broken drawing is caught" {
+    for form in CURVES {
+        let d = drawn_from(usual(form, 1.0, 400.0))?
+        let all = common_edits()
+        if form != .Streamgraph { for e in [("y-label", 0u64, Edit.Shift(0.0, 3.0), audit.Promise.Axis), ("y-label", 1, .Say("77"), .Axis), ("y-label", 1, .Drop, .Axis)] { all.push(e.clone()) } }
+        if form is .Ecdf | .Density | .Bump {
+            let by = if form == .Density { audit.Promise.Areas } else { audit.Promise.Lines }
+            for e in [("line", 0u64, Edit.Shift(0.0, 1.0), by), ("line", 0, .Shift(0.2, 0.0), by), ("line", 1, .Drop, by), ("line", 1, .Paint(5), .Colour), ("line", 0, .Bare, .Paint), ("line", 0, .Stroke(0.5), .Paint), ("line", 0, .Stroke(0.001), .Paint), ("line", 0, .Stroke(9.0), .Paint)] { all.push(e.clone()) }
+        } else {
+            for e in [("area", 0u64, Edit.Shift(0.0, 1.0), audit.Promise.Areas), ("area", 0, .Shift(0.2, 0.0), .Areas), ("area", 1, .Drop, .Areas), ("area", 1, .Paint(5), .Colour), ("area", 0, .Bare, .Paint)] { all.push(e.clone()) }
+        }
+        if form == .RangeArea { for e in [("edge", 0u64, Edit.Shift(0.0, 1.0), audit.Promise.Areas), ("edge", 1, .Drop, .Areas), ("edge", 1, .Paint(5), .Colour), ("edge", 0, .Bare, .Paint), ("edge", 1, .Stroke(32.0), .Paint)] { all.push(e.clone()) } }
+        if form == .Streamgraph { for e in [
+            ("scale-bar", 0u64, Edit.Shift(100.0, 0.0), audit.Promise.Axis), ("scale-bar", 0, .Drop, .Axis), ("scale-bar", 0, .Bare, .Paint), ("scale-bar", 0, .Stroke(0.01), .Paint), ("scale-bar", 0, .Shift(0.0, 200.0), .Axis),
+            ("scale-label", 0, .Say("2"), .Areas), ("scale-label", 0, .Say("some"), .Axis), ("scale-label", 0, .Drop, .Axis), ("scale-label", 0, .Shift(0.0, 90.0), .Axis), ("scale-label", 0, .Shift(60.0, 0.0), .Clear),
+        ] { all.push(e.clone()) } }
+        assert "$form ${survivors(d, all)?}" == "$form "
+    }
+}
+
+test "curves: a drawing of other rows is caught" {
+    for form in CURVES {
+        let c = usual(form, 1.0, 400.0)
+        if form is .Streamgraph | .RangeArea | .Bump { c.y.cells[1] = .Missing }
+        let d = drawn_from(c)?
+        assert faults_of(d)? == ""
+        for i in 0u64..6 { for how in 0u64..4 {
+            // A gap between two values looks the same wherever it is.
+            if how == 2 && i == 1 && form is .Streamgraph | .RangeArea | .Bump { continue }
+            let other = c.clone()
+            if form is .Ecdf | .Density {
+                // A single number has the same curve wherever it is, as wide as it is large, but another place.
+                other.x.cells[i] = match how { 0 => .Missing, 1 => .Number(7.5), 2 => .Number(-2.0), _ => .Number(3.25) }
+            } else {
+                match how { 0 => other.y.cells[i] = if i == 1 { .Number(2.5) } else { .Missing }, 1 => other.y.cells[i] = .Number(1.75), 2 => other.x.cells[i] = .Number(2.5), _ => { let g = other.group ?? spec.Encoding {}; g.cells[i] = .Text("West"); other.group = .Some(g) } }
+            }
+            let e = drawn_from(other)?
+            let found = audit.check(c, e.scene, d.notes)?.len() > 0
+            assert if found { "" } else { "$form: row $i changed in way $how is not caught" } == ""
+        } }
+    }
+}
+
+test "curves: a note that is missing, wrong or not needed is caught" {
+    let rows = "${xy("0:1:A:1 1:1:A:1 0:5:B:2 1:2:B:5 0:5:C:2 1:2:C:5 2:null:B:4 1:3:B:4 3:1:B:2 3.001:2:B:3 9:1:B:2")},{\"g\":\"A\",\"y\":1,\"z\":2}"
+    for name in ["Range Area Chart", "ECDF Plot", "Density Plot", "Streamgraph", "Bump Chart"] {
+        let d = drawn(curve_text(name, rows, if name == "Bump Chart" { ",\"semantic_types\":{\"y\":\"Score\"}" } else { "" }))?
+        assert faults_of(d)? == ""
+        assert d.notes.len() >= 1
+        for i in 0..d.notes.len() {
+            let less: Vec<str> = []
+            let wrong: Vec<str> = []
+            for k in 0..d.notes.len() { if k != i { less.push(d.notes[k].clone()) }; wrong.push(if k == i { "1${d.notes[k]}" } else { d.notes[k].clone() }) }
+            for notes in [less, wrong] { assert if audit.check(d.chart, d.scene, notes)?.is_empty() { "$name: ${d.notes[i]}" } else { "" } == "" }
+        }
+    }
+    for form in CURVES {
+        let d = drawn_from(usual(form, 1.0, 400.0))?
+        for n in ["1 row had the low above the high, so the two were swapped.", "1 row without a value for y left a gap.", "Ranks are worked out from the values, with the largest first.", "1 line lies under another all the way, and cannot be seen.", "1 area is zero or too thin to see.", "1 of the values has no place on the x axis, so it is left out.", "Densities are Gaussian estimates with a bandwidth of 999 by Silverman's rule. Each has an area of 1."] {
+            // Some of these only mean something for lines or for areas, and the others never say them.
+            if (n.contains("line lies") && form is .RangeArea | .Streamgraph) || (n.contains("area is") && form is .Ecdf | .Density | .Bump) || (n.contains("no place") && form is .Ecdf | .Density) || (n.contains("Densities") && form != .Density) { continue }
+            let notes = d.notes.clone()
+            notes.push(n.clone())
+            assert if audit.check(d.chart, d.scene, notes)?.is_empty() { "$form: $n" } else { "" } == ""
+        }
+    }
+}
+
+// The fault was a list of values that a count does not have.
+test "curves: a count of rows can be a streamgraph and a bump chart" {
+    for (name, rows) in [("Streamgraph", "1 2 2 3"), ("Bump Chart", "1 2 2 3")] {
+        let all: Vec<str> = []
+        for x in rows.split(" ") { all.push("{\"x\":$x}") }
+        let d = drawn(curve_text(name, std.text.join(all, ",")).replace("\"y\":\"y\"", "\"y\":{\"aggregate\":\"count\"}"))?
+        assert faults_of(d)? == ""
+        assert audit.read(d.scene).others.len() > 0
+    }
+    // What is counted may be below zero.
+    assert drawn(curve_text("Streamgraph", xy("0:-1 1:-5 1:3")).replace("\"y\":\"y\"}", "\"y\":{\"field\":\"y\",\"aggregate\":\"count\"}}"))?.notes.is_empty()
+    assert refused(curve(.Streamgraph, [Row { x: .Text("a"), y: .Number(5.0) }, Row { x: .Text("a"), y: .Number(-1.0) }], false, .Name)) == "Not supported: negative values in a Streamgraph (y)"
+}
+
+test "curves: standings of any kind have ticks at round places, with the first at the top" {
+    for (values, want) in [("0:1 1:5", "1 2 3 4 5"), ("0:1 1:10", "1 4 6 8 10"), ("0:5 1:5", "1 2 3 4 5"), ("0:1 1:1", "1 2"), ("0:1e100 1:0", "0 2e99 4e99 6e99 8e99 1.0e100"), ("0:1e100 1:2e100", "1.0e100 1.2e100 1.4e100 1.6e100 1.8e100 2.0e100"), ("0:-12 1:10", "−15 −10 −5 0 5 10"), ("0:-20 1:-1", "−20 −15 −10 −5 0"), ("0:1.5 1:2.5", "1.4 1.6 1.8 2.0 2.2 2.4 2.6"), ("0:1 1:1000000", "1 0.2M 0.4M 0.6M 0.8M 1.0M")] {
+        let d = drawn(curve_text("Bump Chart", xy(values)))?
+        assert faults_of(d)? == ""
+        let seen = audit.read(d.scene)
+        assert "$values ${std.text.join(texts(d, "y-label"), " ")}" == "$values $want"
+        for i in 1..seen.grid.len() { assert seen.grid[i].0 > seen.grid[i - 1].0 }
+        // Not one of the ticks is needed to be unsure of a value: the two ends of the line are where they say.
+        assert d.notes.is_empty()
+    }
+    // The same drawing with the first at the bottom.
+    let d = drawn(curve_text("Bump Chart", xy("0:1 1:5")))?
+    let c = d.chart.clone()
+    c.form = .Line
+    let e = drawn_from(c)?
+    assert caught(d, e.scene, d.notes, .Axis)?
+}
+
+test "curves: a line that another covers is counted, whichever corners they have" {
+    for (name, rows, words) in [
+        // The same path with a corner more, a part of it, and one that only looks the same.
+        ("Bump Chart", "0:1:A 2:3:A 0:1:B 1:2:B 2:3:B", "1 line lies"), ("Line Chart", "0:1:A 2:3:A 0:1:B 1:2:B 2:3:B", "1 line lies"),
+        ("Line Chart", "0:0:A 4:4:A 1:1:B 2:2:B 3:3:B", "1 line lies"), ("Line Chart", "0:0:A 2:2.001:A 0:0:B 1:1:B 2:2:B", "1 line lies"), ("Line Chart", "0:2:A 2:2:A 0:2:B 1:2:B 2:2:B 0:2:C 1:2:C 2:2:C", "2 lines lie"),
+        ("Line Chart", "0:0:A 2:2:A 0:0:B 1:1.2:B 2:2:B", ""), ("Line Chart", "0:2:A 4:2:A 1:2:B 3:2:B", ""), ("Bump Chart", "1:1:A 1:1:B 2:2:C", "1 line lies"),
+        ("ECDF Plot", "1:0:A 2:0:A 1:0:B 2:0:B 1:0:B 2:0:B", "1 line lies"), ("Density Plot", "1:0:A 2:0:A 1:0:B 2:0:B", "1 line lies"),
+        ("Range Area Chart", "0:1:A:3 2:1:A:3 0:1:B:3 1:1:B:3 2:1:B:3", "1 band lies"), ("Range Area Chart", "0:1:A:3 2:1:A:3 0:0:B:4 2:0:B:4", ""), ("Range Area Chart", "0:1:A:3 0:1:B:3 1:5:B:6 2:null:C:1", ""),
+    ] {
+        let d = drawn(curve_text(name, xy(rows)))?
+        assert "$name $rows ${faults_of(d)?}" == "$name $rows "
+        assert "$name $rows ${said(d, " under another").len()}" == "$name $rows ${if words.is_empty() { "0" } else { "1" }}"
+        if !words.is_empty() { assert said(d, words).len() == 1 && audit.check(d.chart, d.scene, [])?.len() > 0 }
+    }
+}
+
+test "curves: what is too small to see, or can be covered by another, is counted" {
+    for (name, rows, words) in [
+        // The second run of A is next to nothing, and its first is not.
+        ("Streamgraph", "0:5:A 1:5:A 2:null:A 3:0.00001:A 4:0.00001:A 0:5:B 4:5:B", "1 area is"), ("Area Chart", "0:5:A 1:5:A 2:null:A 3:0.00001:A 4:0.00001:A 0:5:B 4:5:B", "1 area is"),
+        ("Streamgraph", "0:5:A 0.001:5:B 1000:5:C", "2 values stand alone"), ("Streamgraph", "0:5:A 500:5:B 1000:5:C", ""), ("Streamgraph", "0:5:A 0:5:B 1000:5:C", ""),
+        ("Range Area Chart", "0:5:A:9 0.001:5:B:9 1000:5:C:7", "2 values stand alone"), ("Range Area Chart", "0:1:A:1.00001 1000:5:A:5.00001", "1 area is"),
+        ("Bump Chart", "0:1:A 0.0001:1:A 1000:5:B", "1 part of a line"), ("Density Plot", "1:0:a 1000000:0:b", "2 curves are too narrow or too flat"),
+        // All of a is 27 px wide, but its bells are much thinner than the SVG can say.
+        ("Density Plot", "1:0:a 2:0:a 3:0:a 4:0:a 28000:0:a 280000:0:b", "2 curves are too narrow or too flat"), ("Density Plot", "1:0:a 2:0:a 3:0:b 1:0:b", ""),
+    ] {
+        let d = drawn(curve_text(name, xy(rows)))?
+        assert "$name $rows ${faults_of(d)?}" == "$name $rows "
+        if words.is_empty() { for w in ["area is", "areas are", "stand alone", "too short", "too narrow"] { assert "$name $rows ${said(d, w).len()}" == "$name $rows 0" } }
+        else {
+            assert "$name $rows ${std.text.join(said(d, words), " ").starts_with(words)}" == "$name $rows true"
+            let less: Vec<str> = []
+            for n in d.notes { if !n.contains(words) { less.push(n.clone()) } }
+            assert audit.check(d.chart, d.scene, less)?.len() > 0
+        }
+    }
+}
+
+test "curves: good charts that once failed the checks" {
+    for (name, rows) in [("ECDF Plot", "0:0:a 0:0:b 0.000001:0:c 1:0:d"), ("Density Plot", "1:0:a 2:0:a"), ("Density Plot", "1:0:a 1e17:0:b"), ("Bump Chart", "0:1000000:a 1:1000001:a")] {
+        assert faults_of(drawn(curve_text(name, xy(rows)))?)? == ""
+    }
+    // The name of a field is not a note on the method, and a wrong bandwidth in the note is found.
+    let d = drawn("{\"data\":{\"values\":[{\"bandwidth\":1},{\"bandwidth\":2},{\"bandwidth\":null},{\"bandwidth\":4}]},\"chart_spec\":{\"chartType\":\"Density Plot\",\"encodings\":{\"x\":\"bandwidth\"}}}")?
+    assert faults_of(d)? == ""
+    for (from, to) in [("a bandwidth of 0", "a bandwidth of 999, or 0"), ("bandwidth of 0.", "bandwidth of 1."), ("a bandwidth of ", "bandwidths from 0.1 to "), ("area of 1", "area of 2")] {
+        let notes: Vec<str> = []
+        for n in d.notes { notes.push(n.replace(from, to)) }
+        assert notes != d.notes
+        assert caught(d, d.scene, notes, .Areas)?
+    }
+}
+
+test "curves: a stream or band drawn across a row without a value is caught" {
+    for (name, rows, whole) in [("Streamgraph", "0:3:A 1:3:A 2:null:A 3:3:A 4:3:A", "0:3:A 1:3:A 3:3:A 4:3:A"), ("Range Area Chart", "0:3:A:4 1:3:A:4 2:null:A:4 3:3:A:4 4:3:A:4", "0:3:A:4 1:3:A:4 3:3:A:4 4:3:A:4"), ("Bump Chart", "0:3:A 1:3:A 2:null:A 3:3:A 4:3:A", "0:3:A 1:3:A 3:3:A 4:3:A")] {
+        let d = drawn(curve_text(name, xy(rows)))?
+        assert faults_of(d)? == ""
+        let e = drawn(curve_text(name, xy(whole)))?
+        assert audit.check(d.chart, e.scene, d.notes)?.len() > 0
+    }
+}
+
+/// The drawing with one more shape at its end.
+priv fn with_shape(d: Drawing, shape: scene.Shape, class: str) -> scene.Scene {
+    let s = edit(d, "none", 0, .Drop)
+    if !class.is_empty() { s.open(scene.Group { class: class.clone() }) }
+    s.shape(shape.clone())
+    if !class.is_empty() { s.close() }
+    s
+}
+
+test "curves: every mark of every chart has to have paint, and nothing else may be drawn" {
+    let rows = "{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":10},{\"d\":\"2026-02-28\",\"g\":\"b\",\"v\":4},{\"d\":\"2026-02-28\",\"g\":\"a\",\"v\":4}"
+    for (d, class) in [(drawn(example(rows))?, "bar"), (drawn(lines(rows))?, "line"), (drawn(lines(rows).replace("Line Chart", "Area Chart"))?, "area"), (drawn(lines(rows).replace("Line Chart", "Scatter Plot"))?, "points"), (drawn(example(rows).replace("Grouped Bar Chart", "Lollipop Chart").replace("\"group\":", "\"color\":"))?, "stick")] {
+        assert faults_of(d)? == ""
+        assert caught(d, edit(d, class, 0, .Bare), d.notes, .Paint)?
+        for paint in [scene.Paint.Ink, .Background] {
+            assert caught(d, with_shape(d, scene.Shape { geom: .Box { rect: scene.Rect { x: 50.0, y: 50.0, w: 32.0, h: 80.0 }, radius: 0.0 }, stroke: paint }, ""), d.notes, .Paint)?
+            assert caught(d, with_shape(d, scene.Shape { geom: .Ellipse { cx: 50.0, cy: 50.0, rx: 3.0, ry: 3.0 }, fill: paint }, "other"), d.notes, .Paint)?
+        }
+        let plain = scene.Scene { kind: "x", width: d.scene.width, height: d.scene.height }
+        for i in 1..d.scene.items.len() { plain.items.push(d.scene.items[i].clone()) }
+        assert caught(d, plain, d.notes, .Paint)?
+    }
+    // A dot is as large as its kind, and lies on its value.
+    let d = drawn(curve_text("Bump Chart", xy("1:1:A 2:2:B")))?
+    for size in [0.0f64, 1.0, 20.0] { assert caught(d, edit(d, "line", 0, .Size(size)), d.notes, .Paint)? }
+}
+
+test "curves: a line for zero is where the axis has a zero that means something, and nowhere else" {
+    for form in [spec.Form.RangeArea, .Ecdf, .Density, .Streamgraph, .Bump, .Line, .Area, .Scatter] {
+        let d = drawn_from(usual(form, 1.0, 400.0))?
+        let grid = audit.read(d.scene).grid
+        let (_, x0, x1) = grid[0]
+        for y in [grid[0].0, (grid[0].0 + grid[1].0) / 2.0] {
+            let more = with_shape(d, scene.Shape { geom: .Path { segs: [.Move { x: x0, y }, .Line { x: x1, y }] }, stroke: .Ink }, "")
+            assert if caught(d, more, d.notes, .Axis)? { "" } else { "$form has a second line" } == ""
+        }
+        if audit.read(d.scene).plain.is_empty() { assert form is .RangeArea | .Streamgraph | .Bump | .Scatter; continue }
+        // The same drawing with the line away, or 1 px lower.
+        for lower in [false, true] {
+            let other = scene.Scene { kind: "x", width: d.scene.width, height: d.scene.height }
+            let depth: u64 = 0
+            for item in d.scene.items {
+                if item is .Open(_) { depth += 1 }
+                if item is .Close { depth -= 1 }
+                if depth == 0 && item is .Shape(shape) && shape.geom is .Path { .. } {
+                    if lower { other.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: grid[0].0 + 1.0 }, .Line { x: x1, y: grid[0].0 + 1.0 }] }, stroke: .Ink }) }
+                    continue
+                }
+                other.items.push(item.clone())
+            }
+            assert if caught(d, other, d.notes, .Axis)? { "" } else { "$form" } == ""
+        }
+    }
+}
+
+test "curves: a fill over the edge of a band is caught" {
+    let d = drawn_from(usual(.RangeArea, 1.0, 400.0))?
+    let under = scene.Scene { kind: "x", width: d.scene.width, height: d.scene.height }
+    let (fills, edges, rest): (Vec<scene.Item>, Vec<scene.Item>, Vec<scene.Item>) = ([], [], [])
+    let (depth, into): (u64, u64) = (0, 0)
+    for item in d.scene.items {
+        if item is .Open(g) { if depth == 0 { into = if g.class == "areas" { 1 } else if g.class == "edges" { 2 } else { 0 } }; depth += 1 }
+        if into == 1 { fills.push(item.clone()) } else if into == 2 { edges.push(item.clone()) } else { rest.push(item.clone()) }
+        if item is .Close { depth -= 1; if depth == 0 { into = 0 } }
+    }
+    assert fills.len() > 4 && edges.len() == fills.len()
+    for list in [rest, edges, fills] { for item in list { under.items.push(item.clone()) } }
+    assert caught(d, under, d.notes, .Areas)?
+}
+
+test "curves: each keeps its size, and has no empty room beside it" {
+    for form in CURVES {
+        let d = drawn_from(usual(form, 1.0, 400.0))?
+        let s = edit(d, "none", 0, .Drop)
+        s.width += 60.0
+        s.items[0] = .Shape(scene.Shape { geom: .Box { rect: scene.Rect { x: 0.0, y: 0.0, w: s.width, h: s.height }, radius: 0.0 }, fill: .Background })
+        d.chart.max_width = .None
+        assert caught(d, s, d.notes, .Size)?
+        d.chart.max_width = .Some(300.0)
+        assert caught(d, d.scene, d.notes, .Size)?
+        d.chart.max_width = .None
+        d.chart.max_height = .Some(200.0)
+        assert caught(d, d.scene, d.notes, .Size)?
+    }
+}
+
+// Once each gap was looked for in all the values, which took minutes for a spec of this size.
+test "curves: as many gaps as values take no longer than either" {
+    for form in [spec.Form.RangeArea, .Streamgraph, .Bump] {
+        let rows: Vec<Row> = []
+        for i in 0u64..20_000 { rows.push(Row { x: .Number(i.to_f64()), y: if i % 2 == 1 { .Missing } else { .Number(1.0) }, z: .Number(2.0) }) }
+        assert faults_of(drawn_from(curve(form, rows, false, .Measure))?)? == ""
+    }
+}
+
+test "curves: what a type cannot show is refused by name" {
+    let row = "{\"x\":1,\"y\":2,\"z\":3,\"g\":\"a\"}"
+    for (name, from, to, want) in [
+        ("Range Area Chart", "\"y\":\"y\"", "\"y\":{\"field\":\"y\",\"type\":\"temporal\"}", "Not supported: a category or date on y (chart_spec.encodings.y must be a measure)"),
+        ("Range Area Chart", "\"y2\":\"z\"", "\"y2\":{\"field\":\"z\",\"type\":\"nominal\"}", "Not supported: a category or date on y2 (chart_spec.encodings.y2 must be a measure)"),
+        ("Range Area Chart", "\"y2\":\"z\"", "\"y2\":{\"field\":\"z\",\"aggregate\":\"mean\"}", "Not supported: chart_spec.encodings.y2.aggregate"),
+        ("Range Area Chart", ",\"y2\":\"z\"", "", "A Range Area Chart needs the channel y2."),
+        ("ECDF Plot", "\"x\":\"x\"", "\"x\":{\"field\":\"x\",\"type\":\"nominal\"}", "Not supported: an ECDF Plot of names or dates (chart_spec.encodings.x must be a measure)"),
+        ("Density Plot", "\"x\":\"x\"", "\"x\":\"g\"", "Row 1: g is not a number."),
+        ("Density Plot", "\"x\":\"x\"", "\"x\":\"x\",\"y\":\"y\"", "Not supported: chart_spec.encodings.y"),
+        ("Bump Chart", "\"color\":\"g\"", "\"color\":{\"field\":\"g\",\"type\":\"temporal\"}", "Not supported: chart_spec.encodings.color.type \"temporal\" (a colour takes names)"),
+        ("Bump Chart", "\"color\":\"g\"", "\"color\":\"g\",\"detail\":\"g\"", "Not supported: chart_spec.encodings.detail"),
+        ("Streamgraph", "}}}", "},\"chartProperties\":{\"interpolate\":\"monotone\"}}}", "Not supported: chart_spec.chartProperties.interpolate"),
+    ] {
+        let text = curve_text(name, row)
+        assert text.contains(from)
+        let _ = drawn(text.replace(from, to)) catch { e => { assert "$name ${e.message()}" == "$name $want"; continue } }
+        assert "$name was drawn" == ""
+    }
+    assert refused(curve(.Density, [Row { x: .Number(0.0) }, Row { x: .Number(0.0) }, Row { x: .Number(0.0) }, Row { x: .Number(0.01) }, Row { x: .Number(0.01) }, Row { x: .Number(0.01) }, Row { x: .Number(1.0e6) }], false, .Measure)).starts_with("Too many points of density curves")
+    let rows: Vec<Row> = []
+    for i in 0u64..5_001 { rows.push(Row { x: .Number(1.0), g: "s$i", y: .Number(1.0), z: .Number(2.0) }) }
+    for form in CURVES { assert "$form ${refused(curve(form, rows, true, .Measure))}" == "$form ${if form == .Density { "Too many points of density curves. The limit is 100000." } else { "Too many series. The limit is 5000." }}" }
+}
+
+test "curves: titles name both ends, and where ranks come from" {
+    let two = xy("0:1:A:2 1:1:A:3")
+    assert texts(drawn(curve_text("Range Area Chart", two, ",\"field_display_names\":{\"y\":\"Low\",\"z\":\"High\"}"))?, "y-title") == ["Low to High"]
+    let d = drawn(curve_text("Bump Chart", xy("0:8:A 0:9:B 1:8:A 1:7:B"), ",\"semantic_types\":{\"y\":\"Score\"}"))?
+    assert texts(d, "y-title") == ["Rank (from y)"] && d.notes == ["Ranks are worked out from the values, with the largest first."]
+    assert caught(d, edit(d, "y-title", 0, .Say("y")), d.notes, .Names)?
+    let e = drawn(curve_text("Bump Chart", xy("0:8:A 0:9:B 1:8:A 1:7:B"), ",\"semantic_types\":{\"y\":\"Rank\"}"))?
+    assert texts(e, "y-title") == ["y"] && e.notes.is_empty()
+}
+
+priv fn digits(n: f64) -> str {
+    let s = ""
+    std.text.push_f64_shortest(mut s, n)
+    s
+}
+
+test "any curve chart passes the checks" (seed: u64, mut random: std.Tape) {
+    for _ in 0..12 {
+        let name = ["Range Area Chart", "ECDF Plot", "Density Plot", "Streamgraph", "Bump Chart"][random.pick(5)]
+        let along = random.pick(3)
+        let keys: Vec<str> = []
+        for _ in 0..random.pick(10) + 1 { keys.push(random_label(mut random)) }
+        let names: Vec<str> = []
+        for _ in 0..random.pick(20) + 1 { names.push(random_label(mut random)) }
+        let size = std.f64.pow(10.0, random.pick(24).to_f64() - 12.0)
+        // Few different numbers make lines that share their paths.
+        let steps = [3u64, 12, 2000][random.pick(3)]
+        let rows: Vec<str> = []
+        for _ in 0..random.pick(160) {
+            let measure = name is "ECDF Plot" | "Density Plot"
+            let x = if random.pick(15) == 0 { "null" } else if measure { digits(random.pick(steps).to_f64() * size) } else if along == 0 { std.json.encode(names[random.pick(names.len())]) } else if along == 1 { "\"20${10 + random.pick(30)}-${10 + random.pick(3)}-${10 + random.pick(19)}\"" } else { digits(random.pick(steps).to_f64() / 7.0) }
+            let y = if random.pick(8) == 0 { "null" } else { digits((random.pick(steps).to_f64() - if name is "Streamgraph" | "Bump Chart" { 0.0 } else { steps.to_f64() / 2.0 }) * size) }
+            let z = if random.pick(12) == 0 { "null" } else { digits(random.pick(steps).to_f64() * size) }
+            rows.push("{\"x\":$x,\"y\":$y,\"z\":$z,\"g\":${std.json.encode(keys[random.pick(keys.len())])}}")
+        }
+        rows.push("{\"x\":null,\"y\":0,\"z\":0,\"g\":null}")
+        let text = curve_text(name, std.text.join(rows, ","), if random.pick(3) == 0 { ",\"semantic_types\":{\"y\":\"Score\"}" } else { "" })
+        let w = 160.0 + random.pick(700).to_f64()
+        // The values may be too far apart for how close most of them are.
+        let d = drawn(text, .Some(w)) catch { spec.Error.Limit { .. } => continue, spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } => { assert "$seed refused $text" == ""; continue } }
+        let faults = check(d)?
+        assert if faults.is_empty() { "" } else { "${faults[0]} | --width $w | $text" } == ""
+        assert d.scene.width <= w
+    }
+}
+
+test "a damaged curve spec never traps" {
+    let drew: u64 = 0
+    for name in ["Range Area Chart", "ECDF Plot", "Density Plot", "Streamgraph", "Bump Chart"] {
+        let good = curve_text(name, xy("0:1:A:3 1:null:A:2 2:2:A:5 0:3:B:3 2:4:B:1"), ",\"semantic_types\":{\"y\":\"Score\"}")
+        for i in 0..good.len() {
+            for bad in ["${good[0..i]}${good[i + 1..good.len()]}", "${good[0..i]}9${good[i + 1..good.len()]}", "${good[0..i]}é${good[i..good.len()]}"] {
+                let d = drawn(bad) catch { spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } | spec.Error.Limit { .. } => continue }
+                assert "$bad ${faults_of(d)?}" == "$bad "
+                drew += 1
+            }
+        }
+    }
+    assert drew > 300
+}

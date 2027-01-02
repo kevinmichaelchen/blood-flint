@@ -26,13 +26,7 @@ priv fn tasks(c: spec.Chart) -> Table fails { spec.Error } {
     let (starts, u) = read_ends(c.x, dated)?
     let (ends, w) = read_ends(x2, dated)?
     let (of, names) = number_names(c.y.cells)
-    let series: Vec<str> = []
-    let group = Vec.filled<u64>(c.rows, 0)
-    if c.group is .Some(g) {
-        let (ids, found) = number_names(g.cells)
-        group = ids
-        series = found
-    }
+    let (group, series) = number_series(c)
 
     let (lost, back): (u64, u64) = (0, 0)
     let bars: Vec<(u64, f64, f64, u64)> = []

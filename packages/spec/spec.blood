@@ -52,6 +52,8 @@ pub struct Encoding {
     /// From the encoding or the field's semantic type. Otherwise the data decides.
     pub kind: Option<Kind> = .None
     pub aggregate: Option<Aggregate> = .None
+    /// The semantic type named in the spec, when one was given.
+    pub semantic: str = ""
     pub cells: Vec<Cell> = []
     /// The `type` written in the spec, when it had one.
     pub type_given: Option<Kind> = .None
@@ -61,7 +63,7 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, Pie, Donut, Rose, Radar }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar }
 
 /// Whether the values can run along x instead of y.
 pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet }
@@ -85,6 +87,11 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Donut Chart" => .Some((.Donut, ["size", "color"])),
         "Rose Chart" => .Some((.Rose, ["x", "y", "color"])),
         "Radar Chart" => .Some((.Radar, ["x", "y", "color"])),
+        "Range Area Chart" => .Some((.RangeArea, ["x", "y", "y2", "color"])),
+        "ECDF Plot" => .Some((.Ecdf, ["x", "color"])),
+        "Density Plot" => .Some((.Density, ["x", "color"])),
+        "Streamgraph" => .Some((.Streamgraph, ["x", "y", "color"])),
+        "Bump Chart" => .Some((.Bump, ["x", "y", "color"])),
         _ => .None,
     }
 }
@@ -95,7 +102,7 @@ pub struct Chart {
     pub x: Encoding
     pub y: Encoding
     pub group: Option<Encoding> = .None
-    /// The channel x2 of a Gantt chart, or goal of a bullet chart.
+    /// The channel x2 of a Gantt chart, goal of a bullet chart, or y2 of a range area chart.
     pub other: Option<Encoding> = .None
     pub rows: u64 = 0
     /// The size to aim for.
@@ -116,7 +123,7 @@ priv fn kind_of(semantic: str) -> Option<Kind> {
     match semantic {
         "Date" | "DateTime" | "Timestamp" | "Year" | "YearMonth" | "YearQuarter" => .Some(.Date),
         "Category" | "Name" | "Status" | "Boolean" | "Country" | "State" | "City" | "Region" | "Address" | "ZipCode" | "ID" | "Unknown" => .Some(.Name),
-        "Number" | "Count" | "Amount" | "Price" | "Quantity" | "Profit" => .Some(.Measure),
+        "Number" | "Count" | "Amount" | "Price" | "Quantity" | "Profit" | "Rank" | "Score" | "Level" => .Some(.Measure),
         _ => .None,
     }
 }
@@ -194,15 +201,18 @@ priv fn encoding(
     }
     if e.field.trim().is_empty() && e.aggregate != .Some(.Count) { fail invalid("chart_spec.encodings.$channel needs a field.") }
 
-    if e.kind is .None && object(root, "semantic_types")? is .Some(types) && types.get(e.field) is .Some(t) {
+    if object(root, "semantic_types")? is .Some(types) && types.get(e.field) is .Some(t) {
         let .Some(name) = if t.is_object() {
             note_unknown(t, "semantic_types.${e.field}.", ["semanticType"], mut unsupported)
             text(t, "semanticType", "semantic_types.${e.field}.")?
         } else {
             t.as_str()
         } else { fail invalid("semantic_types.${e.field} must name a semantic type.") }
-        e.kind = kind_of(name)
-        if e.kind is .None { unsupported.push("semantic type $name (${e.field})") }
+        e.semantic = name.clone()
+        if e.kind is .None {
+            e.kind = kind_of(name)
+            if e.kind is .None { unsupported.push("semantic type $name (${e.field})") }
+        }
     }
 
     let name = e.field.clone()
@@ -317,8 +327,8 @@ pub fn parse(source: str) -> Chart fails { Error } {
     let .Some(enc) = object(cs, "encodings")? else { fail invalid("chart_spec.encodings is missing.") }
     note_unknown(enc, "chart_spec.encodings.", channels, mut unsupported)
     let x = Encoding {}
-    // A histogram and a pie each work out one of their channels.
-    let y = Encoding { title: "Count", aggregate: .Some(.Count), kind: .Some(.Measure) }
+    // Some charts work out one of their channels: the heights of a histogram, or the sizes of a pie.
+    let y = if form == .Ecdf { Encoding { title: "Cumulative proportion" } } else if form == .Density { Encoding { title: "Density" } } else { Encoding { title: "Count", aggregate: .Some(.Count), kind: .Some(.Measure) } }
     // Flint takes color as another name for group. Both together only make sense for one field.
     let group: Option<Encoding> = .None
     let beside = form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null()
@@ -337,7 +347,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     } else {
         let .Some(xn) = enc.get("x") else { fail invalid("A $chart_type needs the channel x.") }
         x = encoding(root, xn, "x", mut unsupported)?
-        if form != .Histogram {
+        if !(form is .Histogram | .Ecdf | .Density) {
             let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
             y = encoding(root, yn, "y", mut unsupported)?
         }
@@ -360,6 +370,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
             if beside && enc.get("group") is .Some(g) { group = .Some(encoding(root, g, "group", mut unsupported)?) }
             if enc.get("color") is .Some(c) && !c.is_null() {
                 let color = encoding(root, c, "color", mut unsupported)?
+                if form != .Radar && c.get("type") is .Some(t) && t.as_str() is .Some(said) && !(color.kind is .Some(.Name)) && !(group is .Some(g) && g.kind != color.kind) { unsupported.push("chart_spec.encodings.color.type \"$said\" (a colour takes names)") }
                 if form == .Radar {
                     round_names("color", form, color)?
                     color.kind = .Some(.Name)
@@ -376,12 +387,12 @@ pub fn parse(source: str) -> Chart fails { Error } {
             }
         }
     }
-    let second: Option<str> = if form == .Gantt { .Some("x2") } else if form == .Bullet { .Some("goal") } else { .None }
+    let second: Option<str> = if form == .Gantt { .Some("x2") } else if form == .Bullet { .Some("goal") } else if form == .RangeArea { .Some("y2") } else { .None }
     let other: Option<Encoding> = .None
     if second is .Some(channel) {
         let .Some(n) = enc.get(channel) else { fail invalid("A $chart_type needs the channel $channel.") }
         let e = encoding(root, n, channel, mut unsupported)?
-        // Nothing is combined in these two but rows that repeat a name, so there is nothing to choose.
+        // Nothing is combined in these but rows that repeat a name, so there is nothing to choose.
         if e.aggregate != .None { unsupported.push("chart_spec.encodings.$channel.aggregate") }
         if y.aggregate != .None { unsupported.push("chart_spec.encodings.y.aggregate") }
         if form == .Bullet && x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }
@@ -420,7 +431,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     read_cells(mut chart.x, rows, if form is .Pie | .Donut { "color" } else { "x" })?
     read_cells(mut chart.y, rows, if form is .Pie | .Donut { "size" } else { "y" })?
     if chart.group is .Some(g) {
-        let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind }
+        let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind, semantic: g.semantic.clone() }
         read_cells(mut filled, rows, if form == .Radar { "color" } else { "group" })?
         chart.group = .Some(move filled)
     }

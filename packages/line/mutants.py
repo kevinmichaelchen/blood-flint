@@ -1,5 +1,6 @@
-TESTS = "area"
+TESTS = "curve"
 MUTANTS = [
+    # Areas and streams.
     ("area.blood", "let below = r.left + (r.right - r.left) * (a + b) / 2.0 < 0.0", "let below = false"),
     ("area.blood", "cuts.push(r.left / (r.left - r.right))", "cuts.push(0.5)"),
     ("area.blood", "q.value + (p.value - q.value) * ((t.categories.position(c) - x0) / (x1 - x0))", "(q.value + p.value) / 2.0"),
@@ -7,4 +8,55 @@ MUTANTS = [
     ("area.blood", "pieces[i].left == pieces[i - 1].right", "pieces[i].left >= pieces[i - 1].right"),
     ("area.blood", "if i == first || q.from0 != pieces[i - 1].from1 {", "if i == first {"),
     ("area.blood", "x: p.x_of(q.left) - SLIVER,", "x: p.x_of(q.left),"),
+    ("area.blood", "left.up /= -2.0; right.up /= -2.0", ""),
+    ("area.blood", "            stack.up /= 2.0\n", ""),
+    ("area.blood", "{ stack.up -= v / 2.0 }", "{ stack.up -= v }"),
+    ("area.blood", "if thick < 1.0 || ", "if thick < 2.0 || "),
+    ("area.blood", "if std.f64.abs(written(a) - written(b)) < 1.0 { thin += 1 }", ""),
+    ("area.blood", "places[end].0 == places[i].0 {", "places[end].1 == places[i].1 {"),
+    ("area.blood", "(i > 0 && places[i].1 - places[i - 1].1 < CLOSE) || ", ""),
+    ("area.blood", "if !stream { plot.baseline(mut p) }", "plot.baseline(mut p)"),
+    # Bands.
+    ("curves.blood", "stroke: paint, width: 1.5", "stroke: paint, width: 0.001"),
+    ("curves.blood", "[false, true] {\n        p.scene.open", "[true, false] {\n        p.scene.open"),
+    ("curves.blood", "(i == first || !high[i].breaks)", "(i == first || high[i].category > 0)"),
+    ("curves.blood", "if thick < 1.0 || (n > 0", "if (n > 0"),
+    ("curves.blood", "w: 2.0 * SLIVER, h: y1 - y0", "w: 32.0, h: y1 - y0"),
+    ("curves.blood", "hides(tops[j], tops[i]) && hides(bottoms[j], bottoms[i])", "hides(tops[j], tops[i])"),
+    ("curves.blood", "floor.values[i].value = t.starts[i]", "floor.values[i].value = t.starts[i] * 0.99"),
+    # ECDF plots.
+    ("curves.blood", "[(p.area.x, y)]", "[(p.area.x + 1.0, y)]"),
+    ("curves.blood", "        curve.push((p.area.right(), y))\n", ""),
+    ("curves.blood", "            curve.push((x, y))\n            y = p.y_at(q.value)", "            y = p.y_at(q.value)"),
+    # Densities.
+    ("curves.blood", "if one {\n            let floor", "if true {\n            let floor"),
+    ("curves.blood", "exponent: std.f64.floor(std.f64.log10(v)).to_i64() - 3", "exponent: std.f64.floor(std.f64.log10(v)).to_i64() - 2"),
+    ("curves.blood", "if is_distorted(p, t, curve) { odd += 1 }", ""),
+    ("curves.blood", "std.f64.abs(whole - 1.0) > 0.05", "false"),
+    ("curves.blood", "if !drawn.is_empty() { notes.push(method(e)) }", "notes.push(if drawn.is_empty() { \"Densities\" } else { method(e) })"),
+    ("curves.blood", 'if a == b { "a bandwidth of $a" }', 'if a == b { "a bandwidth of 999" }'),
+    # Lines and standings.
+    ("line.blood", "r.runs = .Down", "r.runs = .Up"),
+    ("line.blood", "if std.f64.floor(v.value) != v.value { break false }", "if v.value < 0.0 { break false }"),
+    ("line.blood", "r.high = std.f64.max(high, 2.0)", "r.high = high + 7.5"),
+    ("line.blood", "if !bump { plot.baseline(mut p) }", "plot.baseline(mut p)"),
+    ("line.blood", "stroke: paint, width: 2.0", "stroke: .None, width: 2.0"),
+    ("line.blood", "rx: DOT, ry: DOT }, fill: paint", "rx: DOT, ry: DOT }, fill: .None"),
+    ("line.blood", "priv const DOT: f64 = 3.0", "priv const DOT: f64 = 1.0"),
+    # Lines over lines.
+    ("cover.blood", "const NEAR: f64 = 0.505", "const NEAR: f64 = 0.0"),
+    ("cover.blood", "const NEAR: f64 = 0.505", "const NEAR: f64 = 3.0"),
+    ("cover.blood", "NEAR * std.f64.sqrt(1.0 + slope * slope)", "NEAR"),
+    ("cover.blood", "if over[j].x > under[0].x || over[over.len() - 1].x < under[under.len() - 1].x { return false }", "if over[j].x > under[0].x || over[over.len() - 1].x <= under[0].x { return false }"),
+    ("cover.blood", "!reach_past(over.dots, under.dots) || ", ""),
+    ("cover.blood", "|| !reach_past(over.narrow, under.narrow) ", ""),
+    ("cover.blood", "for j in i + 1..traces.len()", "for j in i + 2..traces.len()"),
+    ("cover.blood", "if part.len() > 1 && is_short(part) { short += 1 }", ""),
+    # The frame that they need.
+    ("../plot/plot.blood", "down: r.runs == .Down", "down: false"),
+    ("../plot/plot.blood", "rule(mut p.scene, x, middle - half, x, middle + half, .Ink)", ""),
+    ("../plot/plot.blood", "(p.y_at(0.0) - p.y_at(size)) / 2.0", "p.y_at(0.0) - p.y_at(size)"),
+    ("../scale/scale.blood", "    y.low = 1.0\n", ""),
+    ("../scale/scale.blood", "y.ticks[1] - 1.0 < 0.75", "y.ticks[1] - 1.0 < 0.25"),
+    ("../scale/scale.blood", "bar: .Some(size)", "bar: .Some(2.0 * size)"),
 ]

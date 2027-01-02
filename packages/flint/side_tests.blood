@@ -825,6 +825,9 @@ test "sideways types: large goals that cancel out leave the small one, in any or
         drawings.push(to_svg(d))
     }
     for d in drawings { assert d == drawings[0] }
+    // The two goals add up to one more than the value, which no f64 can hold.
+    let d = drawn(side_spec("Bullet Chart", TARGETS, "{\"n\":\"A\",\"a\":1e16,\"b\":1e16},{\"n\":\"A\",\"a\":0,\"b\":1}"))?
+    assert check(d)?.is_empty() && audit.read(d.scene).bars[0].paint == .Series(1)
 }
 
 test "sideways types: names and titles may hold characters without a shape" {

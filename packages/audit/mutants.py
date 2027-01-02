@@ -1,0 +1,25 @@
+# Each check of a curve chart, or of all charts, that no drawing would miss if it were gone.
+TESTS = "curve"
+MUTANTS = [
+    ("audit.blood", "if c.form is .Gantt | .Streamgraph | .RangeArea | .Bump && !seen.plain.is_empty() {", "if false {"),
+    ("audit.blood", "if !(std.f64.abs(d) <= SLACK) { a.add(.Axis, \"the line for zero", "if false { a.add(.Axis, \"the line for zero"),
+    ("audit.blood", "(y > seen.grid[i - 1].0) != (form == .Bump)", "false"),
+    ("audit.blood", "&& !(s.width - seen.grid[0].2 <= MARGIN + SLACK)", "&& false"),
+    ("audit.blood", "s.width > w {", "s.width > 2.0 * w {"),
+    ("paint.blood", '"line" => line_fault(shape, is_series(shape.stroke), shape.width == 2.0)', '"line" => line_fault(shape, true, shape.width == 2.0)'),
+    ("paint.blood", '"line" => line_fault(shape, is_series(shape.stroke), shape.width == 2.0)', '"line" => line_fault(shape, is_series(shape.stroke), true)'),
+    ("paint.blood", 'if rx != 3.0 || ry != 3.0 {', "if false {"),
+    ("paint.blood", '"" | "scale-bar" => line_fault(shape, shape.stroke == .Ink', '"" | "scale-bar" => line_fault(shape, true'),
+    ("paint.blood", '.Some("is not the background")', ".None"),
+    ("curves.blood", "size / (y1 - y0) * plot.h", "0.5 * size / (y1 - y0) * plot.h"),
+    ("curves.blood", 'else if g.class == "area" && edged {', "else if false {"),
+    ("curves.blood", "if seen.edges[k].paint != seen.areas[k].paint {", "if false {"),
+    ("curves.blood", "if broken { out[s].push([]) }", "if out[s].is_empty() { out[s].push([]) }"),
+    ("curves.blood", "if found.len() != if widths.is_empty() { 0 } else { 1 } {", "if false {"),
+    ("curves.blood", "if !right { a.add(.Areas, \"the note", "if false { a.add(.Areas, \"the note"),
+    ("curves.blood", "if found != t.notes {", "if false {"),
+    ("cover.blood", "if !right { a.add(by,", "if false { a.add(by,"),
+    ("cover.blood", "priv const TOUCH: f64 = 0.505", "priv const TOUCH: f64 = 2.0"),
+    ("areas.blood", "if is_thin(shape) { thin += 1 }", ""),
+    ("raw.blood", "if found.is_empty() { t.gaps.push((code / width, code % width)); continue }", "if found.is_empty() { continue }"),
+]

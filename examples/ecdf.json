@@ -1,0 +1,346 @@
+{
+ "data": {
+  "values": [
+   {
+    "ms": 145.0,
+    "service": "Cache"
+   },
+   {
+    "ms": 208.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 106.4,
+    "service": "Cache"
+   },
+   {
+    "ms": 42.6,
+    "service": "Cache"
+   },
+   {
+    "ms": 131.0,
+    "service": "Cache"
+   },
+   {
+    "ms": 152.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 58.8,
+    "service": "Cache"
+   },
+   {
+    "ms": 81.4,
+    "service": "Cache"
+   },
+   {
+    "ms": 199.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 172.8,
+    "service": "Cache"
+   },
+   {
+    "ms": 71.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 113.4,
+    "service": "Cache"
+   },
+   {
+    "ms": 177.0,
+    "service": "Cache"
+   },
+   {
+    "ms": 88.7,
+    "service": "Cache"
+   },
+   {
+    "ms": 28.7,
+    "service": "Cache"
+   },
+   {
+    "ms": 133.2,
+    "service": "Cache"
+   },
+   {
+    "ms": 186.6,
+    "service": "Cache"
+   },
+   {
+    "ms": 98.7,
+    "service": "Cache"
+   },
+   {
+    "ms": 94.0,
+    "service": "Cache"
+   },
+   {
+    "ms": 192.7,
+    "service": "Cache"
+   },
+   {
+    "ms": 160.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 43.0,
+    "service": "Cache"
+   },
+   {
+    "ms": 75.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 165.9,
+    "service": "Cache"
+   },
+   {
+    "ms": 111.3,
+    "service": "Cache"
+   },
+   {
+    "ms": 55.8,
+    "service": "Cache"
+   },
+   {
+    "ms": 155.0,
+    "service": "Cache"
+   },
+   {
+    "ms": 210.8,
+    "service": "Cache"
+   },
+   {
+    "ms": 106.2,
+    "service": "Cache"
+   },
+   {
+    "ms": 65.4,
+    "service": "Cache"
+   },
+   {
+    "ms": 153.2,
+    "service": "Cache"
+   },
+   {
+    "ms": 141.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 38.4,
+    "service": "Cache"
+   },
+   {
+    "ms": 78.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 192.4,
+    "service": "Cache"
+   },
+   {
+    "ms": 153.4,
+    "service": "Cache"
+   },
+   {
+    "ms": 75.1,
+    "service": "Cache"
+   },
+   {
+    "ms": 142.8,
+    "service": "Cache"
+   },
+   {
+    "ms": 191.2,
+    "service": "Cache"
+   },
+   {
+    "ms": 83.5,
+    "service": "Cache"
+   },
+   {
+    "ms": 265.0,
+    "service": "Database"
+   },
+   {
+    "ms": 328.5,
+    "service": "Database"
+   },
+   {
+    "ms": 226.4,
+    "service": "Database"
+   },
+   {
+    "ms": 162.6,
+    "service": "Database"
+   },
+   {
+    "ms": 251.0,
+    "service": "Database"
+   },
+   {
+    "ms": 272.5,
+    "service": "Database"
+   },
+   {
+    "ms": 178.8,
+    "service": "Database"
+   },
+   {
+    "ms": 201.4,
+    "service": "Database"
+   },
+   {
+    "ms": 319.5,
+    "service": "Database"
+   },
+   {
+    "ms": 292.8,
+    "service": "Database"
+   },
+   {
+    "ms": 191.5,
+    "service": "Database"
+   },
+   {
+    "ms": 233.4,
+    "service": "Database"
+   },
+   {
+    "ms": 297.0,
+    "service": "Database"
+   },
+   {
+    "ms": 208.7,
+    "service": "Database"
+   },
+   {
+    "ms": 148.7,
+    "service": "Database"
+   },
+   {
+    "ms": 253.2,
+    "service": "Database"
+   },
+   {
+    "ms": 306.6,
+    "service": "Database"
+   },
+   {
+    "ms": 218.7,
+    "service": "Database"
+   },
+   {
+    "ms": 214.0,
+    "service": "Database"
+   },
+   {
+    "ms": 312.7,
+    "service": "Database"
+   },
+   {
+    "ms": 280.5,
+    "service": "Database"
+   },
+   {
+    "ms": 163.0,
+    "service": "Database"
+   },
+   {
+    "ms": 195.5,
+    "service": "Database"
+   },
+   {
+    "ms": 285.9,
+    "service": "Database"
+   },
+   {
+    "ms": 231.3,
+    "service": "Database"
+   },
+   {
+    "ms": 175.8,
+    "service": "Database"
+   },
+   {
+    "ms": 275.0,
+    "service": "Database"
+   },
+   {
+    "ms": 330.8,
+    "service": "Database"
+   },
+   {
+    "ms": 226.2,
+    "service": "Database"
+   },
+   {
+    "ms": 185.4,
+    "service": "Database"
+   },
+   {
+    "ms": 273.2,
+    "service": "Database"
+   },
+   {
+    "ms": 261.5,
+    "service": "Database"
+   },
+   {
+    "ms": 158.4,
+    "service": "Database"
+   },
+   {
+    "ms": 198.5,
+    "service": "Database"
+   },
+   {
+    "ms": 312.4,
+    "service": "Database"
+   },
+   {
+    "ms": 273.4,
+    "service": "Database"
+   },
+   {
+    "ms": 195.1,
+    "service": "Database"
+   },
+   {
+    "ms": 262.8,
+    "service": "Database"
+   },
+   {
+    "ms": 311.2,
+    "service": "Database"
+   },
+   {
+    "ms": 203.5,
+    "service": "Database"
+   }
+  ]
+ },
+ "semantic_types": {
+  "ms": "Quantity",
+  "service": "Category"
+ },
+ "field_display_names": {
+  "ms": "Response time (ms)",
+  "service": "Service"
+ },
+ "chart_spec": {
+  "chartType": "ECDF Plot",
+  "title": "Share of requests at or below each response time",
+  "encodings": {
+   "x": "ms",
+   "color": "service"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 320
+  }
+ }
+}
