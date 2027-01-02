@@ -14,7 +14,8 @@ import argparse, concurrent.futures, os, pathlib, runpy, shutil, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENV = {**os.environ, "PATH": f"{pathlib.Path.home()}/.blood/bin:{os.environ['PATH']}", "BLOOD_JOBS": "2"}
-TWO_AT_ONCE = 2
+# Two leave room for others on a shared laptop. A machine of its own can take more.
+AT_ONCE = int(os.environ.get("MUTANTS_AT_ONCE", "2"))
 
 
 def judge(job) -> str | None:
@@ -68,7 +69,7 @@ options.add_argument("names", nargs="*")
 options = options.parse_args()
 only = changed(options.since) if options.since else None
 
-with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(TWO_AT_ONCE) as pool:
+with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
     jobs, controls = [], []
     for path in sorted((ROOT / "packages").glob("*/mutants.py")):
         name = path.parent.name
