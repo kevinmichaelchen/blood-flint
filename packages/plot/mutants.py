@@ -1,4 +1,4 @@
-TESTS = "sideways frame"
+TESTS = ["sideways frame", "one date and rows with no date"]
 MUTANTS = [
     ("plot.blood", "{ -p.across(v) }", "{ p.across(v) }"),
     ("plot.blood", "Rect { x: -r.bottom(), y: r.x,", "Rect { x: -r.y, y: r.x,"),
@@ -15,4 +15,5 @@ MUTANTS = [
     ("side.blood", " || h < all * LEAST_SHARE", ""),
     ("side.blood", "cost += TOO_HIGH + all - limit", "cost += 0.0"),
     ("side.blood", "if fits { 0.0 } else { TOO_HIGH } + squashed", "squashed"),
+    ("axis.blood", "moments.len() + (if undated { 1 } else { 0 })", "moments.len()"),
 ]

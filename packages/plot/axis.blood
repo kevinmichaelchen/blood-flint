@@ -78,7 +78,7 @@ priv fn label_choices<M: scene.Measure>(categories: data.Labels, along: Option<s
     if along is .Some(t) { return [stop_labels(along_stops(categories, t, edges), categories.placed(), band, width, ALONG_APART, k, m)] }
     match categories {
         .Dates { moments, undated } => {
-            [stop_labels(band_stops(moments, undated, band), moments.len(), band, width, APART, k, m)]
+            [stop_labels(band_stops(moments, undated, band), moments.len() + (if undated { 1 } else { 0 }), band, width, APART, k, m)]
         }
         // Numbers are always along an axis.
         .Numbers { .. } => [Below {}],
