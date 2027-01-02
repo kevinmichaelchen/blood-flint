@@ -70,6 +70,9 @@ pub fn measure_title(c: spec.Chart) -> str {
     let title = measure_of(c).title
     if c.form == .Bump && is_ranked(c) { return if title.trim().is_empty() { if c.y.title_given { "" } else { "Rank" } } else { "Rank (from $title)" } }
     if !(c.form is .Gantt | .RangeArea) { return title.clone() }
+    // An axis whose own title is null has no heading, unless the other end was given one.
+    let named = if c.other is .Some(e) { e.title_given } else { false }
+    if title.is_empty() && measure_of(c).title_given && !named { return "" }
     let (from, to) = (title.trim(), if c.other is .Some(e) { e.title.trim() } else { "" })
     if from.is_empty() || to.is_empty() || from == to { "$from${if from == to { "" } else { to }}" } else { "$from to $to" }
 }

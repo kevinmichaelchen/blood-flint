@@ -87,7 +87,7 @@ fn title_up(c: spec.Chart) -> str {
     let y = c.y.title
     if is_score(c) { return if y.trim().is_empty() && c.y.title_given { "" } else if y.trim().is_empty() { "Rank" } else { "Rank (from $y)" } }
     if c.form != .RangeArea { return y.clone() }
-    let z = if c.other is .Some(e) { e.title.trim() } else { "" }
+    let z = if c.other is .Some(e) && (e.title_given || !c.y.title_given || !y.is_empty()) { e.title.trim() } else { "" }
     if y.trim() == z || z.is_empty() { y.trim().clone() } else if y.trim().is_empty() { z } else { "${y.trim()} to $z" }
 }
 

@@ -431,12 +431,12 @@ pub fn parse(source: str) -> Chart fails { Error } {
     read_cells(mut chart.x, rows, if form is .Pie | .Donut { "color" } else { "x" })?
     read_cells(mut chart.y, rows, if form is .Pie | .Donut { "size" } else { "y" })?
     if chart.group is .Some(g) {
-        let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind, semantic: g.semantic.clone() }
+        let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind, semantic: g.semantic.clone(), title_given: g.title_given }
         read_cells(mut filled, rows, if form == .Radar { "color" } else { "group" })?
         chart.group = .Some(move filled)
     }
     if chart.other is .Some(e) && second is .Some(channel) {
-        let filled = Encoding { field: e.field.clone(), title: e.title.clone(), kind: e.kind }
+        let filled = Encoding { field: e.field.clone(), title: e.title.clone(), title_given: e.title_given, kind: e.kind }
         read_cells(mut filled, rows, channel)?
         chart.other = .Some(move filled)
     }
