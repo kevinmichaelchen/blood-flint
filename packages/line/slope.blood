@@ -231,11 +231,11 @@ pub fn draw_slope<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
     let order: Vec<u64> = []
     let lone: u64 = 0
     for n in [2u64, 1] { for s in 0..lines.len() { if lines[s].len() == n { order.push(s); if n == 1 { lone += 1 } } } }
-    let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
+    let drawn: Vec<Vec<Point>> = []
     p.scene.open(scene.Group { class: "lines" })
     for s in order {
-        drawn.push(parts_of(lines[s]))
-        draw_line(mut p.scene, name_of(t, s), s, drawn[drawn.len() - 1])
+        draw_line(mut p.scene, name_of(t, s), s, parts_of(lines[s]))
+        drawn.push(lines[s].clone())
     }
     p.scene.close()
     if kept == 0 { plot.no_data(mut p, m) }
@@ -244,6 +244,6 @@ pub fn draw_slope<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
     if lone > 0 { notes.push(if lone == 1 { "1 line has a value at only one of the two places, so it is a dot." } else { "$lone lines have a value at only one of the two places, so they are dots." }) }
     if round > 0 { notes.push(if round == 1 { "1 value at the end of a line is rounded." } else { "$round values at the ends of the lines are rounded." }) }
     if found is .None { notes.push("There is no room for the values at the ends of the lines, so only the axis shows them.") }
-    note_hidden(mut notes, drawn)
+    note_hidden(mut notes, drawn, false)
     (p.scene, notes)
 }

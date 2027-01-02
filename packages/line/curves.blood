@@ -9,8 +9,8 @@ priv fn outline(there: Vec<(f64, f64)>, back: Vec<(f64, f64)>) -> scene.Geom {
     .Path { segs }
 }
 
-/// The bands of one series as drawn: the shapes, and the lines along their tops and bottoms. The top has both ends.
-priv struct Bands { shapes: Vec<scene.Geom> = [], tops: Vec<Vec<(f64, f64)>> = [], bottoms: Vec<Vec<(f64, f64)>> = [], lone: Vec<(f64, f64, f64)> = [], places: Vec<(f64, f64)> = [], thin: u64 = 0 }
+/// The bands of one series as drawn: the shapes, and the points with the heights of both ends.
+priv struct Bands { shapes: Vec<scene.Geom> = [], points: Vec<Point> = [], places: Vec<(f64, f64)> = [], thin: u64 = 0 }
 
 priv fn bands_of(p: plot.Plot, t: data.Table, low: Vec<Point>, high: Vec<Point>) -> Bands {
     let out = Bands {}
@@ -24,26 +24,18 @@ priv fn bands_of(p: plot.Plot, t: data.Table, low: Vec<Point>, high: Vec<Point>)
             let (a, b) = (p.y_at(low[i].value), p.y_at(high[i].value))
             there.push((x, b))
             back.push((x, a))
+            out.points.push(Point { category: high[i].category, value: high[i].value, breaks: high[i].breaks, x, y: b, base: a })
             let now = (written(x), written(a) - written(b))
             if i > first { seen += thick_part(now.0 - before.0, before.1, now.1) }
             before = now
             i += 1
         }
-        let n = there.len() - 1
-        let ((x0, y0), (x1, y1)) = (there[0], back[n])
-        if if n == 0 { before.1 < 1.0 } else { seen < LEAST_PART } { out.thin += 1 }
-        if n == 0 {
-            out.shapes.push(.Box { rect: scene.Rect { x: x0 - SLIVER, y: y0, w: 2.0 * SLIVER, h: y1 - y0 }, radius: 0.0 })
-            out.lone.push((written(x0 - SLIVER), written(y0), written(y1)))
-            out.places.push((t.categories.position(high[first].category), written(x0 - SLIVER)))
-            continue
-        }
-        out.shapes.push(outline(there, back))
-        let top: Vec<(f64, f64)> = [(x0, back[0].1)]
-        for q in there { top.push(q) }
-        top.push((x1, y1))
-        out.tops.push(move top)
-        out.bottoms.push(move back)
+        if there.len() > 1 { if seen < LEAST_PART { out.thin += 1 }; out.shapes.push(outline(there, back)); continue }
+        let ((x, y), h) = (there[0], back[0].1 - there[0].1)
+        if written(h) < 1.0 { out.thin += 1 }
+        out.shapes.push(.Box { rect: scene.Rect { x: x - SLIVER, y, w: 2.0 * SLIVER, h }, radius: 0.0 })
+        out.points[first].base = y + h
+        out.places.push((t.categories.position(high[first].category), written(x - SLIVER)))
     }
     out
 }
@@ -81,22 +73,13 @@ pub fn draw_range<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
     let notes = plot.all_notes(t, p)
     plot.note_lost(mut notes, t.values.len() - kept)
     let thin: u64 = 0
-    let (edges, lone): (Vec<Ink>, Vec<(f64, f64)>) = ([], [])
+    let (bands, lone): (Vec<Vec<Point>>, Vec<(f64, f64)>) = ([], [])
     for b in all {
         thin += b.thin
         for at in b.places { lone.push(at) }
-        if b.shapes.is_empty() { continue }
-        // All edges are on top of all fills. If one covers another all round, its fill does so too. Box edges are as
-        // thick as the boxes are wide, so these count as solid.
-        let ink = Ink {}
-        ink.follow(b.tops)
-        ink.follow(b.bottoms)
-        let boxes = b.lone.clone()
-        ink.mark(mut boxes)
-        ink.close()
-        edges.push(move ink)
+        if !b.points.is_empty() { bands.push(b.points.clone()) }
     }
-    let hidden = hidden_in(mut edges)
+    let hidden = count_hidden(bands, false)
     if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "band lies" } else { "bands lie" }} under another all the way, and cannot be seen.") }
     note_thin(mut notes, thin, crowded(mut lone))
     (p.scene, notes)
@@ -111,27 +94,28 @@ pub fn draw_ecdf<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
     let p = plot.frame(r, m)
     plot.describe(mut p, "ECDF plot", t, 0.0, 1.0)
     plot.baseline(mut p)
-    let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
+    let drawn: Vec<Vec<Point>> = []
     let lines = points(t, t.categories.placed())
     p.scene.open(scene.Group { class: "lines" })
     for s in 0..lines.len() {
         if lines[s].is_empty() { continue }
         let y = p.y_at(0.0)
         let curve: Vec<(f64, f64)> = [(p.area.x, y)]
-        for q in lines[s] {
-            let x = p.x_at(t.categories, q.category)
-            curve.push((x, y))
+        for q in mut lines[s] {
+            q.x = p.x_at(t.categories, q.category)
+            curve.push((q.x, y))
             y = p.y_at(q.value)
-            curve.push((x, y))
+            q.y = y
+            curve.push((q.x, y))
         }
         curve.push((p.area.right(), y))
-        drawn.push([move curve])
-        draw_line(mut p.scene, name_of(t, s), s, drawn[drawn.len() - 1])
+        draw_line(mut p.scene, name_of(t, s), s, [move curve])
+        drawn.push(lines[s].clone())
     }
     p.scene.close()
     if drawn.is_empty() { plot.no_data(mut p, m) }
     let notes = plot.all_notes(t, p)
-    note_hidden(mut notes, drawn)
+    note_hidden(mut notes, drawn, true)
     (p.scene, notes)
 }
 
@@ -148,7 +132,7 @@ priv fn method(e: data.Estimate) -> str {
     let (a, b) = (rough(low), rough(high))
     let width = if a == b { "a bandwidth of $a" } else { "bandwidths from $a to $b" }
     // Without any spread to go by, one is made up.
-    let guess = if e.same && e.near { ", or from a tenth of the value where all are the same or nearly the same" } else if e.same { ", or from a tenth of the value where all are the same" } else if e.near { ", or from a tenth of the value where all are nearly the same" } else { "" }
+    let guess = if e.same && e.near { ", or from a tenth of the largest value, without its sign, where all are the same or nearly the same" } else if e.same { ", or from a tenth of the largest value, without its sign, where all are the same" } else if e.near { ", or from a tenth of the largest value, without its sign, where all are nearly the same" } else { "" }
     if e.zeros { guess.push(", or from a spread of 1 where all are zero") }
     "Densities are Gaussian estimates with $width by Silverman's rule$guess. Each has an area of 1."
 }
@@ -177,7 +161,7 @@ pub fn draw_density<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<
     r.spaced = true
     let p = plot.frame(r, m)
     plot.describe(mut p, "Density plot", t, 0.0, high)
-    let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
+    let drawn: Vec<Vec<Point>> = []
     let lines = points(t, t.categories.placed())
     let one = e.bandwidths.len() == 1
     if !one { plot.baseline(mut p) }
@@ -186,7 +170,13 @@ pub fn draw_density<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<
     for s in 0..lines.len() {
         if lines[s].is_empty() { continue }
         let curve: Vec<(f64, f64)> = []
-        for q in lines[s] { curve.push((p.x_at(t.categories, q.category), p.y_at(q.value))) }
+        let corners: Vec<Point> = []
+        for q in lines[s] {
+            let (x, y) = (p.x_at(t.categories, q.category), p.y_at(q.value))
+            curve.push((x, y))
+            // Each curve has places of its own, so its corners are told apart by their number and where they are.
+            corners.push(Point { category: corners.len(), value: q.value, breaks: q.breaks, x, y })
+        }
         if is_distorted(p, t, curve) { odd += 1 }
         if one {
             let floor: Vec<(f64, f64)> = [(curve[0].0, p.y_at(0.0)), (curve[curve.len() - 1].0, p.y_at(0.0))]
@@ -194,15 +184,15 @@ pub fn draw_density<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<
             p.scene.shape(scene.Shape { geom: outline(curve, floor), fill: .Series(s.to_u32()) })
             p.scene.close()
         }
-        drawn.push([move curve])
-        if !one { draw_line(mut p.scene, name_of(t, s), s, drawn[drawn.len() - 1]) }
+        drawn.push(move corners)
+        if !one { draw_line(mut p.scene, name_of(t, s), s, [move curve]) }
     }
     p.scene.close()
     if one { plot.baseline(mut p) }
     if drawn.is_empty() { plot.no_data(mut p, m) }
     let notes = plot.all_notes(t, p)
     if !drawn.is_empty() { notes.push(method(e)) }
-    if !one { note_hidden(mut notes, drawn) }
+    if !one { note_hidden(mut notes, drawn, true) }
     if odd > 0 { notes.push("$odd ${if odd == 1 { "curve is" } else { "curves are" }} too narrow or too flat to be seen at ${if odd == 1 { "its" } else { "their" }} true size.") }
     (p.scene, notes)
 }

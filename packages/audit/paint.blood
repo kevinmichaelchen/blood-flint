@@ -29,7 +29,7 @@ priv fn fault_in(class: str, shape: scene.Shape, drawing: scene.Rect, first: boo
             "x-tick" | "links" | "range" => line_fault(shape, shape.stroke == .Muted, shape.width == 1.0),
             // The checks of the sticks say how thin they may be.
             "stick" => line_fault(shape, is_series(shape.stroke), shape.width > 0.0 && shape.width <= 2.0),
-            "line" => line_fault(shape, is_series(shape.stroke), shape.width == 2.0),
+            "line" => if segs.contains(.Close) { .Some("goes back to its start") } else { line_fault(shape, is_series(shape.stroke), shape.width == 2.0) },
             "area" => if segs[segs.len() - 1] != .Close { .Some("is not closed") } else { fill_fault(shape, is_series(shape.fill)) },
             "edge" => if segs[segs.len() - 1] != .Close { .Some("is not closed") } else { line_fault(shape, is_series(shape.stroke), shape.width == 1.5) },
             _ => .Some("does not belong there"),

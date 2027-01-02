@@ -106,11 +106,9 @@ pub fn read(s: scene.Scene) -> Seen {
                         if open[open.len() - 1] == "x-tick" && segs.len() == 2 && segs[0] is .Move { x, .. } { seen.marks.push(x) }
                         if open[open.len() - 1] == "scale-bar" && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } { seen.scale.push(((x0, y0), (x1, y1))) }
                         if open[open.len() - 1] is "area" | "edge" {
-                            let corners: Vec<(f64, f64)> = []
-                            for g in segs { match g { .Move { x, y } => corners.push((x, y)), .Line { x, y } => corners.push((x, y)), _ => {} } }
                             let (n, m) = (seen.areas.len(), seen.edges.len())
-                            if open[open.len() - 1] == "area" { seen.areas[n - 1].paint = shape.fill; seen.areas[n - 1].parts.push(move corners) }
-                            else { seen.edges[m - 1].paint = shape.stroke; seen.edges[m - 1].parts.push(move corners) }
+                            if open[open.len() - 1] == "area" { seen.areas[n - 1].paint = shape.fill; follow(segs, mut seen.areas[n - 1].parts) }
+                            else { seen.edges[m - 1].paint = shape.stroke; follow(segs, mut seen.edges[m - 1].parts) }
                         }
                         if open[open.len() - 1] is "stick" | "range" && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } {
                             let n = seen.sticks.len() - 1
@@ -119,7 +117,7 @@ pub fn read(s: scene.Scene) -> Seen {
                             seen.sticks[n].line = shape.stroke
                             seen.sticks[n].thick = shape.width
                         }
-                        if open[open.len() - 1] == "line" { seen.lines[seen.lines.len() - 1].follow(segs, shape.stroke) }
+                        if open[open.len() - 1] == "line" { let n = seen.lines.len() - 1; seen.lines[n].paint = shape.stroke; follow(segs, mut seen.lines[n].parts) }
                     }
                     .Ellipse { cx, cy, rx, ry } => {
                         if open[open.len() - 1] == "stick" { let n = seen.sticks.len() - 1; seen.sticks[n].dot = .Some(Mark { at: scene.Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry }, paint: shape.fill }) }
@@ -139,17 +137,16 @@ pub fn read(s: scene.Scene) -> Seen {
 }
 
 /// Adds the parts of a path. One that is only a start draws nothing, so it is left out.
-priv fn Trace.follow(mut t: Trace, segs: Vec<scene.Seg>, paint: scene.Paint) {
-    t.paint = paint
+priv fn follow(segs: Vec<scene.Seg>, mut parts: Vec<Vec<(f64, f64)>>) {
     let part: Vec<(f64, f64)> = []
     for s in segs {
         match s {
-            .Move { x, y } => { if part.len() > 1 { t.parts.push(part.clone()) }; part = [(x, y)] }
+            .Move { x, y } => { if part.len() > 1 { parts.push(part.clone()) }; part = [(x, y)] }
             .Line { x, y } => part.push((x, y)),
             _ => {}
         }
     }
-    if part.len() > 1 { t.parts.push(move part) }
+    if part.len() > 1 { parts.push(move part) }
 }
 
 priv fn number_of(s: str) -> Option<i64> {

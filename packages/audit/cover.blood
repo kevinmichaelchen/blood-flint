@@ -1,147 +1,71 @@
-/// Finds lines and boxes that others cover, and parts too small to see, in what the SVG writes.
+/// Finds lines and bands that others cover, and shapes too small to see, in what the SVG writes.
 namespace audit
 
-/// A point of a stroke is covered if the middle of another stroke is this close to it.
-priv const TOUCH: f64 = 0.5051
-
-/// From left to right, or from the top down.
+/// A point of a line or a band: the number of its place, where it is, and the places that it is joined to.
 @derive(Copy)
-priv struct Stroke { ax: f64, ay: f64, bx: f64, by: f64 }
+struct Stop { place: u64, x: f64, top: f64, bottom: f64, before: Option<u64> = .None, after: Option<u64> = .None }
 
-/// What a line or an outline leaves on the page. `upright` holds the strokes straight down as place, top and bottom, and
-/// `solid` the dots or boxes. Both are in order, and those at one place do not touch. Each of `slanted` goes only right.
-struct Ink { slanted: Vec<Vec<Stroke>> = [], upright: Vec<Vec<(f64, f64, f64)>> = [], solid: Vec<(f64, f64, f64)> = [] }
+/// Joins the stops of one unbroken run.
+fn linked(mut run: Vec<Stop>) {
+    for k in 1..std.num.max(run.len(), 1) { run[k].before = .Some(run[k - 1].place); run[k - 1].after = .Some(run[k].place) }
+}
 
-priv fn by_spot(p: (f64, f64, f64), q: (f64, f64, f64)) -> Ordering { if p.0 != q.0 { by_size(p.0, q.0) } else if p.1 != q.1 { by_size(p.1, q.1) } else { by_size(p.2, q.2) } }
-
-fn joined(mut all: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)> {
-    all.sort_by { (p: (f64, f64, f64), q: (f64, f64, f64)) -> Ordering => by_spot(p, q) }
-    let out: Vec<(f64, f64, f64)> = []
-    for (x, top, bottom) in all {
-        if !out.is_empty() && out[out.len() - 1].0 == x && out[out.len() - 1].2 >= top { let n = out.len() - 1; out[n].2 = std.f64.max(out[n].2, bottom) } else { out.push((x, top, bottom)) }
+/// The stops of a line, from the places of each of its runs. Runs with several points are drawn before the dots.
+fn stops_of(runs: Vec<Vec<u64>>, l: Trace) -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    let (path, dot): (u64, u64) = (0, 0)
+    for r in runs { if r.len() > 1 { dot += 1 } }
+    for r in runs {
+        let part = if r.len() > 1 { path } else { dot }
+        if r.len() > 1 { path += 1 } else { dot += 1 }
+        let run: Vec<Stop> = []
+        for k in 0..r.len() { let (x, y) = l.parts[part][k]; run.push(Stop { place: r[k], x, top: y, bottom: y }) }
+        linked(mut run)
+        for s in run { out.push(s) }
     }
     out
 }
 
-/// Adds lines that go right. A part with one corner is a dot.
-fn Ink.take(mut ink: Ink, parts: Vec<Vec<(f64, f64)>>) {
-    let (slanted, upright): (Vec<Stroke>, Vec<(f64, f64, f64)>) = ([], [])
-    let dots = ink.solid.clone()
-    for part in parts {
-        if part.len() == 1 { dots.push((written(part[0].0), written(part[0].1), written(part[0].1))) }
-        for i in 1..std.num.max(part.len(), 1) {
-            let s = Stroke { ax: written(part[i - 1].0), ay: written(part[i - 1].1), bx: written(part[i].0), by: written(part[i].1) }
-            if s.ax < s.bx { slanted.push(s) } else if s.ay < s.by { upright.push((s.ax, s.ay, s.by)) } else if s.by < s.ay { upright.push((s.ax, s.by, s.ay)) }
-        }
-    }
-    ink.solid = joined(mut dots)
-    ink.slanted.push(move slanted)
-    ink.upright.push(joined(mut upright))
+/// In hundredths of a pixel, which is all that the SVG writes.
+priv fn is_by(a: f64, b: f64) -> bool { std.f64.abs(std.f64.round(a * 100.0) - std.f64.round(b * 100.0)) <= 50.0 }
+
+/// Whether a stop looks the same in both, and is joined to the one before it there too.
+priv fn Stop.is_under(s: Stop, over: Stop) -> bool {
+    let alone = s.before == .None && s.after == .None
+    s.place == over.place && is_by(s.x, over.x) && is_by(s.top, over.top) && is_by(s.bottom, over.bottom)
+        && if alone { over.before == .None && over.after == .None } else { s.before == .None || s.before == over.before }
 }
 
-/// How far a point is from a stroke.
-priv fn Stroke.away(s: Stroke, x: f64, y: f64) -> f64 {
-    let (ex, ey) = (s.bx - s.ax, s.by - s.ay)
-    let long = ex * ex + ey * ey
-    let t = if long == 0.0 { 0.0 } else { std.f64.clamp(((x - s.ax) * ex + (y - s.ay) * ey) / long, 0.0, 1.0) }
-    std.f64.hypot(x - s.ax - t * ex, y - s.ay - t * ey)
-}
-
-/// The shares of `s` between which it is close to the other. They are among its ends and the places where it is exactly
-/// `TOUCH` from an end of the other or from the line through both.
-priv fn Stroke.beside(s: Stroke, other: Stroke) -> Option<(f64, f64)> {
-    if std.f64.max(s.ay, s.by) + TOUCH < std.f64.min(other.ay, other.by) || std.f64.min(s.ay, s.by) - TOUCH > std.f64.max(other.ay, other.by) { return .None }
-    let (dx, dy) = (s.bx - s.ax, s.by - s.ay)
-    let (first, last) = (2.0f64, -1.0f64)
-    let at: [f64; 8] = [0.0, 1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0]
-    let long = dx * dx + dy * dy
-    if long > 0.0 {
-        let n: u64 = 2
-        for (x, y) in [(other.ax, other.ay), (other.bx, other.by)] {
-            // The square of the distance less that of TOUCH, as a quadratic in the share.
-            let half = (s.ax - x) * dx + (s.ay - y) * dy
-            let rest = (s.ax - x) * (s.ax - x) + (s.ay - y) * (s.ay - y) - TOUCH * TOUCH
-            let under = half * half - long * rest
-            if under >= 0.0 { let root = std.f64.sqrt(under); at[n] = (-half - root) / long; at[n + 1] = (-half + root) / long }
-            n += 2
-        }
-        let (ex, ey) = (other.bx - other.ax, other.by - other.ay)
-        let turn = dx * ey - dy * ex
-        let off = (s.ax - other.ax) * ey - (s.ay - other.ay) * ex
-        let wide = TOUCH * std.f64.hypot(ex, ey)
-        if turn != 0.0 { at[6] = (wide - off) / turn; at[7] = (-wide - off) / turn }
-    }
-    for t in at { if t >= 0.0 && t <= 1.0 && other.away(s.ax + t * dx, s.ay + t * dy) <= TOUCH + 1.0e-9 { first = std.f64.min(first, t); last = std.f64.max(last, t) } }
-    if last < 0.0 { .None } else { .Some((first, last)) }
-}
-
-/// The first that is right of `x`, or there and not wholly above `y`.
-priv fn first_from(all: Vec<(f64, f64, f64)>, x: f64, y: f64) -> u64 {
-    let (low, high) = (0u64, all.len())
-    while low < high { let mid = (low + high) / 2; if all[mid].0 < x || (all[mid].0 == x && all[mid].2 < y) { low = mid + 1 } else { high = mid } }
-    low
-}
-
-priv fn beside_all(s: Stroke, all: Vec<(f64, f64, f64)>, mut found: Vec<(f64, f64)>) {
-    let (top, bottom) = (std.f64.min(s.ay, s.by) - TOUCH, std.f64.max(s.ay, s.by) + TOUCH)
-    let i = first_from(all, s.ax - TOUCH, std.f64.NEG_INFINITY)
-    while i < all.len() && all[i].0 <= s.bx + TOUCH {
-        let x = all[i].0
-        i = first_from(all, x, top)
-        while i < all.len() && all[i].0 == x && all[i].1 <= bottom {
-            if s.beside(Stroke { ax: x, ay: all[i].1, bx: x, by: all[i].2 }) is .Some(f) { found.push(f) }
-            i += 1
-        }
-        i = first_from(all, x, std.f64.INFINITY)
-    }
-}
-
-/// Whether what was found leaves nothing of the whole.
-priv fn is_whole(mut found: Vec<(f64, f64)>) -> bool {
-    found.sort_by { (p: (f64, f64), q: (f64, f64)) -> Ordering => if p.0 != q.0 { by_size(p.0, q.0) } else { by_size(p.1, q.1) } }
-    let left = 0.0
-    for (a, b) in found { if a > left + 1.0e-9 { return false }; left = std.f64.max(left, b) }
-    !found.is_empty() && left >= 1.0
-}
-
-priv fn Ink.covers(over: Ink, s: Stroke, solid: bool) -> bool {
-    let found: Vec<(f64, f64)> = []
-    if solid { beside_all(s, over.solid, mut found); return is_whole(mut found) }
-    for list in over.upright { beside_all(s, list, mut found) }
-    for list in over.slanted {
-        let (i, high) = (0u64, list.len())
-        while i < high { let mid = (i + high) / 2; if list[mid].bx + TOUCH < s.ax { i = mid + 1 } else { high = mid } }
-        while i < list.len() && list[i].ax - TOUCH <= s.bx { if s.beside(list[i]) is .Some(f) { found.push(f) }; i += 1 }
-    }
-    is_whole(mut found)
-}
-
-/// Every stroke, and whether it is a dot or a box.
-priv fn Ink.strokes(ink: Ink) -> Vec<(Stroke, bool)> {
-    let out: Vec<(Stroke, bool)> = []
-    for (x, y0, y1) in ink.solid { out.push((Stroke { ax: x, ay: y0, bx: x, by: y1 }, true)) }
-    for list in ink.upright { for (x, y0, y1) in list { out.push((Stroke { ax: x, ay: y0, bx: x, by: y1 }, false)) } }
-    for list in ink.slanted { for s in list { out.push((s, false)) } }
-    out
-}
-
-/// How many of these, which are in the order of drawing, have every stroke under one later one.
-fn count_hidden(all: Vec<Ink>) -> u64 {
+/// How many have all their stops in a row in one that comes later. If `whole`, that one has no more.
+fn count_hidden(all: Vec<Vec<Stop>>, whole: bool) -> u64 {
     let n: u64 = 0
     for i in 0..all.len() {
-        let mine = all[i].strokes()
-        if mine.is_empty() { continue }
-        // The last stroke to be found in the open comes first the next time, as it can save looking at all the others.
-        let open: u64 = 0
         for j in i + 1..all.len() {
-            if !all[j].covers(mine[open].0, mine[open].1) { continue }
+            let mine = all[i]
+            let over = all[j]
+            if mine.is_empty() || (whole && mine.len() != over.len()) { continue }
+            let (skip, high) = (0u64, over.len())
+            while skip < high { let mid = (skip + high) / 2; if over[mid].place >= mine[0].place { high = mid } else { skip = mid + 1 } }
             let k: u64 = 0
-            while k < mine.len() && all[j].covers(mine[k].0, mine[k].1) { k += 1 }
+            while k < mine.len() && skip + k < over.len() && mine[k].is_under(over[skip + k]) { k += 1 }
             if k == mine.len() { n += 1; break }
-            open = k
         }
     }
     n
+}
+
+fn check_hidden(mut a: Auditor, all: Vec<Vec<Stop>>, whole: bool, notes: Vec<str>) {
+    check_count(mut a, .Lines, count_hidden(all, whole), " line lies under another all the way, and cannot be seen.", " lines lie under another all the way, and cannot be seen.", notes)
+}
+
+/// Checks the note on parts that are less than a pixel both ways.
+fn check_short(mut a: Auditor, lines: Vec<Trace>, notes: Vec<str>) {
+    let short: u64 = 0
+    for l in lines { for part in l.parts {
+        let (x0, y0, x1, y1) = extent_of(part)
+        if part.len() > 1 && written(x1) - written(x0) < 1.0 && written(y1) - written(y0) < 1.0 { short += 1 }
+    } }
+    check_count(mut a, .Lines, short, " part of a line is too short to see.", " parts of lines are too short to see.", notes)
 }
 
 /// How many px of a stretch are at least a pixel thick, if it goes straight from one thickness to another.
@@ -154,25 +78,6 @@ fn solid_px(width: f64, a: f64, b: f64) -> f64 {
 
 /// Less than a pixel, give or take the error of adding up.
 fn is_unseen(px: f64) -> bool { px < 0.9999 }
-
-/// Checks the notes on lines that lie under later ones, and on parts that are less than a pixel long.
-fn check_hidden(mut a: Auditor, lines: Vec<Trace>, notes: Vec<str>) {
-    let all: Vec<Ink> = []
-    let short: u64 = 0
-    for l in lines {
-        let ink = Ink {}
-        ink.take(l.parts)
-        all.push(move ink)
-        for part in l.parts {
-            if part.len() < 2 { continue }
-            let (x0, y0, x1, y1) = extent_of(part)
-            if written(x1) - written(x0) < 1.0 && written(y1) - written(y0) < 1.0 { short += 1 }
-        }
-    }
-    let covered = count_hidden(all)
-    check_count(mut a, .Lines, covered, " line lies under another all the way, and cannot be seen.", " lines lie under another all the way, and cannot be seen.", notes)
-    check_count(mut a, .Lines, short, " part of a line is too short to see.", " parts of lines are too short to see.", notes)
-}
 
 /// The least and the largest x and y of some corners.
 fn extent_of(part: Vec<(f64, f64)>) -> (f64, f64, f64, f64) {

@@ -1,203 +1,60 @@
-/// Finds lines and bands that cannot be seen, from the corners that the SVG writes.
-///
-/// All strokes are equally thick. So one lies under another if its middle is never further than `NEAR` from the middle
-/// of the other, which is measured to the piece of the other that is closest, and to its end if it ends before.
+/// Finds lines and bands that lie under others, and shapes too small to see, from the sizes that the SVG writes.
 namespace line
-
-/// In px. Places have two decimals, so nothing is exactly this far away.
-priv const NEAR: f64 = 0.5051
 
 /// A size as the SVG writes it.
 fn written(v: f64) -> f64 { std.f64.round(v * 100.0) / 100.0 }
 
 priv fn by_size(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
 
-/// A straight piece from left to right, or from the top down. A `mark` is a dot or a box at one place along x, and
-/// only other marks can hide it.
-@derive(Copy)
-struct Piece { x0: f64, y0: f64, x1: f64, y1: f64, mark: bool = false }
+/// Whether two sizes are at most half a pixel apart, as written.
+priv fn is_near(a: f64, b: f64) -> bool { written(std.f64.abs(written(a) - written(b))) <= 0.5 }
 
-/// What is at one place along x: stretches from top to bottom that do not touch each other, in order.
-priv struct Column { x: f64, spans: Vec<(f64, f64)> }
+/// Whether nothing joins a point to another, so that it is drawn as a dot or a box.
+priv fn is_lone(line: Vec<Point>, i: u64) -> bool { line[i].breaks && (i + 1 == line.len() || line[i + 1].breaks) }
 
-/// The pieces along a line that only goes right, in order, and apart from them those that go straight up or down.
-priv struct Chain { slopes: Vec<Piece> = [], posts: Vec<Column> = [] }
-
-/// All that one series paints. `hard` is the piece that the last search did not find under another.
-struct Ink { pieces: Vec<Piece> = [], chains: Vec<Chain> = [], marks: Vec<Column> = [], hard: u64 = 0, x0: f64 = std.f64.INFINITY, y0: f64 = std.f64.INFINITY, x1: f64 = std.f64.NEG_INFINITY, y1: f64 = std.f64.NEG_INFINITY }
-
-/// Joins stretches that overlap or touch, so that any number of them at one place is little to look at.
-priv fn columns(mut all: Vec<(f64, f64, f64)>) -> Vec<Column> {
-    all.sort_by { (a: (f64, f64, f64), b: (f64, f64, f64)) -> Ordering => if a.0 != b.0 { by_size(a.0, b.0) } else if a.1 != b.1 { by_size(a.1, b.1) } else { by_size(a.2, b.2) } }
-    let out: Vec<Column> = []
-    for (x, low, high) in all {
-        if out.is_empty() || out[out.len() - 1].x != x { out.push(Column { x, spans: [(low, high)] }); continue }
-        let n = out.len() - 1
-        let m = out[n].spans.len() - 1
-        if low <= out[n].spans[m].1 { out[n].spans[m] = (out[n].spans[m].0, std.f64.max(out[n].spans[m].1, high)) } else { out[n].spans.push((low, high)) }
+/// Whether `over` runs along `under` from its first point to its last, with the same places and no others between them.
+/// If `whole`, it may not go on at the ends either.
+priv fn hides(over: Vec<Point>, under: Vec<Point>, whole: bool) -> bool {
+    let (at, end) = (0u64, over.len())
+    while at < end { let mid = (at + end) / 2; if over[mid].category < under[0].category { at = mid + 1 } else { end = mid } }
+    if at + under.len() > over.len() || (whole && over.len() != under.len()) { return false }
+    for i in 0..under.len() {
+        let (p, q) = (under[i], over[at + i])
+        if p.category != q.category || !is_near(p.x, q.x) || !is_near(p.y, q.y) || !is_near(p.base, q.base) { return false }
+        if (i > 0 && q.breaks && !p.breaks) || (is_lone(under, i) && !is_lone(over, at + i)) { return false }
     }
-    out
-}
-
-priv fn Ink.add(mut ink: Ink, all: Vec<Column>, mark: bool) {
-    for c in all { for (low, high) in c.spans { ink.pieces.push(Piece { x0: c.x, y0: low, x1: c.x, y1: high, mark }) } }
-}
-
-/// Takes a line that goes right in parts. Those with one corner are not part of it.
-fn Ink.follow(mut ink: Ink, parts: Vec<Vec<(f64, f64)>>) {
-    let chain = Chain {}
-    let posts: Vec<(f64, f64, f64)> = []
-    for part in parts { for i in 1..std.num.max(part.len(), 1) {
-        let (x0, y0, x1, y1) = (written(part[i - 1].0), written(part[i - 1].1), written(part[i].0), written(part[i].1))
-        if x0 < x1 { let p = Piece { x0, y0, x1, y1 }; chain.slopes.push(p); ink.pieces.push(p) }
-        else if y0 != y1 { posts.push((x0, std.f64.min(y0, y1), std.f64.max(y0, y1))) }
-    } }
-    chain.posts = columns(mut posts)
-    ink.add(chain.posts, false)
-    ink.chains.push(move chain)
-}
-
-/// Takes dots, or boxes that are all as wide: each with its place, its top and its bottom.
-fn Ink.mark(mut ink: Ink, mut all: Vec<(f64, f64, f64)>) {
-    ink.marks = columns(mut all)
-    let marks = ink.marks
-    for c in marks { for (low, high) in c.spans { ink.pieces.push(Piece { x0: c.x, y0: low, x1: c.x, y1: high, mark: true }) } }
-}
-
-/// Works out how far it all reaches, once everything is in.
-fn Ink.close(mut ink: Ink) {
-    for p in ink.pieces {
-        ink.x0 = std.f64.min(ink.x0, p.x0)
-        ink.x1 = std.f64.max(ink.x1, p.x1)
-        ink.y0 = std.f64.min(ink.y0, std.f64.min(p.y0, p.y1))
-        ink.y1 = std.f64.max(ink.y1, std.f64.max(p.y0, p.y1))
-    }
-}
-
-/// Which share of `p`, from and to, is near a straight piece. None if nothing is.
-priv fn share_near(p: Piece, q: Piece) -> Option<(f64, f64)> {
-    if std.f64.min(p.y0, p.y1) > std.f64.max(q.y0, q.y1) + NEAR || std.f64.max(p.y0, p.y1) < std.f64.min(q.y0, q.y1) - NEAR { return .None }
-    let (dx, dy) = (p.x1 - p.x0, p.y1 - p.y0)
-    let long = dx * dx + dy * dy
-    let (from, to) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
-    // Near either end: inside a circle.
-    for (cx, cy) in [(q.x0 - p.x0, q.y0 - p.y0), (q.x1 - p.x0, q.y1 - p.y0)] {
-        if long == 0.0 { if cx * cx + cy * cy <= NEAR * NEAR { return .Some((0.0, 1.0)) }; continue }
-        let (middle, off) = ((cx * dx + cy * dy) / long, cx * dy - cy * dx)
-        let left = NEAR * NEAR - off * off / long
-        if left < 0.0 { continue }
-        let half = std.f64.sqrt(left / long)
-        from = std.f64.min(from, middle - half)
-        to = std.f64.max(to, middle + half)
-    }
-    // Near the middle part: inside a box along the piece.
-    let (ex, ey) = (q.x1 - q.x0, q.y1 - q.y0)
-    let size = std.f64.hypot(ex, ey)
-    if size > 0.0 {
-        let (a, b) = (0.0f64, 1.0f64)
-        // How far along the piece and off it `p` starts, and how fast both change.
-        for (start, change, low, high) in [
-            (((p.x0 - q.x0) * ex + (p.y0 - q.y0) * ey) / size, (dx * ex + dy * ey) / size, 0.0f64, size),
-            (((p.y0 - q.y0) * ex - (p.x0 - q.x0) * ey) / size, (dy * ex - dx * ey) / size, -NEAR, NEAR),
-        ] {
-            if change == 0.0 { if start < low || start > high { b = -1.0 }; continue }
-            let (t, u) = ((low - start) / change, (high - start) / change)
-            a = std.f64.max(a, std.f64.min(t, u))
-            b = std.f64.min(b, std.f64.max(t, u))
-        }
-        if a <= b { from = std.f64.min(from, a); to = std.f64.max(to, b) }
-    }
-    if from > 1.0 || to < 0.0 || from > to { .None } else { .Some((from, to)) }
-}
-
-/// Adds the shares of `p` that are near what the columns hold.
-priv fn near_columns(p: Piece, all: Vec<Column>, mut found: Vec<(f64, f64)>) {
-    let (i, end) = (0u64, all.len())
-    while i < end { let mid = (i + end) / 2; if all[mid].x < p.x0 - NEAR { i = mid + 1 } else { end = mid } }
-    let (top, bottom) = (std.f64.min(p.y0, p.y1) - NEAR, std.f64.max(p.y0, p.y1) + NEAR)
-    while i < all.len() && all[i].x <= p.x1 + NEAR {
-        let spans = all[i].spans
-        let (k, last) = (0u64, spans.len())
-        while k < last { let mid = (k + last) / 2; if spans[mid].1 < top { k = mid + 1 } else { last = mid } }
-        while k < spans.len() && spans[k].0 <= bottom {
-            if share_near(p, Piece { x0: all[i].x, y0: spans[k].0, x1: all[i].x, y1: spans[k].1 }) is .Some(s) { found.push(s) }
-            k += 1
-        }
-        i += 1
-    }
-}
-
-/// Whether all of a piece is near something of `over`.
-priv fn is_under(p: Piece, over: Ink) -> bool {
-    let found: Vec<(f64, f64)> = []
-    if p.mark { near_columns(p, over.marks, mut found) } else {
-        for c in over.chains {
-            near_columns(p, c.posts, mut found)
-            let (i, end) = (0u64, c.slopes.len())
-            while i < end { let mid = (i + end) / 2; if c.slopes[mid].x1 < p.x0 - NEAR { i = mid + 1 } else { end = mid } }
-            while i < c.slopes.len() && c.slopes[i].x0 <= p.x1 + NEAR {
-                if share_near(p, c.slopes[i]) is .Some(s) { found.push(s) }
-                i += 1
-            }
-        }
-    }
-    found.sort_by { (a: (f64, f64), b: (f64, f64)) -> Ordering => if a.0 != b.0 { by_size(a.0, b.0) } else { by_size(a.1, b.1) } }
-    let done = 0.0
-    for (from, to) in found { if from > done { return false }; done = std.f64.max(done, to) }
-    !found.is_empty() && done >= 1.0
-}
-
-/// Whether nothing of `under` can be seen once `over` is drawn.
-fn hides(over: Ink, mut under: Ink) -> bool {
-    if under.pieces.is_empty() || under.x0 < over.x0 - NEAR || under.y0 < over.y0 - NEAR || under.x1 > over.x1 + NEAR || under.y1 > over.y1 + NEAR { return false }
-    // What gave one line away is likely to do so again. Without this, many lines that only differ late would take long.
-    if !is_under(under.pieces[under.hard], over) { return false }
-    for i in 0..under.pieces.len() { if !is_under(under.pieces[i], over) { under.hard = i; return false } }
     true
 }
 
-/// How many lie under a later one.
-fn hidden_in(mut all: Vec<Ink>) -> u64 {
+/// How many lie under a single later one. `lines` has the points of each in order, and none without any.
+fn count_hidden(lines: Vec<Vec<Point>>, whole: bool) -> u64 {
     let n: u64 = 0
-    for i in 0..all.len() {
-        let under = std.mem.replace(mut all[i], Ink {})
-        for j in i + 1..all.len() { if hides(all[j], mut under) { n += 1; break } }
-    }
+    for i in 0..lines.len() { for j in i + 1..lines.len() { if hides(lines[j], lines[i], whole) { n += 1; break } } }
     n
 }
 
-/// Notes the lines that others cover, and the parts of lines that are too short to see. `all` is in the order of drawing.
-fn note_hidden(mut notes: Vec<str>, all: Vec<Vec<Vec<(f64, f64)>>>) {
-    let traces: Vec<Ink> = []
-    let short: u64 = 0
-    for t in all {
-        let (ink, dots): (Ink, Vec<(f64, f64, f64)>) = (Ink {}, [])
-        ink.follow(t)
-        for part in t {
-            if part.len() == 1 { let (x, y) = (written(part[0].0), written(part[0].1)); dots.push((x, y, y)) }
-            if part.len() > 1 && is_short(part) { short += 1 }
-        }
-        ink.mark(mut dots)
-        ink.close()
-        traces.push(move ink)
-    }
-    let hidden = hidden_in(mut traces)
-    if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "line lies" } else { "lines lie" }} under another all the way, and cannot be seen.") }
-    if short > 0 { notes.push("$short ${if short == 1 { "part of a line is" } else { "parts of lines are" }} too short to see.") }
+/// Notes the lines that cannot be seen. `lines` is in the order of drawing, and `whole` is for curves that all have to
+/// be the same from end to end.
+fn note_hidden(mut notes: Vec<str>, lines: Vec<Vec<Point>>, whole: bool) {
+    let n = count_hidden(lines, whole)
+    if n > 0 { notes.push("$n ${if n == 1 { "line lies" } else { "lines lie" }} under another all the way, and cannot be seen.") }
 }
 
-/// Whether a part is less than a pixel both ways.
-priv fn is_short(part: Vec<(f64, f64)>) -> bool {
-    let (low, high) = (part[0].1, part[0].1)
-    for (_, y) in part { low = std.f64.min(low, y); high = std.f64.max(high, y) }
-    written(part[part.len() - 1].0) - written(part[0].0) < 1.0 && written(high) - written(low) < 1.0
+/// Notes the unbroken parts of lines that are less than a pixel both ways.
+fn note_short(mut notes: Vec<str>, lines: Vec<Vec<Vec<(f64, f64)>>>) {
+    let n: u64 = 0
+    for line in lines { for part in line {
+        let (low, high) = (part[0].1, part[0].1)
+        for (_, y) in part { low = std.f64.min(low, y); high = std.f64.max(high, y) }
+        if part.len() > 1 && written(part[part.len() - 1].0) - written(part[0].0) < 1.0 && written(high) - written(low) < 1.0 { n += 1 }
+    } }
+    if n > 0 { notes.push("$n ${if n == 1 { "part of a line is" } else { "parts of lines are" }} too short to see.") }
 }
 
-/// How many px of a stretch are at least a pixel thick, which is how much of it can be seen. It goes straight from one
-/// thickness to the other.
+/// How many px of a stretch are at least a pixel thick, if it goes straight from one thickness to the other.
 fn thick_part(width: f64, a: f64, b: f64) -> f64 {
     if a >= 1.0 && b >= 1.0 { width } else if a < 1.0 && b < 1.0 { 0.0 } else { width * (std.f64.max(a, b) - 1.0) / std.f64.abs(a - b) }
 }
 
-/// Less of an area than this cannot be seen. A pixel, give or take the error of adding up.
+/// A shape with less than this cannot be seen. A pixel, give or take the error of adding up.
 const LEAST_PART: f64 = 0.9999

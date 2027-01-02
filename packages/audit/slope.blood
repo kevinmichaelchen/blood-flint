@@ -109,14 +109,18 @@ fn check_slopes(mut a: Auditor, c: spec.Chart, s: scene.Scene, all: Vec<str>) {
     for v in t.values { ends[v.series].push(Tip { series: v.series, right: v.category == 1, value: v.value, y: axis.y_of(v.value) }) }
     let (next, lone): (u64, u64) = (0, 0)
     let paints = Vec.filled<scene.Paint>(ends.len(), .None)
+    let stops: Vec<Vec<Stop>> = []
     for both in [true, false] { for k in 0..ends.len() {
         if ends[k].is_empty() || (ends[k].len() == 2) != both { continue }
         if !both { lone += 1 }
         let name = if t.series.is_empty() { "" } else { t.series[k].clone() }
         if next >= seen.lines.len() || seen.lines[next].name != name { a.add(.Slopes, "\"$name\" has no line in its place"); return }
         let corners: Vec<(Option<f64>, f64)> = []
-        for e in ends[k] { corners.push((.Some(middle(seen, 2, if e.right { 1 } else { 0 })), e.y)) }
+        let places: Vec<u64> = []
+        for e in ends[k] { places.push(if e.right { 1 } else { 0 }); corners.push((.Some(middle(seen, 2, if e.right { 1 } else { 0 })), e.y)) }
         compare_line(mut a, name, [move corners], seen.lines[next])
+        if seen.lines[next].parts.len() != 1 || seen.lines[next].parts[0].len() != places.len() { return }
+        stops.push(stops_of([move places], seen.lines[next]))
         paints[k] = seen.lines[next].paint
         // Colours start again after eight, which a note says.
         if paints[k] != .Series(k.to_u32()) { a.add(.Colour, "the line \"$name\" has the colour ${paints[k]}") }
@@ -125,7 +129,7 @@ fn check_slopes(mut a: Auditor, c: spec.Chart, s: scene.Scene, all: Vec<str>) {
     if next != seen.lines.len() { a.add(.Slopes, "$next names but ${seen.lines.len()} lines") }
     if t.series.len() > 8 && !noted(notes, "share one") { a.add(.Colour, "series share colours, with no note") }
     check_count(mut a, .Slopes, lone, " line has a value at only one of the two places, so it is a dot.", " lines have a value at only one of the two places, so they are dots.", notes)
-    check_hidden(mut a, seen.lines, notes)
+    check_hidden(mut a, stops, false, notes)
     for (class, name) in [("title", c.title.clone()), ("x-title", c.x.title.clone()), ("y-title", c.y.title.clone())] { check_title(mut a, seen, class, name, notes) }
 
     let tags = read_tags(s, seen)
