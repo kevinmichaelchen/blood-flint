@@ -1,0 +1,457 @@
+/// Checks for box plots, strip plots and violins. Every number is worked out again from the cells of the spec.
+namespace audit
+
+/// What the drawing may do, as its notes and docs say: the widest place of a box and of a violin, the share of a
+/// category that its groups take, the share of a place that its mark takes, and the sizes of dots.
+priv const WIDE_BOX: f64 = 70.0
+priv const WIDE_VIOLIN: f64 = 125.0
+priv const TAKEN: f64 = 0.9
+priv const INKED: f64 = 0.8
+priv const DOTS: [f64; 4] = [3.5, 2.5, 1.5, 1.0]
+/// From how much room a mark can be told from others.
+priv const SLENDER: f64 = 3.0
+
+/// A box or violin as drawn, as if the chart stood upright.
+priv struct Glyph { class: str, id: str, bounds: Option<scene.Rect>, shapes: Vec<scene.Shape> }
+
+/// The rows of one category and series, from the smallest value to the largest.
+priv struct Heap { category: u64, series: u64, values: Vec<f64> }
+
+/// What the marks have shown, for the notes. A box that is 4 px long to the last digits is `unsure`, as it looks the
+/// same whether it was made longer or not.
+priv struct Counted { boxes: u64 = 0, few: u64 = 0, short: u64 = 0, unsure: u64 = 0, widths: Vec<f64> = [], near: bool = false }
+
+/// The dots of a group: the middle of its place, how high each should be, its series, and the top and bottom of its box.
+priv struct Row { middle: f64, heights: Vec<f64>, series: u64, top: f64 = std.f64.INFINITY, bottom: f64 = std.f64.NEG_INFINITY }
+
+fn is_spread(form: spec.Form) -> bool { form is .Boxplot | .Strip | .Violin }
+
+priv fn holds_numbers(e: spec.Encoding) -> bool {
+    for c in e.cells { if c is .Number(_) { return true } }
+    false
+}
+
+/// Whether the numbers are on x: if the spec says so of x or not of y, and else if only x has any.
+priv fn lies_down(c: spec.Chart) -> bool {
+    if c.y.kind == .Some(.Measure) { return false }
+    if c.x.kind is .Some(k) { return k == .Measure }
+    holds_numbers(c.x) && (c.y.kind is .Some(_) || !holds_numbers(c.y))
+}
+
+/// The smallest part of a date that any cell names.
+priv fn finest(cells: Vec<spec.Cell>) -> data.Unit {
+    let unit: data.Unit = .Year
+    for c in cells {
+        if c == .Missing { continue }
+        let s = name_in(c)
+        let u: data.Unit = if s.len() == 4 { .Year } else if s.contains("Q") { .Quarter } else if s.len() == 7 { .Month } else if s.len() == 10 { .Day } else if (seconds_of(s) ?? 0) % 60 == 0 { .Minute } else { .Second }
+        if u > unit { unit = u }
+    }
+    unit
+}
+
+priv fn heaps_of(c: spec.Chart, up: spec.Encoding, at: Vec<u64>, of: Vec<u64>) -> Vec<Heap> {
+    let found = std.BTreeMap.new<(u64, u64), Vec<f64>>()
+    for i in 0..c.rows {
+        let .Number(n) = up.cells[i] else { continue }
+        let key = (at[i], of[i])
+        let list = found.remove(key) ?? []
+        list.push(n + 0.0)
+        let _ = found.insert(key, move list)
+    }
+    let out: Vec<Heap> = []
+    for (key, list) in found.entries_cloned() {
+        let values = list.clone()
+        values.sort_by { (p: f64, q: f64) -> Ordering => by_size(p, q) }
+        out.push(Heap { category: key.0, series: key.1, values })
+    }
+    out
+}
+
+/// Everything in the drawing but the marks of these charts, which are checked here. Takes those out by group.
+priv fn apart(s: scene.Scene, mut glyphs: Vec<Glyph>, mut order: Vec<str>) -> scene.Scene {
+    let rest = scene.Scene { kind: s.kind.clone(), width: s.width, height: s.height }
+    let inside = false
+    for item in s.items {
+        if item is .Open(g) && !inside && g.class is "box" | "violin" | "points" {
+            inside = true
+            order.push(g.class.clone())
+            if g.class != "points" { glyphs.push(Glyph { class: g.class.clone(), id: g.id.clone(), bounds: g.bounds, shapes: [] }) }
+            continue
+        }
+        if !inside { rest.items.push(item.clone()); continue }
+        if item is .Close { inside = false; continue }
+        // Dots are read with all others.
+        if order[order.len() - 1] == "points" { continue }
+        if item is .Shape(shape) { glyphs[glyphs.len() - 1].shapes.push(shape.clone()) } else { glyphs[glyphs.len() - 1].id.push("?") }
+    }
+    rest
+}
+
+/// The corners of a path, and whether it is closed. None if it has curves or several parts.
+priv fn corners_of(shape: scene.Shape) -> Option<(Vec<(f64, f64)>, bool)> {
+    let .Path { segs } = shape.geom else { return .None }
+    let out: Vec<(f64, f64)> = []
+    for i in 0..segs.len() {
+        match segs[i] {
+            .Move { x, y } => if i == 0 { out.push((x, y)) } else { return .None }
+            .Line { x, y } => if i > 0 { out.push((x, y)) } else { return .None }
+            .Close => if i + 1 == segs.len() { return .Some((out, true)) } else { return .None }
+            _ => return .None,
+        }
+    }
+    .Some((out, false))
+}
+
+/// Whether a shape is a line between these two points, with this paint and thickness.
+priv fn is_line(shape: scene.Shape, from: (f64, f64), to: (f64, f64), paint: scene.Paint, width: f64) -> bool {
+    let .Some((p, closed)) = corners_of(shape) else { return false }
+    !closed && p.len() == 2 && shape.fill == .None && shape.stroke == paint && shape.width == width
+        && std.f64.abs(p[0].0 - from.0) <= SLACK && std.f64.abs(p[0].1 - from.1) <= SLACK && std.f64.abs(p[1].0 - to.0) <= SLACK && std.f64.abs(p[1].1 - to.1) <= SLACK
+}
+
+/// Whether the space a group says it takes is the one it takes.
+priv fn is_around(b: Option<scene.Rect>, x: f64, width: f64, top: f64, bottom: f64) -> bool {
+    let .Some(r) = b else { return false }
+    for d in [r.x - x + width / 2.0, r.w - width, r.y - top, r.bottom() - bottom] { if !(std.f64.abs(d) <= SLACK) { return false } }
+    true
+}
+
+/// The two values beside the place `k` quarters of the way through, and how many quarters it is from the first.
+priv fn beside(v: Vec<f64>, k: u64) -> (f64, f64, u64) {
+    let steps = (v.len() - 1) * k
+    (v[steps / 4], v[(steps + 3) / 4], steps % 4)
+}
+
+priv fn quartile(v: Vec<f64>, k: u64) -> f64 {
+    let (a, b, part) = beside(v, k)
+    // As shares of a sum, which cannot overflow.
+    a * (1.0 - part.to_f64() * 0.25) + b * (part.to_f64() * 0.25)
+}
+
+/// Whether `n` is outside the limits of the whiskers. On the limit is inside, whatever rounding says.
+priv fn is_outlier(v: Vec<f64>, n: f64) -> bool {
+    let (q1, q3) = (quartile(v, 1), quartile(v, 3))
+    let up = n > q3
+    if !up && n >= q1 { return false }
+    let over = (if up { n - q3 } else { q1 - n }) - 1.5 * (q3 - q1)
+    let size = std.f64.max(std.f64.abs(v[0]), std.f64.abs(v[v.len() - 1]))
+    if std.f64.abs(over) > 1.0e-6 * size { return over > 0.0 }
+    // On paper, eight times as much: 8n - 20 q3 + 12 q1 above the box, and 20 q1 - 12 q3 - 8n below it.
+    let sum = Exact {}
+    for _ in 0..8 { sum.add(if up { n } else { -n }) }
+    for k in [1u64, 3] {
+        let (a, b, part) = beside(v, k)
+        for j in 0u64..4 { for _ in 0u64..(if up == (k == 1) { 3 } else { 5 }) { let w = if j < part { b } else { a }; sum.add(if k == 1 { w } else { -w }) } }
+    }
+    sum.signed().0 > 0
+}
+
+/// How many values from the start are outliers, and how many from the end.
+priv fn outliers(v: Vec<f64>) -> (u64, u64) {
+    let median = v.len() / 2
+    let (low, high) = (0u64, median)
+    while low < high { let mid = (low + high) / 2; if is_outlier(v, v[mid]) { low = mid + 1 } else { high = mid } }
+    let (from, to) = (median, v.len())
+    while from < to { let mid = (from + to) / 2; if is_outlier(v, v[mid]) { to = mid } else { from = mid + 1 } }
+    (low, v.len() - from)
+}
+
+/// Checks a box with its median and whiskers, and gives the values that have to be dots.
+priv fn check_box(mut a: Auditor, g: Glyph, h: Heap, axis: Axis, width: f64, mut row: Row, mut said: Counted) -> Vec<f64> {
+    let v = h.values
+    let name = "the box of category ${h.category + 1}, series ${h.series + 1},"
+    let paint = scene.Paint.Series(h.series.to_u32())
+    let (low, high) = outliers(v)
+    let dots: Vec<f64> = []
+    for i in 0..v.len() { if i < low || i >= v.len() - high { dots.push(v[i]) } }
+    let (top, bottom) = (axis.y_of(quartile(v, 3)), axis.y_of(quartile(v, 1)))
+    let (left, right) = (row.middle - width / 2.0, row.middle + width / 2.0)
+    said.boxes += 1
+    let n = g.shapes.len()
+    if g.class != "box" || n < 2 { a.add(.Spread, "$name is not there"); return dots }
+    let .Box { rect, .. } = g.shapes[n - 2].geom else { a.add(.Spread, "$name has no box under its median"); return dots }
+    if g.shapes[n - 2].fill != paint || g.shapes[n - 2].stroke != .None { a.add(.Paint, "$name has the paint ${g.shapes[n - 2].fill}") }
+    let tall = bottom - top
+    let is_short = tall < 4.0
+    if std.f64.abs(tall - 4.0) < 1.0e-6 { said.unsure += 1 } else if is_short { said.short += 1 }
+    let (y0, y1) = if is_short { ((top + bottom) / 2.0 - 2.0, (top + bottom) / 2.0 + 2.0) } else { (top, bottom) }
+    for d in [rect.x - left, rect.right() - right, rect.y - y0, rect.bottom() - y1] { if !(std.f64.abs(d) <= SLACK) { a.add(.Spread, "$name goes from ${rect.x}, ${rect.y} to ${rect.right()}, ${rect.bottom()}, not from $left, $y0 to $right, $y1"); break } }
+    let m = axis.y_of(quartile(v, 2))
+    if !is_line(g.shapes[n - 1], (left, m), (right, m), .Ink, 2.0) { a.add(.Spread, "$name has no median at $m") }
+    // The furthest values that are no outliers, if they are outside the box.
+    let next: u64 = 0
+    let (from, to) = (y0, y1)
+    for (end, side, out) in [(v[low], bottom, v[low] < quartile(v, 1)), (v[v.len() - 1 - high], top, v[v.len() - 1 - high] > quartile(v, 3))] {
+        if !out { continue }
+        let y = axis.y_of(end)
+        from = std.f64.min(from, y)
+        to = std.f64.max(to, y)
+        if next + 4 > n || !is_line(g.shapes[next], (row.middle, side), (row.middle, y), paint, 1.0) || !is_line(g.shapes[next + 1], (row.middle - width / 4.0, y), (row.middle + width / 4.0, y), paint, 1.0) { a.add(.Spread, "$name has no whisker from $side to $y"); return dots }
+        next += 2
+    }
+    if next + 2 != n { a.add(.Spread, "$name has more whiskers than it should") }
+    if !is_around(g.bounds, row.middle, width, from, to) { a.add(.Spread, "$name does not say what room it takes") }
+    row.top = from
+    row.bottom = to
+    dots
+}
+
+/// Checks a violin against the sum of bells that it stands for, at its own corners.
+priv fn check_violin(mut a: Auditor, g: Glyph, h: Heap, axis: Axis, middle: f64, width: f64, mut said: Counted) {
+    let v = h.values
+    let name = "the violin of category ${h.category + 1}, series ${h.series + 1},"
+    let paint = scene.Paint.Series(h.series.to_u32())
+    let (first, last) = (v[0], v[v.len() - 1])
+    let (top, bottom) = (axis.y_of(last), axis.y_of(first))
+    let (left, right) = (middle - width / 2.0, middle + width / 2.0)
+    let (w, kind) = bell_width(v)
+    if g.class != "violin" || g.shapes.len() != 1 { a.add(.Spread, "$name is not there"); return }
+    let .Some((p, closed)) = corners_of(g.shapes[0]) else { a.add(.Spread, "$name is not in one piece"); return }
+    let tall = bottom - top
+    if !closed {
+        said.short += 1
+        let y = (top + bottom) / 2.0
+        if tall > 2.0 + SLACK { a.add(.Spread, "$name is a line, but $tall px long") }
+        if !is_line(g.shapes[0], (left, y), (right, y), paint, 2.0) || !is_around(g.bounds, middle, width, y - 1.0, y + 1.0) { a.add(.Spread, "$name is not a line at $y") }
+        return
+    }
+    said.widths.push(w)
+    said.near = said.near || kind == .Near
+    if tall < 2.0 - SLACK { a.add(.Spread, "$name is $tall px long and hard to see") }
+    if g.shapes[0].fill != paint || g.shapes[0].stroke != .None { a.add(.Paint, "$name has the paint ${g.shapes[0].fill}") }
+    if !is_around(g.bounds, middle, width, top, bottom) { a.add(.Spread, "$name does not say what room it takes") }
+    let n = p.len() / 2
+    if n < 2 || p.len() % 2 != 0 { a.add(.Spread, "$name has no shape"); return }
+    // In bandwidths from the first value, as the numbers themselves can be very large or small.
+    let length = (last - first) / w
+    let step = length / (n - 1).to_f64()
+    if !(step <= 0.25 + 1.0e-9) && !(n == 2 && kind == .Near) { a.add(.Spread, "$name has too few corners"); return }
+    let places: Vec<f64> = []
+    for n in v { places.push((n - first) / w) }
+    let high: Vec<f64> = []
+    let most = 0.0
+    for i in 0..n {
+        let z = i.to_f64() * step
+        // No bell reaches ten bandwidths.
+        let (sum, k) = (0.0f64, first_not_below(places, z - 10.0))
+        while k < places.len() && places[k] <= z + 10.0 { sum += std.f64.exp((places[k] - z) * (z - places[k]) / 2.0); k += 1 }
+        high.push(sum)
+        most = std.f64.max(most, sum)
+    }
+    for i in 0..n {
+        let half = std.f64.min(std.f64.max(high[i] / most * width, 1.0), width) / 2.0
+        let y = bottom - tall * (i.to_f64() / (n - 1).to_f64())
+        for ((x0, y0), x) in [(p[i], middle + half), (p[p.len() - 1 - i], middle - half)] {
+            if !(std.f64.abs(y0 - y) <= SLACK && std.f64.abs(x0 - x) <= SLACK) { a.add(.Spread, "$name has a corner at $x0, $y0, not at $x, $y"); return }
+        }
+    }
+}
+
+/// Where each dot has to be beside the middle, in widths of a dot, and how many cover another: the nearest place to
+/// the middle that is free, first right and then left, or the one that was taken the longest ago if none is.
+priv fn beside_middle(heights: Vec<f64>, r: f64, half: f64) -> (Vec<f64>, u64) {
+    let side = std.f64.floor(std.f64.max(half - r, 0.0) / (2.0 * r) + 1.0e-6).to_u64()
+    // For each place, the height of the last dot there, and its number.
+    let last: Vec<Option<(f64, u64)>> = []
+    for _ in 0..2 * side + 1 { last.push(.None) }
+    let out: Vec<f64> = []
+    let covers: u64 = 0
+    for i in 0..heights.len() {
+        let (oldest, when) = (0u64, std.u64.MAX)
+        let free: Option<u64> = .None
+        for k in 0..last.len() {
+            let .Some((y, n)) = last[k] else { free = .Some(k); break }
+            if y - heights[i] >= 2.0 * r - 1.0e-9 { free = .Some(k); break }
+            if n < when { when = n; oldest = k }
+        }
+        if free is .None { covers += 1 }
+        let k = free ?? oldest
+        last[k] = .Some((heights[i], i))
+        out.push(if k == 0 { 0.0 } else if k % 2 == 1 { (k + 1).to_f64() / 2.0 } else { k.to_f64() / -2.0 })
+    }
+    (out, covers)
+}
+
+/// Checks every dot. Gives how many cover another, and how many lie over their box.
+priv fn check_dots(mut a: Auditor, rows: Vec<Row>, seen: Seen, half: f64, width: f64) -> (u64, u64) {
+    let all: u64 = 0
+    for r in rows { all += r.heights.len() }
+    if seen.dots.len() != all { a.add(.Spread, "$all values should be dots, but there are ${seen.dots.len()}"); return (0, 0) }
+    if all == 0 { return (0, 0) }
+    let r = seen.dots[0].at.w / 2.0
+    // First how high they are, and then where they are beside each other, from the heights as drawn.
+    let drawn: Vec<Vec<f64>> = []
+    let at: u64 = 0
+    for row in rows {
+        let list: Vec<f64> = []
+        for y in row.heights {
+            let d = seen.dots[at]
+            let here = d.at.y + d.at.h / 2.0
+            if std.f64.abs(here - y) > SLACK { a.add(.Spread, "dot $at is at $here, not $y"); return (0, 0) }
+            if std.f64.abs(d.at.w - 2.0 * r) > 1.0e-6 || std.f64.abs(d.at.h - 2.0 * r) > 1.0e-6 { a.add(.Spread, "dot $at is not as large as the others"); return (0, 0) }
+            if d.paint != .Series(row.series.to_u32()) { a.add(.Colour, "dot $at has the wrong colour"); return (0, 0) }
+            list.push(y)
+            at += 1
+        }
+        drawn.push(move list)
+    }
+    let (covers, hiding) = (0u64, 0u64)
+    // The largest with which none covers another, or the smallest that there is room for.
+    for one in DOTS {
+        if one > half && one > DOTS[3] { continue }
+        let size = std.f64.min(one, half)
+        covers = 0
+        let steps: Vec<Vec<f64>> = []
+        for list in drawn { let (found, n) = beside_middle(list, size, half); covers += n; steps.push(move found) }
+        if covers > 0 && one > DOTS[3] { continue }
+        if std.f64.abs(size - r) > 1.0e-6 { a.add(.Spread, "the dots have a radius of $r, not $size"); return (0, 0) }
+        at = 0
+        for i in 0..rows.len() { for step in steps[i] {
+            let d = seen.dots[at].at
+            let (off, y) = (step * 2.0 * r, d.y + d.h / 2.0)
+            if std.f64.abs(d.x + d.w / 2.0 - rows[i].middle - off) > SLACK { a.add(.Spread, "dot $at is at ${d.x + d.w / 2.0}, not ${rows[i].middle + off}"); return (0, 0) }
+            if std.f64.abs(off) + r > half + SLACK { a.add(.Spread, "dot $at leaves its place"); return (0, 0) }
+            if y + r > rows[i].top + 0.005 && y - r < rows[i].bottom - 0.005 && std.f64.abs(off) - r < width / 2.0 - 0.005 { hiding += 1 }
+            at += 1
+        } }
+        return (covers, hiding)
+    }
+    (covers, hiding)
+}
+
+/// Whether a note is on the layout, which other checks read.
+priv fn is_on_layout(n: str) -> bool {
+    for end in [" shortened to fit.", " numbered, as the names would look the same.", " no label, as there is no room. All the data is drawn."] { if n.ends_with(end) { return true } }
+    for start in ["Only one place on the ", "The drawing is ", "The text leaves little room for the data. "] { if n.starts_with(start) { return true } }
+    false
+}
+
+/// The note on the bandwidths if it is right, or what it should be like.
+priv fn method_note(said: Counted, all: Vec<str>) -> str {
+    let (low, high) = (std.f64.INFINITY, 0.0f64)
+    for w in said.widths { low = std.f64.min(low, w); high = std.f64.max(high, w) }
+    let start = "Violins are Gaussian density estimates with "
+    let end = " by Silverman's rule${if said.near { ", or from a tenth of the value where all are nearly the same" } else { "" }}. They end at the smallest and the largest value. All are equally wide at their widest and at least 1 px wide elsewhere, so widths only compare within one violin."
+    for n in all {
+        if !n.starts_with(start) || !n.ends_with(end) || n.len() < start.len() + end.len() { continue }
+        let middle = n[start.len()..n.len() - end.len()].clone()
+        let (one, two) = ("a bandwidth of ", "bandwidths from ")
+        if middle.starts_with(one) { let w = middle[one.len()..middle.len()]; if is_rounded(w, low) && is_rounded(w, high) { return n.clone() } }
+        if middle.starts_with(two) {
+            let both: Vec<str> = []
+            for w in middle[two.len()..middle.len()].clone().split(" to ") { both.push(w.clone()) }
+            if both.len() == 2 && both[0] != both[1] && is_rounded(both[0], low) && is_rounded(both[1], high) { return n.clone() }
+        }
+    }
+    "${start}bandwidths from $low to $high$end"
+}
+
+priv fn many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
+
+/// Everything in a box plot, strip plot or violin plot.
+fn check_spread(mut a: Auditor, c: spec.Chart, s: scene.Scene, all: Vec<str>) {
+    let notes = without_fields(all)
+    let down = lies_down(c)
+    let (across, up) = if down { (c.y.clone(), c.x.clone()) } else { (c.x.clone(), c.y.clone()) }
+    let (at, categories) = by_place(across)
+    if categories is .Dates { moments, undated } {
+        let (unit, same) = (finest(across.cells), moments.clone())
+        for m in mut same { m.unit = unit }
+        categories = .Dates { moments: same, undated }
+    }
+    let (of, series) = by_series(c)
+    // Without the values, which the shared checks would take for bars.
+    let t = data.Table { categories, series, values: [], gaps: [], notes: [], sideways: down }
+    let heaps = heaps_of(c, up, at, of)
+    let (glyphs, order): (Vec<Glyph>, Vec<str>) = ([], [])
+    check_paint(mut a, apart(s, mut glyphs, mut order))
+    for i in 0..order.len() { if order[i] == "points" && i + 1 < order.len() { a.add(.Spread, "the dots are not on top of everything else") } }
+    if down { glyphs.clear(); order.clear(); let _ = apart(upright(s), mut glyphs, mut order) }
+    for item in s.items { if item is .Shape(shape) && shape.geom is .Ellipse { rx, .. } && !(shape.stroke == .None && rx <= 2.0) && !(shape.stroke == .Background && shape.width == 0.5 && rx > 2.0) { a.add(.Paint, "a dot has the edge ${shape.stroke}"); break } }
+
+    let seen = see(t, s)
+    check_size(mut a, c, s, seen, notes)
+    if down { check_side(mut a, s, notes) }
+    if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() { a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels"); return }
+    let (low, high, rows) = (std.f64.INFINITY, std.f64.NEG_INFINITY, 0u64)
+    for h in heaps { low = std.f64.min(low, h.values[0]); high = std.f64.max(high, h.values[h.values.len() - 1]); rows += h.values.len() }
+    if rows == 0 { low = 0.0; high = 0.0 }
+    // Read by its places alone, as a scatter plot is.
+    let .Some(axis) = check_axis(mut a, .Scatter, [Ends { from: low, to: high, part: false }], seen) else { return }
+    check_zero(mut a, seen, axis)
+    check_readable(mut a, .Scatter, t, s, seen, notes)
+    check_categories(mut a, t, seen, notes)
+    check_keys(mut a, t, seen, notes)
+    for i in 0..seen.swatches.len() { if seen.swatches[i].paint != .Series(i.to_u32()) { a.add(.Colour, "legend entry $i has the wrong colour") } }
+    for (class, name) in [("title", c.title.clone()), ("x-title", c.x.title.clone()), ("y-title", c.y.title.clone()), ("legend-title", if c.group is .Some(g) && !t.series.is_empty() { g.title.clone() } else { "" })] { check_title(mut a, seen, class, name, notes) }
+    let empty = for (class, w) in seen.others { if class == "empty" { break w.text == "No data" } } else { false }
+    if empty != (rows == 0) { a.add(.Spread, "the drawing ${if empty { "says" } else { "does not say" }} that there is no data") }
+
+    // Side by side if any category has two groups.
+    let side = for i in 1..std.num.max(heaps.len(), 1) { if heaps[i].category == heaps[i - 1].category { break true } } else { false }
+    let slots = if side { t.series.len() } else { 1 }
+    let (_, x0, x1) = seen.grid[0]
+    let count = t.categories.len()
+    let place = (x1 - x0) / std.num.max(count, 1).to_f64() * TAKEN / slots.to_f64()
+    if c.form == .Boxplot { place = std.f64.min(place, WIDE_BOX) } else if c.form == .Violin { place = std.f64.min(place, WIDE_VIOLIN) }
+    let width = place * INKED
+    let said = Counted {}
+    let dots: Vec<Row> = []
+    let next: u64 = 0
+    for h in heaps {
+        let row = Row { middle: middle(seen, count, h.category) + if side { place * (h.series.to_f64() - (slots.to_f64() - 1.0) / 2.0) } else { 0.0 }, heights: [], series: h.series }
+        let loose = h.values.clone()
+        if c.form != .Strip && h.values.len() < 5 { said.few += 1 }
+        else if c.form != .Strip {
+            if next >= glyphs.len() { a.add(.Spread, "category ${h.category + 1} has no mark for series ${h.series + 1}"); return }
+            let g = glyphs[next]
+            let id = if t.series.is_empty() { "${h.category + 1}" } else { "${h.category + 1}, ${h.series + 1}" }
+            if g.id != id { a.add(.Spread, "the mark of \"$id\" is called \"${g.id}\"") }
+            next += 1
+            if c.form == .Boxplot { loose = check_box(mut a, g, h, axis, width, mut row, mut said) } else { check_violin(mut a, g, h, axis, row.middle, width, mut said); loose.clear() }
+        }
+        for v in loose { row.heights.push(axis.y_of(v)) }
+        if !row.heights.is_empty() { dots.push(move row) }
+    }
+    if next != glyphs.len() { a.add(.Spread, "there are ${glyphs.len()} marks for $next groups") }
+    let (covers, hiding) = check_dots(mut a, dots, seen, place / 2.0, width)
+    let dot = if seen.dots.is_empty() { 0.0 } else { seen.dots[0].at.w }
+    keep_out(mut a, seen, plot_area(seen).grow(std.f64.max(dot / 2.0, 2.0)))
+
+    // The share of the height that the values take, from zero if they are all the same.
+    if low != 0.0 || high != 0.0 {
+        let flat = high - low <= 1.0e-9 * std.f64.max(std.f64.abs(low), std.f64.abs(high))
+        let share = axis.long(if flat { std.f64.max(std.f64.abs(low), std.f64.abs(high)) } else { high - low }) / if down { s.width } else { s.height }
+        if share < 0.25 - 1.0e-6 && !noted(notes, "leaves little room") { a.add(.Readable, "the data fills $share of the drawing, with no note") }
+    }
+
+    if c.form == .Boxplot {
+        let counted = claimed(all, " box is less than 4 px long, and drawn 4 px long to be seen.") ?? claimed(all, " boxes are less than 4 px long, and drawn 4 px long to be seen.") ?? 0
+        if counted > said.short && counted <= said.short + said.unsure { said.short = counted }
+    }
+    let want: Vec<str> = []
+    let gone = c.rows - rows
+    if gone > 0 { want.push(rows_with(gone, "without a value for ${up.field} is left out.", "without a value for ${up.field} are left out.")) }
+    if t.series.len() > 8 { want.push("There are ${t.series.len()} series but 8 colours, so some series share one.") }
+    if said.boxes > 0 { want.push("Boxes go from the first quartile to the third, with a line at the median. Quartiles between two values are on a straight line from one to the other. Whiskers reach the furthest value within 1.5 times the length of the box, and every value beyond is a dot.") }
+    if !said.widths.is_empty() { want.push(method_note(said, all)) }
+    if said.few > 0 { want.push("${if t.series.is_empty() { many(said.few, "category has", "categories have") } else { many(said.few, "group has", "groups have") }} fewer than five values, too few for a ${if c.form == .Violin { "violin" } else { "box" }}, so each value is a dot.") }
+    if said.short > 0 && c.form == .Boxplot { want.push("${many(said.short, "box is", "boxes are")} less than 4 px long, and drawn 4 px long to be seen.") }
+    if said.short > 0 && c.form == .Violin { want.push("${many(said.short, "violin is", "violins are")} less than 2 px long, as the values are the same or close, and drawn as a line.") }
+    if covers > 0 { want.push("${many(covers, "dot covers another", "dots cover others")}, as there is no room beside ${if covers == 1 { "it" } else { "them" }}.") }
+    if hiding > 0 { want.push("${many(hiding, "dot lies", "dots lie")} over the end of a box or its whiskers.") }
+    let narrow = written(width) < SLENDER && said.boxes + said.widths.len() > 0
+    let tiny = !seen.dots.is_empty() && written(dot) < 1.0
+    let help = " A larger baseSize or canvasSize would help."
+    if narrow && c.form == .Boxplot { want.push("The boxes are narrower than 3 px, so they look like their whiskers.$help") }
+    if narrow && c.form == .Violin { want.push("The violins are narrower than 3 px, so their shapes cannot be seen.$help") }
+    if tiny { want.push("The dots are smaller than a pixel.$help") }
+    let found: Vec<str> = []
+    for i in 0..all.len() { if all[i].contains(" without a value for ") || !is_on_layout(all[i]) { found.push(all[i].clone()) } }
+    if found != want { a.add(.Spread, "the notes are \"${std.text.join(found, " ")}\", not \"${std.text.join(want, " ")}\"") }
+
+    // A chart on its side without a limit grows until its marks can be seen, up to the highest a spec can ask for.
+    let need = count.to_f64() * slots.to_f64() * (if c.form == .Strip { 2.0 } else { SLENDER / INKED }) / TAKEN
+    if down && (narrow || tiny) && s.height + 1.0 - (x1 - x0) + need <= (c.max_height ?? spec.MAX_SIDE) { a.add(.Spread, "marks cannot be seen in a drawing ${s.height} px high, which could be higher") }
+}

@@ -1,0 +1,89 @@
+/// The numbers behind box plots and violins, compared with ones worked out elsewhere.
+namespace data
+
+/// The numbers of a text in order of size, each with `end` after it.
+priv fn sorted_from(text: str, end: str = "") -> Vec<f64> {
+    let out: Vec<f64> = []
+    for d in text.split(" ") { out.push(std.num.parse_f64("$d$end") ?? 0.0) }
+    out.sort_by { (a: f64, b: f64) -> Ordering => by_size(a, b) }
+    out
+}
+
+priv fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) <= 1.0e-12 * std.f64.max(1.0, std.f64.abs(b)) }
+
+test "spread: quartiles are on a straight line between the nearest values" {
+    // From Python's statistics.quantiles with the method "inclusive", which is type 7.
+    for (digits, q1, median, q3) in [("1 2 3 4 5", 2.0f64, 3.0f64, 4.0f64), ("1 2 3 4 5 6", 2.25, 3.5, 4.75), ("1 2 3 4 5 6 7", 2.5, 4.0, 5.5), ("9 1 1 4 6 20 7 3", 2.5, 5.0, 7.5)] {
+        let s = summary(sorted_from(digits))
+        assert "$digits: ${s.q1} ${s.median} ${s.q3}" == "$digits: $q1 $median $q3"
+    }
+}
+
+test "spread: a value right at the limit of a whisker is not an outlier, whatever rounding says" {
+    // At every size as with whole numbers, which need no rounding here.
+    for power in -200i64..200 { for digits in ["2 2 2 3 4 4 7", "1 1 2 3 3 3 6", "-7 -4 -4 -3 -2 -2 -2", "1 2 2 3 4 4 7", "1 1 1 2 3 9 9 4"] {
+        let (s, whole) = (summary(sorted_from(digits, "e$power")), summary(sorted_from(digits)))
+        assert "$digits e$power: ${s.below} ${s.above}" == "$digits e$power: ${whole.below} ${whole.above}"
+    } }
+    for (digits, below, above) in [("0.1 0.2 0.2 0.3 0.4 0.4 0.7", 0u64, 7u64), ("0.1 0.2 0.2 0.3 0.4 0.4 0.7000000000000001", 0, 6), ("0.1 0.1 0.2 0.3 0.3 0.3 0.6", 0, 6), ("-0.1 0.2 0.2 0.3 0.4 0.4 0.4", 0, 7), ("-0.1000000000000001 0.2 0.2 0.3 0.4 0.4 0.4", 1, 7)] {
+        let s = summary(sorted_from(digits))
+        assert "$digits ${s.below} ${s.above}" == "$digits $below $above"
+    }
+}
+
+test "spread: whiskers end at a value, or with the box" {
+    let s = summary([1.0, 2.0, 2.0, 3.0, 3.0, 3.0, 4.0, 5.0, 6.0, 20.0])
+    assert s.low == 1.0 && s.high == 6.0 && s.below == 0 && s.above == 9
+    // The third quartile is between 0 and 100, and no value is between it and the limit.
+    let t = summary([0.0, 0.0, 0.0, 0.0, 0.0, 100.0])
+    assert t.q3 == 0.0 && t.high == 0.0 && t.above == 5
+    let u = summary([0.0, 0.0, 0.0, 0.0, 10.0, 100.0])
+    assert u.q3 == 7.5 && u.high == 10.0 && u.above == 5
+    let v = summary([0.0, 0.0, 0.0, 0.0, 100.0, 100.0])
+    assert v.q3 == 75.0 && v.high == 100.0 && v.above == 6
+}
+
+test "spread: the limits are the same as in a slow version, for every 5 to 7 whole numbers" {
+    for n in 5u64..8 {
+        let total: u64 = 1
+        for _ in 0..n { total *= 6 }
+        for code in 0..total {
+            let (all, rest): (Vec<f64>, u64) = ([], code)
+            for _ in 0..n { all.push([0.0f64, 1.0, 2.0, 3.0, 8.0, 20.0][rest % 6]); rest /= 6 }
+            let sorted = for i in 1..n { if all[i] < all[i - 1] { break false } } else { true }
+            if !sorted { continue }
+            let s = summary(all)
+            // Quarters of whole numbers this small are exact.
+            let (low, high) = (s.q1 - 1.5 * (s.q3 - s.q1), s.q3 + 1.5 * (s.q3 - s.q1))
+            let (below, kept): (u64, u64) = (0, 0)
+            for v in all { if v < low { below += 1 } else if v <= high { kept += 1 } }
+            assert "$all ${s.below} ${s.above}" == "$all $below ${below + kept}"
+        }
+    }
+}
+
+test "spread: a curve has the bandwidth of the density plot, and the right shape" {
+    let used: u64 = 0
+    let .Some(c) = curve([1.0, 2.0, 3.0, 4.0, 5.0], mut used)? else { assert false; return }
+    // The spread is the root of 2, and the quarters are 2 apart: 1.06 * 1.41421 * 5^-0.2.
+    assert close(c.bandwidth, 1.06 * std.f64.sqrt(2.0) * std.f64.pow(5.0, -0.2)) && !c.near
+    assert c.shares.len() == 16 && used == 16
+    let n = c.shares.len() - 1
+    for i in 0..=n { assert std.f64.abs(c.shares[i] - c.shares[n - i]) < 1.0e-12 && c.shares[i] > 0.0 && c.shares[i] <= 1.0 }
+    assert c.shares[7] == 1.0 || c.shares[8] == 1.0
+    assert curve([3.0, 3.0, 3.0, 3.0, 3.0], mut used)? is .None && used == 16
+    let .Some(d) = curve([1.0e9, 1.0e9, 1.0e9, 1.0e9, 1000000000.5], mut used)? else { assert false; return }
+    assert d.near && d.shares.len() == 2
+}
+
+// Each value is looked at by the few points near it only.
+test "spread: a curve of 100,000 different values is quick, and one that needs too many points is refused" {
+    let all: Vec<f64> = []
+    for i in 0u64..100_000 { all.push(i.to_f64()) }
+    let used: u64 = 0
+    let .Some(c) = curve(all, mut used)? else { assert false; return }
+    assert c.shares.len() < 200
+    all[99_999] = 1.0e12
+    let _ = curve(all, mut used) catch { e => { assert e.message().starts_with("Too many points of violins, as the values are far apart"); return } }
+    assert false
+}

@@ -1,0 +1,48 @@
+/// Puts dots beside each other where they would cover each other.
+namespace spread
+
+/// From the largest down. The first with which no dot covers another is used, or the last.
+priv const SIZES: [f64; 4] = [3.5, 2.5, 1.5, 1.0]
+
+/// The dots of one group: the middle of its place, and how high each dot is, from the lowest up.
+struct Column { middle: f64, levels: Vec<f64> }
+
+/// Dots of radius `r`, as the steps each is from the middle, and how many cover another. Each takes the nearest step
+/// where it touches none, or the one where the last dot is the furthest away.
+struct Swarm { r: f64, steps: Vec<Vec<i64>> = [], covers: u64 = 0 }
+
+/// The places beside each other, from the middle out: 0, 1, -1, 2, -2.
+priv fn step_of(k: u64) -> i64 { if k % 2 == 1 { (k / 2 + 1).to_i64() } else { -(k / 2).to_i64() } }
+
+fn Swarm.add(mut s: Swarm, levels: Vec<f64>, half: f64) {
+    let wide = 2.0 * s.r
+    let count = 1 + 2 * std.f64.floor(std.f64.max(half - s.r, 0.0) / wide + 1.0e-6).to_u64()
+    // Dots come in order of height, so the place that was taken first is also the first to be free again.
+    let busy: Vec<(f64, u64)> = []
+    let (next, fresh): (u64, u64) = (0, 0)
+    let free = std.BinaryHeap.new<std.Reverse<u64>>()
+    let steps = Vec.with_capacity<i64>(levels.len())
+    for y in levels {
+        while next < busy.len() && busy[next].0 - y >= wide - 1.0e-9 { free.push(std.Reverse { value: busy[next].1 }); next += 1 }
+        let k: u64 = 0
+        if free.pop() is .Some(nearest) { k = nearest.value }
+        else if fresh < count { k = fresh; fresh += 1 }
+        else { k = busy[next].1; next += 1; s.covers += 1 }
+        busy.push((y, k))
+        steps.push(step_of(k))
+    }
+    s.steps.push(move steps)
+}
+
+/// All groups with dots of one size, none of which leaves its place. `half` is half the width of a place.
+fn swarm(all: Vec<Column>, half: f64) -> Swarm {
+    let best = Swarm { r: std.f64.min(half, SIZES[SIZES.len() - 1]) }
+    for r in SIZES {
+        if r > half { continue }
+        best = Swarm { r }
+        for c in all { best.add(c.levels, half) }
+        if best.covers == 0 { return best }
+    }
+    if best.steps.is_empty() { for c in all { best.add(c.levels, half) } }
+    best
+}

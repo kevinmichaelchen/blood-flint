@@ -63,10 +63,10 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar, Boxplot, Strip, Violin }
 
 /// Whether the values can run along x instead of y.
-pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet }
+pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet | .Boxplot | .Strip | .Violin }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -92,6 +92,9 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Density Plot" => .Some((.Density, ["x", "color"])),
         "Streamgraph" => .Some((.Streamgraph, ["x", "y", "color"])),
         "Bump Chart" => .Some((.Bump, ["x", "y", "color"])),
+        "Boxplot" => .Some((.Boxplot, ["x", "y", "color"])),
+        "Strip Plot" => .Some((.Strip, ["x", "y", "color"])),
+        "Violin Plot" => .Some((.Violin, ["x", "y", "color"])),
         _ => .None,
     }
 }
@@ -399,6 +402,8 @@ pub fn parse(source: str) -> Chart fails { Error } {
         other = .Some(move e)
     }
     if x.aggregate != .None && !form.turns() && !(form is .Pie | .Donut) { unsupported.push("chart_spec.encodings.x.aggregate") }
+    // These show every row, so nothing can be combined.
+    if form is .Boxplot | .Strip | .Violin { for (on, channel) in [(x.aggregate, "x"), (y.aggregate, "y")] { if on != .None { unsupported.push("chart_spec.encodings.$channel.aggregate") } } }
     if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.${if beside { "group" } else { "color" }}.aggregate") }
 
     let .Some(data) = object(root, "data")? else { fail invalid("data is missing.") }

@@ -1,0 +1,549 @@
+/// Box plots, strip plots and violins.
+namespace flint
+
+priv const SPREADS: [spec.Form; 3] = [.Boxplot, .Strip, .Violin]
+
+/// A chart with a value for each row of category, series and value. `down` puts the values on x.
+priv fn spread_of(form: spec.Form, rows: Vec<(str, str, spec.Cell)>, grouped: bool, down: bool, width: f64, dated: bool = false) -> spec.Chart {
+    let c = chart(rows, grouped, dated, width)
+    c.form = form
+    if down { let x = c.x.clone(); c.x = c.y.clone(); c.y = x }
+    c
+}
+
+priv fn spread_text(name: str, rows: str, more: str = "") -> str {
+    "{\"data\":{\"values\":[$rows]},\"semantic_types\":{\"c\":\"Category\",\"v\":\"Number\",\"g\":\"Category\"},\"chart_spec\":{\"chartType\":\"$name\",\"encodings\":{\"x\":\"c\",\"y\":\"v\"${if rows.contains("\"g\"") { ",\"color\":\"g\"" } else { "" }}}$more}}"
+}
+
+/// Rows from short words: the category, its values, and its series if it has one, as in "a:1,2,3:k".
+priv fn rows_from(text: str) -> str {
+    let out: Vec<str> = []
+    for part in text.split(" ") {
+        let f: Vec<str> = []
+        for p in part.split(":") { f.push(p.clone()) }
+        for v in f[1].split(",") { out.push("{\"c\":\"${f[0]}\",\"v\":$v${if f.len() > 2 { ",\"g\":\"${f[2]}\"" } else { "" }}}") }
+    }
+    std.text.join(out, ",")
+}
+
+/// Every set of up to `most` values from these, where the order of the rows does not count.
+priv fn sets(n: u64, most: u64) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = [[]]
+    let from: u64 = 0
+    for _ in 0..most {
+        let to = out.len()
+        for i in from..to { for k in (if out[i].is_empty() { 0 } else { out[i][out[i].len() - 1] })..n { let p = out[i].clone(); p.push(k); out.push(move p) } }
+        from = to
+    }
+    out
+}
+
+/// Every set of up to 7 values, next to a category that never changes and one without a value.
+priv fn try_sets(form: spec.Form, down: bool) -> Tally fails { spec.Error } {
+    let t = tally()
+    for pool in [[0.0f64, 1.0, 2.0, 3.0, 8.0, 99.0], [0.1, 0.2, 0.3, 0.6, 0.7, 50.0], [-5.0, -5.0000000001, 0.0, 0.0001, 5.0, 99.0]] { for set in sets(6, 7) {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        // From the largest down, as the order of the rows means nothing.
+        for i in 0..set.len() { rows.push(("a", "", number_or_gap(pool[set[set.len() - 1 - i]]))) }
+        if set.len() % 2 == 1 { for v in [1.0f64, 1.0, 2.0, 2.0, 3.0] { rows.push(("b", "", .Number(v))) } }
+        if set.len() % 3 == 1 { rows.push(("c", "", .Missing)) }
+        // Two numbers next to each other and far from a third need more points than a violin may have.
+        t.try_chart(spread_of(form, rows, false, down, 300.0)) catch { spec.Error.Limit { .. } => { assert form == .Violin }, _ => ? }
+    } }
+    t
+}
+
+test "spread: box plots of every set of up to 7 values from 6" { assert try_sets(.Boxplot, false)?.broken(5_100) == "" }
+test "spread: box plots of every set of up to 7 values from 6, sideways" { assert try_sets(.Boxplot, true)?.broken(5_100) == "" }
+test "spread: strip plots of every set of up to 7 values from 6" { assert try_sets(.Strip, false)?.broken(5_100) == "" }
+test "spread: strip plots of every set of up to 7 values from 6, sideways" { assert try_sets(.Strip, true)?.broken(5_100) == "" }
+test "spread: violins of every set of up to 7 values from 6" { assert try_sets(.Violin, false)?.broken(5_062) == "" }
+test "spread: violins of every set of up to 7 values from 6, sideways" { assert try_sets(.Violin, true)?.broken(5_062) == "" }
+
+test "spread: every number of values from 0 to 6 in 2 categories and 2 series" {
+    for form in SPREADS { for down in [false, true] {
+        let t = tally()
+        for code in 0u64..2_401 {
+            let rows: Vec<(str, str, spec.Cell)> = []
+            let rest = code
+            for i in 0u64..4 { for k in 0..rest % 7 { rows.push((if down && code % 2 == 0 { "2026-0${1 + i / 2}" } else { "2026-0${1 + i / 2}-15" }, "s${i % 2}", if k == 3 && code % 5 == 0 { .Missing } else { .Number([4.0f64, 1.0, 9.0, 4.0, 5.0, 30.0][k] + i.to_f64()) })) }; rest /= 7 }
+            t.try_chart(spread_of(form, rows, true, down, 240.0, code % 3 == 0))?
+        }
+        assert t.broken(2_401) == ""
+    } }
+}
+
+/// So many values for each of some categories and series, in heaps and with a few far off.
+priv fn crowd(cats: u64, keys: u64, each: u64, size: f64 = 1.0) -> Vec<(str, str, spec.Cell)> {
+    let rows: Vec<(str, str, spec.Cell)> = []
+    for i in 0..cats { for j in 0..keys { for k in 0..each {
+        let n = (i * 7 + j * 31 + k * k * 13) % 23 + if k % 11 == 10 { 40 } else { 0 }
+        rows.push(("Category $i", "Series $j", .Number(n.to_f64() * size)))
+    } } }
+    rows
+}
+
+test "spread: every width and every height limit" {
+    for form in SPREADS { for down in [false, true] {
+        let t = tally()
+        let rows = crowd(5, 3, 14)
+        for w in 160u64..800 { t.try_chart(spread_of(form, rows, true, down, w.to_f64()))? }
+        for h in 160u64..600 {
+            let c = spread_of(form, rows, true, down, 400.0)
+            c.title = "How the five parts of the country compare with each other"
+            c.height = h.to_f64()
+            c.max_height = .Some(h.to_f64())
+            t.try_chart(c)?
+        }
+        assert t.broken(1_000) == ""
+    } }
+}
+
+test "spread: numbers of any size a spec can hold" {
+    for form in SPREADS { for down in [false, true] {
+        let t = tally()
+        for e in -198i64..199 { for n in [1.0f64, 3.7] { t.try_chart(spread_of(form, crowd(2, 1, 12, std.num.parse_f64("${n}e$e") ?? 0.0), false, down, 320.0))? } }
+        // Next to each other, far from zero.
+        for e in 0i64..17 {
+            let rows: Vec<(str, str, spec.Cell)> = []
+            for k in 0u64..12 { let far = std.num.parse_f64("1e$e") ?? 0.0; rows.push((if k < 6 { "a" } else { "b" }, "", .Number(far + (k * k % 7).to_f64() * if k < 6 { 0.5 } else { 2.0 }))) }
+            t.try_chart(spread_of(form, rows, false, down, 320.0))?
+        }
+        assert t.broken(811) == ""
+    } }
+}
+
+test "spread: crowded charts of up to 300 categories, 30 series and 2,000 values" {
+    for form in SPREADS { for down in [false, true] {
+        let t = tally()
+        for (cats, keys, each) in [(1u64, 1u64, 2_000u64), (1, 30, 6), (2, 12, 40), (60, 1, 7), (60, 12, 3), (60, 12, 5), (300, 1, 5), (300, 4, 2), (20, 4, 30), (3, 1, 500), (100, 9, 1)] { for width in [160.0f64, 400.0, 1_200.0] { for limit in [false, true] {
+            let c = spread_of(form, crowd(cats, keys, each), keys > 1, down, width)
+            if limit { c.max_height = .Some(300.0) }
+            t.try_chart(c)?
+        } } }
+        assert t.broken(66) == ""
+    } }
+}
+
+test "spread: every choice of up to 3 names and a series name" {
+    for form in SPREADS { for down in [false, true] {
+        let t = tally()
+        for width in [160.0f64, 400.0] { for cats in picks(NAMES.len(), 3) { for key in [0u64, 1, 6] {
+            let rows: Vec<(str, str, spec.Cell)> = []
+            for i in 0..cats.len() { for k in 0..(if i == 1 { 2u64 } else { 6 }) { rows.push((NAMES[cats[i]].clone(), NAMES[(key + k) % 2 + 5].clone(), .Number((k * 5 % 7 + i).to_f64()))) } }
+            t.try_chart(spread_of(form, rows, key > 0, down, width))?
+        } } }
+        assert t.broken(4_900) == ""
+    } }
+}
+
+/// The hard limit is a hundred thousand rows, which can all be the same or all in one place.
+priv fn full(form: spec.Form, kind: u64, down: bool) -> Drawing fails { spec.Error } {
+    let rows: Vec<(str, str, spec.Cell)> = []
+    for i in 0u64..100_000 {
+        let v = match kind { 0 => 7.0, 1 => i.to_f64(), 2 => if i % 4 == 0 { (i % 1_000).to_f64() } else { 500.0 }, _ => (i * 7_919 % 10_007).to_f64() }
+        rows.push((if kind == 3 { "c${i % if form == .Violin { 2_000 } else { 5_000 }}" } else { "a" }, "", .Number(v)))
+    }
+    drawn_from(spread_of(form, rows, false, down, if kind == 3 { 400.0 } else { 4_000.0 }))?
+}
+
+test "spread: a full box plot" { for kind in 0u64..4 { assert "$kind ${faults_of(full(.Boxplot, kind, kind % 2 == 1)?)?}" == "$kind " } }
+test "spread: a full strip plot" { for kind in 0u64..4 { assert "$kind ${faults_of(full(.Strip, kind, kind % 2 == 0)?)?}" == "$kind " } }
+test "spread: a full violin plot" { for kind in 0u64..4 { assert "$kind ${faults_of(full(.Violin, kind, kind % 2 == 1)?)?}" == "$kind " } }
+
+/// A change to one shape of a mark: away, twice, or its corners moved, or the whole mark with the next one.
+@derive(Copy)
+priv enum Slip { Away, Twice, Right(f64), Up(f64), Last }
+
+/// Changes shape `k` of the `nth` group of a class, and nothing that says where the group is.
+priv fn slip(d: Drawing, class: str, nth: u64, k: u64, how: Slip) -> scene.Scene {
+    let s = scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height }
+    let (seen, at, inside) = (0u64, 0u64, false)
+    let held: Option<scene.Item> = .None
+    for item in d.scene.items {
+        if item is .Open(g) && g.class == class { inside = seen == nth; seen += 1; at = 0 }
+        if inside && item is .Close { inside = false; if held is .Some(h) { s.items.push(h.clone()) } }
+        if inside && item is .Shape(shape) {
+            at += 1
+            if at == k + 1 {
+                let (dx, dy) = match how { .Right(v) => (v, 0.0f64), .Up(v) => (0.0f64, -v), _ => (0.0f64, 0.0f64) }
+                let geom = match shape.geom {
+                    .Box { rect, radius } => scene.Geom.Box { rect: scene.Rect { x: rect.x + dx, y: rect.y + dy, w: rect.w, h: rect.h }, radius },
+                    .Ellipse { cx, cy, rx, ry } => scene.Geom.Ellipse { cx: cx + dx, cy: cy + dy, rx, ry },
+                    // Only the first corner, as a whole path that moves is easier to notice.
+                    .Path { segs } => { let all = segs.clone(); if all[0] is .Move { x, y } { all[0] = .Move { x: x + dx, y: y + dy } }; scene.Geom.Path { segs: all } }
+                }
+                match how {
+                    .Away => {}
+                    .Twice => { s.items.push(item.clone()); s.items.push(item.clone()) }
+                    .Last => held = .Some(item.clone()),
+                    _ => s.shape(scene.Shape { geom, fill: shape.fill, stroke: shape.stroke, width: shape.width }),
+                }
+                continue
+            }
+        }
+        s.items.push(item.clone())
+    }
+    s
+}
+
+/// Boxes, lone values, outliers on both sides, and two series.
+priv fn usual_spread(form: spec.Form, down: bool) -> Drawing fails { spec.Error } {
+    let rows: Vec<(str, str, spec.Cell)> = []
+    for (c, g, all) in [("North", "Old", "10 12 13 13 14 15 17 40 41"), ("North", "New", "20 22 23 23 24 25 27 28"), ("South", "Old", "3 30 31 32 33 34 35 36"), ("South", "New", "5 5 9"), ("West", "New", "8 8 8 8 8 8"), ("East", "Old", "-")] {
+        for v in all.split(" ") { rows.push((c.clone(), g.clone(), if v == "-" { .Missing } else { .Number(std.num.parse_f64(v) ?? 0.0) })) }
+    }
+    drawn_from(spread_of(form, rows, true, down, 480.0))?
+}
+
+test "spread: every kind of broken drawing is caught" {
+    for form in SPREADS { for down in [false, true] {
+        let d = usual_spread(form, down)?
+        let (values, names) = if down { ("x-label", "y-label") } else { ("y-label", "x-label") }
+        let all: Vec<(str, u64, Edit, audit.Promise)> = [
+            (names.clone(), 0, .Say("South"), .Names), (names.clone(), 1, .Drop, .Names), ("legend-label", 0, .Say("New"), .Distinct), ("legend", 0, .Bare, .Paint), ("legend", 0, .Paint(4), .Colour), ("x-title", 0, .Say("Price"), .Names), ("y-title", 0, .Drop, .Names),
+            (values.clone(), 0, .Say("2"), .Axis), (values.clone(), 1, .Drop, .Axis), ("grid", 0, .Bare, .Paint), ("legend-label", 1, .Small, .Readable), ("y-title", 0, .Shift(80.0, 80.0), .Clear), (names.clone(), 0, .Shift(if down { 90.0 } else { 0.0 }, if down { 0.0 } else { -60.0 }), .Clear),
+            ("points", 0, .Drop, .Spread), ("points", 0, .Shift(0.0, 1.0), .Spread), ("points", 0, .Shift(1.0, 0.0), .Spread), ("points", 0, .Paint(5), .Colour), ("points", 0, .Size(1.2), .Spread), ("points", 0, .Hide, .Colour),
+        ]
+        // Small dots have no edge.
+        if !(form == .Strip && down) { all.push(("points", 0, .Stroke(4.0), .Paint)) }
+        if form != .Strip {
+            let mark = if form == .Boxplot { "box" } else { "violin" }
+            for nth in 0u64..4 { for e in [(mark.clone(), nth, Edit.Drop, audit.Promise.Spread), (mark.clone(), nth, .Shift(0.0, 1.0), .Spread), (mark.clone(), nth, .Shift(1.0, 0.0), .Spread), (mark.clone(), nth, .Taller(1.0), .Spread), (mark.clone(), nth, .Wider(1.0), .Spread), (mark.clone(), nth, .Bare, if form == .Boxplot || nth < 3 { .Paint } else { .Spread }), (mark.clone(), nth, .Paint(5), if form == .Boxplot || nth < 3 { .Paint } else { .Spread })] { all.push(e.clone()) } }
+            if form == .Boxplot { all.push((mark.clone(), 0, .Stroke(3.0), .Spread)) } else { all.push((mark.clone(), 3, .Stroke(3.0), .Spread)) }
+        }
+        assert "$form $down ${survivors(d, all)?}" == "$form $down "
+    } }
+}
+
+test "spread: a change to any shape of any mark is caught" {
+    for form in SPREADS { for down in [false, true] {
+        let d = usual_spread(form, down)?
+        let (class, count, tries): (str, u64, u64) = ("", 0, 0)
+        let at: u64 = 0
+        let (nth, last): (u64, str) = (0, "")
+        for item in d.scene.items {
+            if item is .Open(g) { class = g.class.clone(); at = 0; if class is "box" | "violin" | "points" { nth = if class == last { nth + 1 } else { 0 }; last = class.clone(); count += 1 } }
+            if item is .Close { class = "" }
+            if !(item is .Shape(_)) || !(class is "box" | "violin" | "points") { continue }
+            for how in [Slip.Away, .Twice, .Right(0.5), .Up(0.5), .Right(-0.5), .Up(-0.5)] {
+                tries += 1
+                let s = slip(d, class, nth, at, how)
+                assert if audit.check(d.chart, s, d.notes)?.is_empty() { "$form $down: shape $at of $class $nth" } else { "" } == ""
+            }
+            at += 1
+        }
+        assert count == if form == .Strip { 1 } else { 5 } && tries > 40
+    } }
+    // A median under its box cannot be seen.
+    let d = usual_spread(.Boxplot, false)?
+    assert caught(d, slip(d, "box", 0, 2, .Last), d.notes, .Spread)?
+}
+
+/// The drawing with the items of its marks replaced.
+priv fn with_items(d: Drawing, items: Vec<scene.Item>) -> scene.Scene {
+    scene.Scene { kind: d.scene.kind.clone(), width: d.scene.width, height: d.scene.height, items: items.clone() }
+}
+
+/// The items of the groups of a class, and all others.
+priv fn parted(d: Drawing, class: str) -> (Vec<scene.Item>, Vec<scene.Item>) {
+    let (those, others, inside): (Vec<scene.Item>, Vec<scene.Item>, bool) = ([], [], false)
+    for item in d.scene.items {
+        if item is .Open(g) && g.class == class { inside = true }
+        if inside { those.push(item.clone()) } else { others.push(item.clone()) }
+        if item is .Close { inside = false }
+    }
+    (those, others)
+}
+
+/// A violin in place of the one there is, of these corners.
+priv fn other_violin(d: Drawing, bounds: scene.Rect, corners: Vec<(f64, f64)>, closed: bool) -> scene.Scene {
+    let segs: Vec<scene.Seg> = []
+    for i in 0..corners.len() { let (x, y) = corners[i]; segs.push(if i == 0 { .Move { x, y } } else { .Line { x, y } }) }
+    if closed { segs.push(.Close) }
+    let (items, inside): (Vec<scene.Item>, bool) = ([], false)
+    for item in d.scene.items {
+        if item is .Open(g) && g.class == "violin" {
+            inside = true
+            items.push(.Open(scene.Group { role: g.role, class: g.class.clone(), id: g.id.clone(), bounds: .Some(bounds) }))
+        } else if inside && item is .Shape(_) {
+            items.push(.Shape(if closed { scene.Shape { geom: .Path { segs: segs.clone() }, fill: .Series(0) } } else { scene.Shape { geom: .Path { segs: segs.clone() }, stroke: .Series(0), width: 2.0 } }))
+        } else { items.push(item.clone()) }
+        if item is .Close { inside = false }
+    }
+    with_items(d, items)
+}
+
+test "spread: marks out of order, unnamed, doubled or of another size are caught" {
+    for down in [false, true] {
+        let d = usual_spread(.Boxplot, down)?
+        let (dots, rest) = parted(d, "points")
+        // Dots under the boxes, and then a box too many.
+        let under = dots.clone()
+        for item in rest { under.push(item.clone()) }
+        assert caught(d, with_items(d, under), d.notes, .Spread)?
+        let (boxes, twice) = parted(d, "box")
+        twice.clear()
+        for item in rest { twice.push(item.clone()) }
+        for i in boxes.len() - 6..boxes.len() { if boxes[i] is .Open(_) { for k in i..boxes.len() { twice.push(boxes[k].clone()) } } }
+        for item in dots { twice.push(item.clone()) }
+        assert caught(d, with_items(d, twice), d.notes, .Spread)?
+        for how in 0u64..3 {
+            let items: Vec<scene.Item> = []
+            for item in d.scene.items {
+                if item is .Open(g) && g.class == "box" && g.bounds is .Some(b) {
+                    items.push(.Open(scene.Group { role: g.role, class: "box", id: if how == 0 { "1" } else { g.id.clone() }, bounds: if how == 1 { .None } else if how == 2 { .Some(b.grow(1.0)) } else { .Some(b) } }))
+                } else { items.push(item.clone()) }
+            }
+            assert "$down $how ${caught(d, with_items(d, items), d.notes, .Spread)?}" == "$down $how true"
+        }
+    }
+    // Smaller dots, each in the middle of its place.
+    let d = drawn(spread_text("Strip Plot", rows_from("a:1,5,9 b:3")))?
+    let items: Vec<scene.Item> = []
+    for item in d.scene.items {
+        if item is .Shape(h) && h.geom is .Ellipse { cx, cy, .. } { items.push(.Shape(scene.Shape { geom: .Ellipse { cx, cy, rx: 2.5, ry: 2.5 }, fill: h.fill, stroke: h.stroke, width: h.width })) } else { items.push(item.clone()) }
+    }
+    assert caught(d, with_items(d, items), d.notes, .Spread)?
+}
+
+test "spread: saying that there is no data is right only without any" {
+    for name in ["Boxplot", "Strip Plot", "Violin Plot"] {
+        let none = drawn(spread_text(name, "{\"c\":\"a\",\"v\":null}"))?
+        let (_, without) = parted(none, "empty")
+        assert caught(none, with_items(none, without), none.notes, .Spread)?
+        let (words, _) = parted(none, "empty")
+        let d = drawn(spread_text(name, rows_from("a:1,2,3,4,5,6")))?
+        let items = d.scene.items.clone()
+        for item in words { items.push(item.clone()) }
+        assert caught(d, with_items(d, items), d.notes, .Spread)?
+    }
+}
+
+test "spread: a violin that should be a line, a line that should be a violin, and one with few corners are caught" {
+    // A line for five different values, with the note that would go with it.
+    let d = drawn(spread_text("Violin Plot", rows_from("a:1,2,3,4,5,6,7,8,9,10,11")))?
+    let (those, _) = parted(d, "violin")
+    let .Open(g) = those[0] else { assert false; return }
+    let b = g.bounds ?? scene.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let y = b.y + b.h / 2.0
+    let line = other_violin(d, scene.Rect { x: b.x, y: y - 1.0, w: b.w, h: 2.0 }, [(b.x, y), (b.right(), y)], false)
+    assert caught(d, line, ["1 violin is less than 2 px long, as the values are the same or close, and drawn as a line."], .Spread)?
+
+    // Every second corner of a curve whose highest point is one of them.
+    let .Shape(shape) = those[1] else { assert false; return }
+    let .Path { segs } = shape.geom else { assert false; return }
+    let all: Vec<(f64, f64)> = []
+    for s in segs { match s { .Move { x, y } | .Line { x, y } => all.push((x, y)), _ => {} } }
+    let n = all.len() / 2
+    assert n % 4 == 1
+    let fewer: Vec<(f64, f64)> = []
+    for i in 0..n { if i % 2 == 0 { fewer.push(all[i]) } }
+    for i in n..all.len() { if (i - n) % 2 == 0 { fewer.push(all[i]) } }
+    assert !caught(d, other_violin(d, b, all, true), d.notes, .Spread)?
+    assert caught(d, other_violin(d, b, fewer, true), d.notes, .Spread)?
+
+    // A shape too flat to see, for values that are next to each other.
+    let text = "a:5,5.00001,5.00002,5.00003,5.00004"
+    let e = drawn(spread_text("Violin Plot", rows_from("$text b:1,9")))?
+    let (flat, _) = parted(e, "violin")
+    let .Open(h) = flat[0] else { assert false; return }
+    let r = h.bounds ?? b
+    let (middle, at, used) = (r.x + r.w / 2.0, r.y + r.h / 2.0, 0u64)
+    let .Some(curve) = data.curve([5.0, 5.00001, 5.00002, 5.00003, 5.00004], mut used)? else { assert false; return }
+    let corners: Vec<(f64, f64)> = []
+    for s in curve.shares { corners.push((middle + s * r.w / 2.0, at)) }
+    for i in 0..curve.shares.len() { corners.push((middle - curve.shares[curve.shares.len() - 1 - i] * r.w / 2.0, at)) }
+    let notes: Vec<str> = [drawn(spread_text("Violin Plot", rows_from(text)))?.notes[0].clone(), "1 category has fewer than five values, too few for a violin, so each value is a dot."]
+    assert caught(e, other_violin(e, scene.Rect { x: r.x, y: at, w: r.w, h: 0.0 }, corners, true), notes, .Spread)?
+}
+
+test "spread: nearly equal values next to another just as near" {
+    // The five differ too little to say how wide the bells should be, and yet fill most of the axis.
+    let d = drawn(spread_text("Violin Plot", rows_from("a:1000000,1000000.0002,1000000.0004,1000000.0006,1000000.0009 b:1000000.0011")))?
+    assert faults_of(d)? == "" && d.notes[0].contains("a bandwidth of 76,830 by Silverman's rule, or from a tenth of the value")
+}
+
+test "spread: marks that could be larger, and little room without a note, are caught" {
+    for form in SPREADS {
+        // Made for a limit that the chart does not have.
+        let d = drawn_from({ let c = spread_of(form, crowd(60, 12, 5), true, true, 400.0); c.max_height = .Some(300.0); c })?
+        let c = d.chart.clone()
+        c.max_height = .None
+        let free = Drawing { scene: d.scene.clone(), notes: d.notes.clone(), chart: c }
+        assert "$form ${caught(free, d.scene, d.notes, .Spread)?}" == "$form true"
+
+        let tight = spread_of(form, crowd(4, 30, 6), true, false, 160.0)
+        tight.height = 160.0
+        tight.max_height = .Some(160.0)
+        let e = drawn_from(tight)?
+        let notes: Vec<str> = []
+        for n in e.notes { if !n.contains("little room") { notes.push(n.clone()) } }
+        assert notes.len() + 1 == e.notes.len() && caught(e, e.scene, notes, .Readable)?
+    }
+}
+
+test "spread: a drawing of other rows is caught" {
+    for form in SPREADS { for down in [false, true] {
+        let d = usual_spread(form, down)?
+        let rows = d.chart.rows
+        for i in 0..rows - 1 { for how in 0u64..4 {
+            let c = d.chart.clone()
+            let g = c.group ?? spec.Encoding {}
+            // Nothing tells equal values of one group apart, and box plots show only what sums up the values.
+            match how {
+                0 => { if down { c.x.cells[i] = .Missing } else { c.y.cells[i] = .Missing } }
+                1 => { if down { c.x.cells[i] = .Number(55.0) } else { c.y.cells[i] = .Number(55.0) } }
+                2 => { if down { c.y.cells[i] = .Text("East") } else { c.x.cells[i] = .Text("East") } }
+                _ => { g.cells[i] = .Text(if g.cells[i] == .Text("Old") { "New" } else { "Old" }) }
+            }
+            c.group = .Some(g)
+            assert if audit.check(c, d.scene, d.notes)?.is_empty() { "$form $down: row $i changed in way $how is not caught" } else { "" } == ""
+        } }
+    } }
+}
+
+test "spread: a note that is missing, wrong or not needed is caught" {
+    let odd = "a:1,2,2,2,2,2,2,2,2,2,3 b:7,7,7,7,7,7 c:4,null d:0,1,2,3,4,500"
+    for name in ["Boxplot", "Strip Plot", "Violin Plot"] {
+        // Narrow and flat, so that as much as possible has to be said.
+        for (rows, more) in [(rows_from(odd), ""), (rows_from(odd), ",\"canvasSize\":{\"width\":160,\"height\":160}"), (json_of(crowd(60, 9, 6)), ",\"canvasSize\":{\"width\":200}")] {
+            let d = drawn(spread_text(name, rows, more))?
+            assert faults_of(d)? == ""
+            for i in 0..d.notes.len() {
+                let (less, wrong, more): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+                for k in 0..d.notes.len() { if k != i { less.push(d.notes[k].clone()) }; wrong.push(if k == i { "1${d.notes[k]}" } else { d.notes[k].clone() }); more.push(d.notes[k].clone()) }
+                if d.notes[i].contains("All the data is drawn") || d.notes[i].contains("little room") || d.notes[i].contains("shortened") { continue }
+                more.push(d.notes[i].clone())
+                for notes in [less, wrong, more] { assert if audit.check(d.chart, d.scene, notes)?.is_empty() { "$name: ${d.notes[i]}" } else { "" } == "" }
+            }
+        }
+        let d = drawn(spread_text(name, rows_from("a:1,2,3,4,5,6 b:2,3,4,5,6,7")))?
+        for n in ["1 row without a value for v is left out.", "1 category has fewer than five values, too few for a box, so each value is a dot.", "1 box is less than 4 px long, and drawn 4 px long to be seen.", "1 dot covers another, as there is no room beside it.", "1 dot lies over the end of a box or its whiskers.", "The dots are smaller than a pixel. A larger baseSize or canvasSize would help.", "All is well."] {
+            let notes = d.notes.clone()
+            notes.push(n.clone())
+            assert caught(d, d.scene, notes, .Spread)?
+        }
+    }
+}
+
+priv fn json_of(rows: Vec<(str, str, spec.Cell)>) -> str {
+    let out: Vec<str> = []
+    for (c, g, v) in rows { if v is .Number(n) { out.push("{\"c\":\"$c\",\"g\":\"$g\",\"v\":${digits(n)}}") } }
+    std.text.join(out, ",")
+}
+
+test "spread: what cannot be seen as it is gets a note" {
+    for (name, rows, words) in [
+        ("Boxplot", "a:5", "1 category has fewer than five values, too few for a box, so each value is a dot."), ("Violin Plot", "a:5,6,7,8 b:5", "2 categories have fewer than five values, too few for a violin, so each value is a dot."),
+        ("Boxplot", "a:5,5,5,5,5", "1 box is less than 4 px long, and drawn 4 px long to be seen."), ("Violin Plot", "a:5,5,5,5,5", "1 violin is less than 2 px long, as the values are the same or close, and drawn as a line."),
+        ("Violin Plot", "a:5,5,5,5,5.001 b:1,2,3,4,9", "1 violin is less than 2 px long, as the values are the same or close, and drawn as a line."),
+        // So close to the box that the dot reaches over its end.
+        ("Boxplot", "a:5,5,5,5,5,5.01 b:1,2,3,4,9", "1 dot lies over the end of a box or its whiskers."),
+        ("Boxplot", "a:1:x a:2:y a:1,2,3,4,5:z", "2 groups have fewer than five values, too few for a box, so each value is a dot."),
+    ] {
+        let d = drawn(spread_text(name, rows_from(rows)))?
+        assert "$name $rows ${faults_of(d)?}" == "$name $rows "
+        assert if d.notes.contains(words) { "" } else { "$name $rows: ${d.notes}" } == ""
+    }
+    assert drawn(spread_text("Strip Plot", rows_from("a:5,5,5,5,5 b:1,2,3")))?.notes.is_empty()
+}
+
+test "spread: equal values are side by side, right of the middle first, and a dot is as large as it can be" {
+    let d = drawn(spread_text("Strip Plot", rows_from("a:5,5,5,1,9 b:5")))?
+    let dots = audit.read(d.scene).dots
+    // From the smallest value up: 1, three times 5, 9, and the other category.
+    let at: Vec<f64> = []
+    for k in dots { at.push(k.at.x + k.at.w / 2.0) }
+    assert dots.len() == 6 && near(at[1], at[0]) && near(at[2], at[1] + 7.0) && near(at[3], at[1] - 7.0) && near(at[4], at[0])
+    for k in dots { assert near(k.at.w, 7.0) }
+    // The same rows in another order give the same drawing.
+    assert to_svg(d) == to_svg(drawn(spread_text("Strip Plot", "{\"c\":\"a\",\"v\":9},${rows_from("a:5,1,5,5 b:5")}"))?)
+}
+
+test "spread: a colour that only repeats the category leaves the marks in the middle" {
+    for name in ["Boxplot", "Strip Plot", "Violin Plot"] {
+        let d = drawn(spread_text(name, rows_from("a:1,2,3,4,5,6:k b:2,3,4,5,6,7:l")))?
+        assert faults_of(d)? == ""
+        let seen = audit.read(d.scene)
+        if name == "Strip Plot" { assert near(seen.dots[0].at.x + 3.5, seen.names[0].at.x + seen.names[0].at.w / 2.0) }
+    }
+}
+
+test "spread: the axis need not start at zero, and nothing leaves the plot" {
+    for name in ["Boxplot", "Strip Plot", "Violin Plot"] {
+        let d = drawn(spread_text(name, rows_from("a:101,102,103,104,109")))?
+        assert faults_of(d)? == "" && !texts(d, "y-label").contains("0") && audit.read(d.scene).plain.is_empty()
+        let none = drawn(spread_text(name, "{\"c\":\"a\",\"v\":null},{\"c\":\"b\",\"v\":null}").replace("\"v\":null},{\"c\":\"b\"", "\"v\":null},{\"c\":\"b\""))?
+        assert faults_of(none)? == "" && texts(none, "empty") == ["No data"] && none.notes == ["2 rows without a value for v are left out."]
+        assert faults_of(drawn(spread_text(name, ""))?)? == ""
+    }
+}
+
+test "spread: what these charts cannot show is refused by name" {
+    let rows = rows_from("a:1,2,3,4,5")
+    for name in ["Boxplot", "Strip Plot", "Violin Plot"] { for (from, to, want) in [
+        ("\"y\":\"v\"", "\"y\":{\"field\":\"v\",\"aggregate\":\"mean\"}", "Not supported: chart_spec.encodings.y.aggregate"),
+        ("\"y\":\"v\"", "\"y\":{\"aggregate\":\"count\"}", "Not supported: chart_spec.encodings.y.aggregate"),
+        ("\"x\":\"c\"", "\"x\":{\"field\":\"c\",\"aggregate\":\"count\"}", "Not supported: chart_spec.encodings.x.aggregate"),
+        ("\"y\":\"v\"", "\"y\":\"v\",\"size\":\"v\",\"column\":\"c\"", "Not supported: chart_spec.encodings.size, chart_spec.encodings.column"),
+        ("\"y\":\"v\"", "\"y\":\"c\"", "Not supported: a category or date on y (chart_spec.encodings.y must be a measure)"),
+        ("\"x\":\"c\"", "\"x\":\"v\"", "Not supported: a number on both axes (chart_spec.encodings.x and y are both measures)"),
+        ("\"y\":\"v\"}", "\"y\":\"v\"},\"chartProperties\":{\"extent\":\"min-max\"}", "Not supported: chart_spec.chartProperties.extent"),
+        ("\"x\":\"c\",", "", "A $name needs the channel x."),
+        ("{\"c\":\"a\",\"v\":3}", "{\"c\":\"a\",\"v\":\"three\"}", "Row 3: v is not a number."),
+    ] {
+        let text = spread_text(name, rows)
+        assert text.contains(from)
+        let _ = drawn(text.replace(from, to)) catch { e => { assert "$name ${e.message()}" == "$name $want"; continue } }
+        assert "$name was drawn, not \"$want\"" == ""
+    } }
+    let many: Vec<(str, str, spec.Cell)> = []
+    for i in 0u64..5_001 { many.push(("c$i", "", .Number(1.0))) }
+    for form in SPREADS { assert refused(spread_of(form, many, false, false, 400.0)) == "Too many categories. The limit is 5000." }
+}
+
+test "any spread chart passes the checks" (seed: u64, mut random: std.Tape) {
+    for _ in 0..12 {
+        let name = ["Boxplot", "Strip Plot", "Violin Plot"][random.pick(3)]
+        let (keys, names): (Vec<str>, Vec<str>) = ([], [])
+        for _ in 0..random.pick(8) + 1 { keys.push(random_label(mut random)) }
+        let dated = random.pick(3) == 0
+        for _ in 0..random.pick(14) + 1 { names.push(if dated { "20${10 + random.pick(30)}-${10 + random.pick(3)}-${10 + random.pick(19)}" } else { random_label(mut random) }) }
+        let size = std.f64.pow(10.0, random.pick(24).to_f64() - 12.0)
+        // Few different numbers make many ties.
+        let steps = [1u64, 3, 12, 2000][random.pick(4)]
+        let far = [0.0f64, 0.0, 1000.0, 1.0e7][random.pick(4)]
+        let rows: Vec<str> = []
+        for _ in 0..random.pick(400) {
+            let v = (random.pick(steps + 1).to_f64() * (if random.pick(20) == 0 { 9.0 } else { 1.0 }) + far - if steps == 12 { 6.0 } else { 0.0 }) * size
+            rows.push("{\"c\":${if random.pick(15) == 0 { "null" } else { std.json.encode(names[random.pick(names.len())]) }},\"g\":${std.json.encode(keys[random.pick(keys.len())])},\"v\":${if random.pick(12) == 0 { "null" } else { digits(v) }}}")
+        }
+        rows.push("{\"c\":null,\"g\":null,\"v\":0}")
+        let text = spread_text(name, std.text.join(rows, ","))
+        if dated { text = text.replace("\"c\":\"Category\"", "\"c\":\"Date\"") }
+        if random.pick(3) == 0 { text = text.replace(",\"color\":\"g\"", "") }
+        if random.pick(2) == 0 { text = text.replace("\"x\":\"c\",\"y\":\"v\"", "\"x\":\"v\",\"y\":\"c\"") }
+        let w = 160.0 + random.pick(700).to_f64()
+        // The values may be too far apart for how close most of them are.
+        let d = drawn(text, .Some(w)) catch { spec.Error.Limit { .. } => continue, spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } => { assert "$seed refused $text" == ""; continue } }
+        let faults = check(d)?
+        assert if faults.is_empty() { "" } else { "${faults[0]} | --width $w | $text" } == ""
+        assert d.scene.width <= w
+    }
+}
+
+test "a damaged spread spec never traps" {
+    let drew: u64 = 0
+    for name in ["Boxplot", "Strip Plot", "Violin Plot"] {
+        let good = spread_text(name, rows_from("a:1,2,3,4,5,60:k b:2,2,null:l"), ",\"baseSize\":{\"width\":300}")
+        for i in 0..good.len() {
+            for bad in [good[0..i].clone(), "${good[0..i]}${good[i + 1..good.len()]}", "${good[0..i]}9${good[i + 1..good.len()]}", "${good[0..i]}é${good[i..good.len()]}"] {
+                let d = drawn(bad) catch { spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } | spec.Error.Limit { .. } => continue }
+                assert "$bad ${faults_of(d)?}" == "$bad "
+                drew += 1
+            }
+        }
+    }
+    assert drew > 300
+}

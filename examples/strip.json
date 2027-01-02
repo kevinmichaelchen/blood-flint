@@ -1,0 +1,1050 @@
+{
+ "data": {
+  "values": [
+   {
+    "dept": "Cardiology",
+    "wait": 53
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 34
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 37
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 56
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 34
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 46
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 57
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 38
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 52
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 30
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 40
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 37
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 39
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 51
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 65
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 30
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 31
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 44
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 26
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 44
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 45
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 35
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 44
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 20
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 47
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 20
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 30
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 32
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 33
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 48
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 39
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 33
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 44
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 56
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 38
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 42
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 52
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 41
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 23
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 66
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 63
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 15
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 38
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 43
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 49
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 46
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 35
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 26
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 39
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 50
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 26
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 26
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 38
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 16
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 35
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 33
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 43
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 30
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 28
+   },
+   {
+    "dept": "Cardiology",
+    "wait": 34
+   },
+   {
+    "dept": "Emergency",
+    "wait": 70
+   },
+   {
+    "dept": "Emergency",
+    "wait": 57
+   },
+   {
+    "dept": "Emergency",
+    "wait": 71
+   },
+   {
+    "dept": "Emergency",
+    "wait": 87
+   },
+   {
+    "dept": "Emergency",
+    "wait": 96
+   },
+   {
+    "dept": "Emergency",
+    "wait": 107
+   },
+   {
+    "dept": "Emergency",
+    "wait": 54
+   },
+   {
+    "dept": "Emergency",
+    "wait": 62
+   },
+   {
+    "dept": "Emergency",
+    "wait": 18
+   },
+   {
+    "dept": "Emergency",
+    "wait": 111
+   },
+   {
+    "dept": "Emergency",
+    "wait": 56
+   },
+   {
+    "dept": "Emergency",
+    "wait": 70
+   },
+   {
+    "dept": "Emergency",
+    "wait": 82
+   },
+   {
+    "dept": "Emergency",
+    "wait": 42
+   },
+   {
+    "dept": "Emergency",
+    "wait": 81
+   },
+   {
+    "dept": "Emergency",
+    "wait": 70
+   },
+   {
+    "dept": "Emergency",
+    "wait": 32
+   },
+   {
+    "dept": "Emergency",
+    "wait": 77
+   },
+   {
+    "dept": "Emergency",
+    "wait": 96
+   },
+   {
+    "dept": "Emergency",
+    "wait": 31
+   },
+   {
+    "dept": "Emergency",
+    "wait": 88
+   },
+   {
+    "dept": "Emergency",
+    "wait": 75
+   },
+   {
+    "dept": "Emergency",
+    "wait": 81
+   },
+   {
+    "dept": "Emergency",
+    "wait": 80
+   },
+   {
+    "dept": "Emergency",
+    "wait": 99
+   },
+   {
+    "dept": "Emergency",
+    "wait": 66
+   },
+   {
+    "dept": "Emergency",
+    "wait": 90
+   },
+   {
+    "dept": "Emergency",
+    "wait": 62
+   },
+   {
+    "dept": "Emergency",
+    "wait": 87
+   },
+   {
+    "dept": "Emergency",
+    "wait": 54
+   },
+   {
+    "dept": "Emergency",
+    "wait": 69
+   },
+   {
+    "dept": "Emergency",
+    "wait": 108
+   },
+   {
+    "dept": "Emergency",
+    "wait": 80
+   },
+   {
+    "dept": "Emergency",
+    "wait": 68
+   },
+   {
+    "dept": "Emergency",
+    "wait": 47
+   },
+   {
+    "dept": "Emergency",
+    "wait": 54
+   },
+   {
+    "dept": "Emergency",
+    "wait": 75
+   },
+   {
+    "dept": "Emergency",
+    "wait": 91
+   },
+   {
+    "dept": "Emergency",
+    "wait": 80
+   },
+   {
+    "dept": "Emergency",
+    "wait": 82
+   },
+   {
+    "dept": "Emergency",
+    "wait": 70
+   },
+   {
+    "dept": "Emergency",
+    "wait": 100
+   },
+   {
+    "dept": "Emergency",
+    "wait": 63
+   },
+   {
+    "dept": "Emergency",
+    "wait": 59
+   },
+   {
+    "dept": "Emergency",
+    "wait": 90
+   },
+   {
+    "dept": "Emergency",
+    "wait": 72
+   },
+   {
+    "dept": "Emergency",
+    "wait": 65
+   },
+   {
+    "dept": "Emergency",
+    "wait": 59
+   },
+   {
+    "dept": "Emergency",
+    "wait": 66
+   },
+   {
+    "dept": "Emergency",
+    "wait": 84
+   },
+   {
+    "dept": "Emergency",
+    "wait": 79
+   },
+   {
+    "dept": "Emergency",
+    "wait": 45
+   },
+   {
+    "dept": "Emergency",
+    "wait": 80
+   },
+   {
+    "dept": "Emergency",
+    "wait": 75
+   },
+   {
+    "dept": "Emergency",
+    "wait": 50
+   },
+   {
+    "dept": "Emergency",
+    "wait": 87
+   },
+   {
+    "dept": "Emergency",
+    "wait": 65
+   },
+   {
+    "dept": "Emergency",
+    "wait": 64
+   },
+   {
+    "dept": "Emergency",
+    "wait": 88
+   },
+   {
+    "dept": "Emergency",
+    "wait": 99
+   },
+   {
+    "dept": "Emergency",
+    "wait": 56
+   },
+   {
+    "dept": "Emergency",
+    "wait": 80
+   },
+   {
+    "dept": "Emergency",
+    "wait": 52
+   },
+   {
+    "dept": "Emergency",
+    "wait": 120
+   },
+   {
+    "dept": "Emergency",
+    "wait": 60
+   },
+   {
+    "dept": "Emergency",
+    "wait": 96
+   },
+   {
+    "dept": "Emergency",
+    "wait": 57
+   },
+   {
+    "dept": "Emergency",
+    "wait": 88
+   },
+   {
+    "dept": "Emergency",
+    "wait": 118
+   },
+   {
+    "dept": "Emergency",
+    "wait": 17
+   },
+   {
+    "dept": "Emergency",
+    "wait": 62
+   },
+   {
+    "dept": "Emergency",
+    "wait": 82
+   },
+   {
+    "dept": "Emergency",
+    "wait": 69
+   },
+   {
+    "dept": "Emergency",
+    "wait": 57
+   },
+   {
+    "dept": "Emergency",
+    "wait": 117
+   },
+   {
+    "dept": "Emergency",
+    "wait": 73
+   },
+   {
+    "dept": "Emergency",
+    "wait": 36
+   },
+   {
+    "dept": "Emergency",
+    "wait": 89
+   },
+   {
+    "dept": "Emergency",
+    "wait": 34
+   },
+   {
+    "dept": "Emergency",
+    "wait": 96
+   },
+   {
+    "dept": "Emergency",
+    "wait": 59
+   },
+   {
+    "dept": "Emergency",
+    "wait": 74
+   },
+   {
+    "dept": "Emergency",
+    "wait": 98
+   },
+   {
+    "dept": "Emergency",
+    "wait": 74
+   },
+   {
+    "dept": "Emergency",
+    "wait": 41
+   },
+   {
+    "dept": "Emergency",
+    "wait": 35
+   },
+   {
+    "dept": "Emergency",
+    "wait": 96
+   },
+   {
+    "dept": "Emergency",
+    "wait": 87
+   },
+   {
+    "dept": "Emergency",
+    "wait": 54
+   },
+   {
+    "dept": "Emergency",
+    "wait": 89
+   },
+   {
+    "dept": "Emergency",
+    "wait": 82
+   },
+   {
+    "dept": "Emergency",
+    "wait": 85
+   },
+   {
+    "dept": "Emergency",
+    "wait": 23
+   },
+   {
+    "dept": "Emergency",
+    "wait": 65
+   },
+   {
+    "dept": "Emergency",
+    "wait": 90
+   },
+   {
+    "dept": "Emergency",
+    "wait": 87
+   },
+   {
+    "dept": "Emergency",
+    "wait": 90
+   },
+   {
+    "dept": "Emergency",
+    "wait": 19
+   },
+   {
+    "dept": "Emergency",
+    "wait": 75
+   },
+   {
+    "dept": "Emergency",
+    "wait": 81
+   },
+   {
+    "dept": "Emergency",
+    "wait": 125
+   },
+   {
+    "dept": "Emergency",
+    "wait": 51
+   },
+   {
+    "dept": "Emergency",
+    "wait": 64
+   },
+   {
+    "dept": "Emergency",
+    "wait": 72
+   },
+   {
+    "dept": "Emergency",
+    "wait": 90
+   },
+   {
+    "dept": "Emergency",
+    "wait": 62
+   },
+   {
+    "dept": "Emergency",
+    "wait": 95
+   },
+   {
+    "dept": "Emergency",
+    "wait": 54
+   },
+   {
+    "dept": "Emergency",
+    "wait": 77
+   },
+   {
+    "dept": "Emergency",
+    "wait": 60
+   },
+   {
+    "dept": "Radiology",
+    "wait": 25
+   },
+   {
+    "dept": "Radiology",
+    "wait": 19
+   },
+   {
+    "dept": "Radiology",
+    "wait": 12
+   },
+   {
+    "dept": "Radiology",
+    "wait": 32
+   },
+   {
+    "dept": "Radiology",
+    "wait": 26
+   },
+   {
+    "dept": "Radiology",
+    "wait": 20
+   },
+   {
+    "dept": "Radiology",
+    "wait": 25
+   },
+   {
+    "dept": "Radiology",
+    "wait": 31
+   },
+   {
+    "dept": "Radiology",
+    "wait": 17
+   },
+   {
+    "dept": "Radiology",
+    "wait": 23
+   },
+   {
+    "dept": "Radiology",
+    "wait": 28
+   },
+   {
+    "dept": "Radiology",
+    "wait": 28
+   },
+   {
+    "dept": "Radiology",
+    "wait": 22
+   },
+   {
+    "dept": "Radiology",
+    "wait": 9
+   },
+   {
+    "dept": "Radiology",
+    "wait": 33
+   },
+   {
+    "dept": "Radiology",
+    "wait": 26
+   },
+   {
+    "dept": "Radiology",
+    "wait": 24
+   },
+   {
+    "dept": "Radiology",
+    "wait": 22
+   },
+   {
+    "dept": "Radiology",
+    "wait": 26
+   },
+   {
+    "dept": "Radiology",
+    "wait": 21
+   },
+   {
+    "dept": "Radiology",
+    "wait": 17
+   },
+   {
+    "dept": "Radiology",
+    "wait": 19
+   },
+   {
+    "dept": "Radiology",
+    "wait": 20
+   },
+   {
+    "dept": "Radiology",
+    "wait": 20
+   },
+   {
+    "dept": "Radiology",
+    "wait": 16
+   },
+   {
+    "dept": "Radiology",
+    "wait": 29
+   },
+   {
+    "dept": "Radiology",
+    "wait": 15
+   },
+   {
+    "dept": "Radiology",
+    "wait": 29
+   },
+   {
+    "dept": "Radiology",
+    "wait": 17
+   },
+   {
+    "dept": "Radiology",
+    "wait": 27
+   },
+   {
+    "dept": "Radiology",
+    "wait": 34
+   },
+   {
+    "dept": "Radiology",
+    "wait": 25
+   },
+   {
+    "dept": "Radiology",
+    "wait": 19
+   },
+   {
+    "dept": "Radiology",
+    "wait": 24
+   },
+   {
+    "dept": "Radiology",
+    "wait": 25
+   },
+   {
+    "dept": "Radiology",
+    "wait": 12
+   },
+   {
+    "dept": "Radiology",
+    "wait": 20
+   },
+   {
+    "dept": "Radiology",
+    "wait": 25
+   },
+   {
+    "dept": "Radiology",
+    "wait": 21
+   },
+   {
+    "dept": "Radiology",
+    "wait": 25
+   },
+   {
+    "dept": "Radiology",
+    "wait": 29
+   },
+   {
+    "dept": "Radiology",
+    "wait": 30
+   },
+   {
+    "dept": "Radiology",
+    "wait": 31
+   },
+   {
+    "dept": "Radiology",
+    "wait": 28
+   },
+   {
+    "dept": "Radiology",
+    "wait": 22
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 52
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 48
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 47
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 49
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 25
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 47
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 52
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 37
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 52
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 60
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 49
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 84
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 11
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 49
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 24
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 67
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 93
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 13
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 54
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 60
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 47
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 61
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 17
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 65
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 58
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 52
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 43
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 62
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 44
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 55
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 44
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 17
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 52
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 55
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 64
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 38
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 51
+   },
+   {
+    "dept": "Orthopaedics",
+    "wait": 62
+   },
+   {
+    "dept": "Night clinic",
+    "wait": 34
+   },
+   {
+    "dept": "Night clinic",
+    "wait": 45
+   },
+   {
+    "dept": "Night clinic",
+    "wait": 53
+   }
+  ]
+ },
+ "semantic_types": {
+  "dept": "Category",
+  "wait": "Quantity"
+ },
+ "field_display_names": {
+  "dept": "Department",
+  "wait": "Wait (minutes)"
+ },
+ "chart_spec": {
+  "chartType": "Strip Plot",
+  "title": "Waiting times by department",
+  "encodings": {
+   "x": "wait",
+   "y": "dept"
+  },
+  "baseSize": {
+   "width": 560,
+   "height": 380
+  }
+ }
+}
