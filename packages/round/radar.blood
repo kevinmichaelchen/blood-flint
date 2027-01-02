@@ -88,7 +88,7 @@ priv fn layout_axis_labels<M: scene.Measure>(
         let f = fitted[i]
         if f.cut {
             out.hidden += 1
-            out.places.push(AxisPlace { label: scene.copy_label(f.label), x: 0.0, y: 0.0, anchor: .Middle, numbered: f.numbered, shown: false })
+            out.places.push(AxisPlace { label: f.label.clone(), x: 0.0, y: 0.0, anchor: .Middle, numbered: f.numbered, shown: false })
             continue
         }
         let a = axis_angle(i, n)
@@ -128,10 +128,10 @@ priv fn layout_axis_labels<M: scene.Measure>(
         }
         if done {
             if f.numbered { out.numbered += 1 }
-            out.places.push(AxisPlace { label: scene.copy_label(f.label), x: fx, y: fy, anchor, numbered: f.numbered, shown: true })
+            out.places.push(AxisPlace { label: f.label.clone(), x: fx, y: fy, anchor, numbered: f.numbered, shown: true })
         } else {
             out.hidden += 1
-            out.places.push(AxisPlace { label: scene.copy_label(f.label), x: 0.0, y: 0.0, anchor, numbered: f.numbered, shown: false })
+            out.places.push(AxisPlace { label: f.label.clone(), x: 0.0, y: 0.0, anchor, numbered: f.numbered, shown: false })
         }
     }
     out
@@ -417,7 +417,7 @@ pub fn draw_radar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
     p.scene.close()
 
     if t.values.is_empty() {
-        let l = scene.layout("No data", plot.LABEL, .None, false, m)
+        let l = scene.layout("No data", plot.LABEL, .None, m)
         plot.put(mut p.scene, l, cx, cy, .Middle, .Muted, "empty")
     }
     if series.len() > 8 {

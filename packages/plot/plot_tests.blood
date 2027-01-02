@@ -3,7 +3,7 @@ namespace plot
 priv fn faults_of(texts: [(str, f64, f64)]) -> Vec<str> {
     let s = scene.Scene { kind: "t", width: 200.0, height: 100.0 }
     let m = scene.TableMeasure {}
-    for (t, x, y) in texts { put(mut s, scene.layout(literal(t), LABEL, .None, false, m), x, y, .Start, .Ink, "l") }
+    for (t, x, y) in texts { put(mut s, scene.layout(literal(t), LABEL, .None, m), x, y, .Start, .Ink, "l") }
     check(s)
 }
 
@@ -14,14 +14,14 @@ test "the checker sees text over text, over a bar and outside" {
     let s = scene.Scene { kind: "t", width: 200.0, height: 100.0 }
     s.open(scene.Group { role: .Node, class: "bar", id: "b", bounds: .Some(scene.Rect { x: 0.0, y: 0.0, w: 50.0, h: 50.0 }) })
     s.close()
-    put(mut s, scene.layout("x", LABEL, .None, false, scene.TableMeasure {}), 10.0, 20.0, .Start, .Ink, "l")
+    put(mut s, scene.layout("x", LABEL, .None, scene.TableMeasure {}), 10.0, 20.0, .Start, .Ink, "l")
     assert check(s) == ["text \"x\" runs into \"b\""]
 }
 
 // `scene.layout` would drop the tags and decode the rest.
 test "labels are shown exactly as in the data" {
     for raw in ["<b>x</b>", "a < b & c", "&lt;script&gt;", "#35; #quot;", "C:\\new\\n", "&amp;#35;", "**bold** _x_"] {
-        let l = scene.layout(literal(raw), LABEL, .None, false, scene.TableMeasure {})
+        let l = scene.layout(literal(raw), LABEL, .None, scene.TableMeasure {})
         assert l.lines.len() == 1 && l.lines[0].text == raw
     }
 }

@@ -82,7 +82,7 @@ pub fn draw_pie<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>
     }
     p.scene.close()
     if t.values.is_empty() {
-        let l = scene.layout("No data", plot.LABEL, .None, false, m)
+        let l = scene.layout("No data", plot.LABEL, .None, m)
         plot.put(mut p.scene, l, p.cx, p.cy, .Middle, .Muted, "empty")
     }
     if names.len() > COLOURS {

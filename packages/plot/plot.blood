@@ -120,7 +120,7 @@ priv fn choose_width<M: scene.Measure>(r: Request, left: f64, m: M) -> f64 {
     let each = if r.spaced && !(r.categories is .Names(_)) { 0.0 } else { (r.lanes + 1).to_f64() * LANE }
     if r.categories is .Names(names) {
         let word = 0.0
-        for n in names { word = std.f64.max(word, scene.widest_word(literal(drawable(n)), LABEL, false, m)) }
+        for n in names { word = std.f64.max(word, scene.widest_word(literal(drawable(n)), LABEL, m)) }
         each = std.f64.max(each, std.f64.min(word + APART + 1.0, UPRIGHT))
     }
     let need = left + LOOKS[0].pad + r.categories.len().to_f64() * each
@@ -144,7 +144,7 @@ priv fn flow<M: scene.Measure>(r: Request, k: Look, room: f64, most: f64, m: M) 
     let all = k.fit_all(r.keys, most - k.swatch() - 6.0, 3, m)
     for l in all.labels {
         if x > 0.0 && x + k.swatch() + 6.0 + l.width > room { x = 0.0; y += row; row = 0.0 }
-        out.entries.push((scene.copy_label(l), x, y))
+        out.entries.push((l.clone(), x, y))
         x += k.swatch() + 6.0 + l.width + 16.0
         row = std.f64.max(row, l.height)
     }
@@ -240,9 +240,9 @@ struct Head {
 }
 
 fn Head.duplicate(h: Head) -> Head {
-    let key = Key { title: scene.copy_label(h.key.title), height: h.key.height }
-    for (l, x, y) in h.key.entries { key.entries.push((scene.copy_label(l), x, y)) }
-    Head { title: scene.copy_label(h.title), key, y_title: scene.copy_label(h.y_title), x_title: scene.copy_label(h.x_title), top: h.top, notes: h.notes.clone(), cost: h.cost }
+    let key = Key { title: h.key.title.clone(), height: h.key.height }
+    for (l, x, y) in h.key.entries { key.entries.push((l.clone(), x, y)) }
+    Head { title: h.title.clone(), key, y_title: h.y_title.clone(), x_title: h.x_title.clone(), top: h.top, notes: h.notes.clone(), cost: h.cost }
 }
 
 priv fn head_of<M: scene.Measure>(r: Request, k: Look, width: f64, m: M) -> Head {

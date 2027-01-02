@@ -132,7 +132,7 @@ pub fn read(s: scene.Scene) -> Seen {
                     }
                 }
             }
-            .Text(_) | .Icon(_) => {}
+            .Text(_) => {}
         }
     }
     seen

@@ -39,4 +39,4 @@ pub fn check(d: Drawing) -> Vec<str> fails { spec.Error } {
 }
 
 /// Plain colours, as the tools that read SVG files often know nothing of CSS variables.
-pub fn to_svg(d: Drawing) -> str { scene.to_svg(d.scene, scene.Options { font_size: plot.LABEL.size }, .Light) }
+pub fn to_svg(d: Drawing) -> str { scene.to_svg(d.scene, plot.LABEL.size) }

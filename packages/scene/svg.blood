@@ -1,0 +1,181 @@
+/// Writes a `Scene` as SVG. Texts, ids and classes can come from a spec, so each goes through `xml`, and nothing else
+/// in a scene is a text.
+namespace scene
+
+priv const SERIES: [u32; 8] = [0x5b7bd5ff, 0xe08a3cff, 0x4fa36cff, 0xc9557aff, 0x8c6bc8ff, 0x3aa0a8ff, 0xb8952fff, 0x7d8896ff]
+
+/// At most two decimals, and no zeros at the end. What is not a number becomes 0.
+priv fn num(mut out: std.bytes.Bytes, x: f64) {
+    let hundredths = std.f64.abs(x) * 100.0
+    if hundredths < 1.0e9 {
+        let whole = std.f64.floor(hundredths)
+        let part = hundredths - whole
+        // Next to a half, the multiplication can have tipped it over. The slow way below works with all the digits.
+        if std.f64.abs(part - 0.5) > 1.0e-6 {
+            let n = (if part > 0.5 { whole + 1.0 } else { whole }).to_u64()
+            if x < 0.0 && n > 0 { out.push_byte('-') }
+            out.push_u64(n / 100)
+            let rest = n % 100
+            if rest > 0 {
+                out.push_byte('.')
+                out.push_byte((48 + rest / 10).to_u8())
+                if rest % 10 > 0 { out.push_byte((48 + rest % 10).to_u8()) }
+            }
+            return
+        }
+    }
+    let s = ""
+    std.text.push_f64_trimmed(mut s, if std.f64.is_finite(x) { x } else { 0.0 }, 2)
+    out.push_str(if s == "-0" { "0" } else { s })
+}
+
+priv fn number(mut out: std.bytes.Bytes, name: str, x: f64) {
+    out.push_byte(' ')
+    out.push_str(name)
+    out.push_str("=\"")
+    num(mut out, x)
+    out.push_byte('"')
+}
+
+priv fn words(mut out: std.bytes.Bytes, name: str, value: str) {
+    out.push_byte(' ')
+    out.push_str(name)
+    out.push_str("=\"")
+    xml.escape_attr(mut out, value)
+    out.push_byte('"')
+}
+
+priv fn hex(rgba: u32) -> str {
+    let s = "#"
+    if rgba % 256 == 255 { std.text.push_hex_u64(mut s, (rgba / 256).to_u64(), 6) } else { std.text.push_hex_u64(mut s, rgba.to_u64(), 8) }
+    s
+}
+
+priv fn colour(mut out: std.bytes.Bytes, name: str, p: Paint) {
+    out.push_byte(' ')
+    out.push_str(name)
+    out.push_str("=\"")
+    out.push_str(match p {
+        .None => "none",
+        .Background => "#fff",
+        .Ink => "#1f1f1f",
+        .Muted => "#6e6e6e",
+        .SurfaceAlt => "#e6e6e6",
+        .Series(i) => hex(SERIES[(i % 8).to_u64()]),
+        .Fixed(rgba) => hex(rgba),
+    })
+    out.push_byte('"')
+}
+
+priv fn point(mut out: std.bytes.Bytes, letter: u8, x: f64, y: f64) {
+    out.push_byte(letter)
+    num(mut out, x)
+    out.push_byte(',')
+    num(mut out, y)
+}
+
+priv fn write_shape(mut out: std.bytes.Bytes, s: Shape) {
+    match s.geom {
+        .Box { rect, radius } => {
+            out.push_str("<rect")
+            number(mut out, "x", rect.x)
+            number(mut out, "y", rect.y)
+            number(mut out, "width", rect.w)
+            number(mut out, "height", rect.h)
+            if radius > 0.0 { number(mut out, "rx", radius) }
+        }
+        .Ellipse { cx, cy, rx, ry } => {
+            out.push_str("<ellipse")
+            number(mut out, "cx", cx)
+            number(mut out, "cy", cy)
+            number(mut out, "rx", rx)
+            number(mut out, "ry", ry)
+        }
+        .Path { segs } => {
+            out.push_str("<path d=\"")
+            for seg in segs { match seg {
+                .Move { x, y } => point(mut out, 'M', x, y),
+                .Line { x, y } => point(mut out, 'L', x, y),
+                .Arc { rx, ry, large, sweep, x, y } => {
+                    point(mut out, 'A', rx, ry)
+                    out.push_str(if large { " 0 1 " } else { " 0 0 " })
+                    out.push_byte(if sweep { '1' } else { '0' })
+                    point(mut out, ' ', x, y)
+                }
+                .Close => out.push_byte('Z'),
+            } }
+            out.push_byte('"')
+        }
+    }
+    colour(mut out, "fill", s.fill)
+    if s.stroke != .None {
+        colour(mut out, "stroke", s.stroke)
+        if s.width != 1.0 { number(mut out, "stroke-width", s.width) }
+    }
+    out.push_str("/>")
+}
+
+priv fn write_text(mut out: std.bytes.Bytes, t: Text, size: f64) {
+    out.push_str("<text")
+    number(mut out, "x", t.x)
+    number(mut out, "y", t.y)
+    out.push_str(match t.anchor { .Start => "", .Middle => " text-anchor=\"middle\"", .End => " text-anchor=\"end\"" })
+    if t.turn != 0.0 {
+        out.push_str(" transform=\"rotate(")
+        num(mut out, t.turn)
+        out.push_byte(' ')
+        num(mut out, t.x)
+        out.push_byte(' ')
+        num(mut out, t.y)
+        out.push_str(")\"")
+    }
+    if t.font.size != size { number(mut out, "font-size", t.font.size) }
+    if t.font.bold { out.push_str(" font-weight=\"bold\"") }
+    if t.paint != .Ink { colour(mut out, "fill", t.paint) }
+    out.push_byte('>')
+    xml.escape_text(mut out, t.text)
+    out.push_str("</text>")
+}
+
+priv fn spoken(mut out: std.bytes.Bytes, tag: str, what: Option<str>) {
+    let .Some(s) = what else { return }
+    out.push_str("<$tag>")
+    xml.escape_text(mut out, s)
+    out.push_str("</$tag>")
+}
+
+/// `size` is the font size of most of the text, which the other texts then do not repeat.
+pub fn to_svg(s: Scene, size: f64) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024 + s.items.len() * 120)
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\"")
+    words(mut out, "class", "pele pele-${s.kind}")
+    out.push_str(" viewBox=\"0 0 ")
+    num(mut out, s.width)
+    out.push_byte(' ')
+    num(mut out, s.height)
+    out.push_byte('"')
+    number(mut out, "width", s.width)
+    number(mut out, "height", s.height)
+    out.push_str(" style=\"max-width:100%;height:auto;font-family:Helvetica,Arial,sans-serif\"")
+    number(mut out, "font-size", size)
+    colour(mut out, "fill", .Ink)
+    words(mut out, "aria-roledescription", s.kind)
+    out.push_str(" role=\"graphics-document document\">")
+    spoken(mut out, "title", s.title)
+    spoken(mut out, "desc", s.descr)
+    for item in s.items {
+        match item {
+            .Open(g) => {
+                out.push_str("<g")
+                words(mut out, "class", "pele-${g.class}")
+                if !g.id.is_empty() { words(mut out, "data-id", g.id) }
+                out.push_byte('>')
+            }
+            .Close => out.push_str("</g>"),
+            .Shape(shape) => write_shape(mut out, shape),
+            .Text(t) => write_text(mut out, t, size),
+        }
+    }
+    out.push_str("</svg>\n")
+    std.bytes.Bytes.into_str_lossy(move out)
+}

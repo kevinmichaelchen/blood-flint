@@ -1,0 +1,71 @@
+/// Finds what is wrong with a finished scene whatever it shows. Used by tests and `--check`, never to draw.
+namespace scene
+
+/// Rounding, and the hair by which letters can stand out from their line.
+priv const ROOM: f64 = 0.6
+
+/// Where the ink of a text can be. Turned ones give the box round the turned box.
+fn Text.bounds(t: Text) -> Rect {
+    let left = match t.anchor { .Start => 0.0, .Middle => -t.width / 2.0, .End => -t.width }
+    let (right, top, bottom) = (left + t.width, -0.75 * t.font.size, 0.2 * t.font.size)
+    let turn = t.turn * std.f64.PI / 180.0
+    let (c, s) = if t.turn == 0.0 { (1.0f64, 0.0f64) } else { (std.f64.cos(turn), std.f64.sin(turn)) }
+    let (x0, x1, y0, y1) = (std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+        x0 = std.f64.min(x0, x * c - y * s)
+        x1 = std.f64.max(x1, x * c - y * s)
+        y0 = std.f64.min(y0, x * s + y * c)
+        y1 = std.f64.max(y1, x * s + y * c)
+    }
+    Rect { x: t.x + x0, y: t.y + y0, w: x1 - x0, h: y1 - y0 }
+}
+
+priv fn holds(outer: Rect, r: Rect) -> bool {
+    let o = outer.grow(ROOM)
+    o.contains(r.x, r.y) && o.contains(r.right(), r.bottom())
+}
+
+/// Every fault, in plain words. Arcs count as their two ends.
+pub fn check(s: Scene) -> Vec<str> {
+    if !(std.f64.is_finite(s.width) && std.f64.is_finite(s.height) && s.width > 0.0 && s.height > 0.0) { return ["the drawing has no size"] }
+    let faults: Vec<str> = []
+    let page = Rect { x: 0.0, y: 0.0, w: s.width, h: s.height }
+    let nodes: Vec<(str, Rect)> = []
+    // For each open group, the box its text has to fit, if it is a label.
+    let open: Vec<(str, Option<Rect>)> = []
+    for item in s.items {
+        match item {
+            .Open(g) => {
+                if g.bounds is .Some(b) {
+                    if g.role == .Node { nodes.push((g.id.clone(), b)) }
+                    if !holds(page, b) { faults.push("${g.class} ${g.id} is outside the drawing") }
+                }
+                open.push((g.class.clone(), if g.role == .Plain { .None } else { g.bounds }))
+            }
+            .Close => { if open.is_empty() { faults.push("a group closes twice"); return faults }; open.truncate(open.len() - 1) }
+            .Shape(shape) => match shape.geom {
+                .Box { rect, .. } => if !holds(page, rect) { faults.push("a box is outside the drawing") }
+                .Ellipse { cx, cy, rx, ry } => if !holds(page, Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry }) { faults.push("an ellipse is outside the drawing") }
+                .Path { segs } => for seg in segs {
+                    let (x, y) = match seg { .Move { x, y } => (x, y), .Line { x, y } => (x, y), .Arc { x, y, .. } => (x, y), .Close => continue }
+                    if !page.grow(ROOM).contains(x, y) { faults.push("a path is outside the drawing"); break }
+                }
+            }
+            .Text(t) => {
+                let b = t.bounds()
+                if !holds(page, b) { faults.push("text \"${t.text}\" is outside the drawing") }
+                for (class, room) in open { if room is .Some(r) && !holds(r, b) { faults.push("text \"${t.text}\" does not fit $class") } }
+            }
+        }
+    }
+    if !open.is_empty() { faults.push("a group is never closed") }
+    // From left to right, so that a node only meets those that start before it ends.
+    nodes.sort_by { (a: (str, Rect), b: (str, Rect)) -> Ordering => if a.1.x < b.1.x { Ordering.Less } else if a.1.x > b.1.x { Ordering.Greater } else { Ordering.Equal } }
+    for i in 0..nodes.len() {
+        for j in i + 1..nodes.len() {
+            if nodes[j].1.x >= nodes[i].1.right() - ROOM { break }
+            if nodes[i].1.grow(-ROOM).overlaps(nodes[j].1) { faults.push("${nodes[i].0} overlaps ${nodes[j].0}") }
+        }
+    }
+    faults
+}

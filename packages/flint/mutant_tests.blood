@@ -41,7 +41,6 @@ priv fn edit(d: Drawing, class: str, nth: u64, how: Edit) -> scene.Scene {
                 let text = if inside && how is .Say(w) { w.clone() } else { t.text.clone() }
                 s.text(scene.Text { text, x: t.x + dx, y: t.y + dy, width: t.width, font: if inside && how is .Small { scene.Font { size: 9.0 } } else { t.font }, anchor: t.anchor, paint: t.paint, turn: t.turn })
             }
-            .Icon(_) => {}
         }
     }
     s

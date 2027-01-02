@@ -13,7 +13,6 @@ priv fn fill_fault(shape: scene.Shape, paint: bool) -> Option<str> {
 
 /// What is wrong with a shape in a group of this class, or nothing. Each class has one way to be drawn.
 priv fn fault_in(class: str, shape: scene.Shape, drawing: scene.Rect, first: bool) -> Option<str> {
-    if shape.dash != .Solid || shape.flow != .Still { return .Some("has dashes") }
     match shape.geom {
         .Box { rect, .. } => match class {
             "" => if !first || rect != drawing || shape.stroke != .None || shape.fill != .Background { .Some("is not the background") } else { .None },
@@ -55,7 +54,6 @@ fn check_paint(mut a: Auditor, s: scene.Scene) {
             .Open(g) => open.push(g.class.clone()),
             .Close => { let _ = open.pop() ?? "" }
             .Text(t) => if t.paint != .Ink && t.paint != .Muted { a.add(.Paint, "the text \"${t.text}\" has the paint ${t.paint}") },
-            .Icon(_) => a.add(.Paint, "there is an icon, which no chart has"),
             .Shape(shape) => {
                 let class = if open.is_empty() { "" } else { open[open.len() - 1].clone() }
                 if shape.geom is .Path { segs } && segs.len() < 2 { a.add(.Paint, "a path in \"$class\" draws nothing"); first = false; continue }

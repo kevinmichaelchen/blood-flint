@@ -40,7 +40,7 @@ priv fn flat_labels<M: scene.Measure>(names: Vec<str>, word: f64, band: scale.Ba
     if all.numbered > 0 { out.notes.push(numbered_note(all.numbered)) }
     for i in 0..all.labels.len() {
         out.height = std.f64.max(out.height, all.labels[i].height)
-        out.labels.push(Placed { label: scene.copy_label(all.labels[i]), x: band.middle(i), upright: false })
+        out.labels.push(Placed { label: all.labels[i].clone(), x: band.middle(i), upright: false })
     }
     .Some(out)
 }
@@ -62,7 +62,7 @@ priv fn upright_labels<M: scene.Measure>(names: Vec<str>, band: scale.Band, widt
     i = 0
     for l in all.labels {
         out.height = std.f64.max(out.height, l.width)
-        out.labels.push(Placed { x: inside(band.middle(i), l.height, band, width), label: scene.copy_label(l), upright: true })
+        out.labels.push(Placed { x: inside(band.middle(i), l.height, band, width), label: l.clone(), upright: true })
         i += every
     }
     if all.numbered > 0 { out.notes.push(numbered_note(all.numbered)) }
@@ -84,7 +84,7 @@ priv fn label_choices<M: scene.Measure>(categories: data.Labels, along: Option<s
         .Numbers { .. } => [Below {}],
         .Names(names) => {
             let word = 0.0
-            for n in names { word = std.f64.max(word, scene.widest_word(literal(drawable(n)), k.label, false, m)) }
+            for n in names { word = std.f64.max(word, scene.widest_word(literal(drawable(n)), k.label, m)) }
             if flat_labels(names, word, band, k, m) is .Some(b) { return [b] }
             let out: Vec<Below> = []
             for longest in [LONGEST, 140.0, 100.0, 70.0] {
@@ -171,7 +171,7 @@ priv fn stop_labels<M: scene.Measure>(choices: Vec<Vec<Stop>>, all: u64, band: s
             let changed = l.far != far && !l.far.is_empty()
             let text = l.near.clone()
             if changed { text = "$text\n${if tall { l.far.replace(", ", ",\n") } else { l.far.clone() }}" }
-            let w = scene.layout(text, k.label, .None, false, m).width
+            let w = scene.layout(text, k.label, .None, m).width
             let x = inside(at, w, band, width)
             if x - w / 2.0 < edge + apart || w > width - band.start + 4.0 {
                 // The last choice keeps whatever does not collide.
@@ -184,7 +184,7 @@ priv fn stop_labels<M: scene.Measure>(choices: Vec<Vec<Stop>>, all: u64, band: s
         } else { true }
         if !fits { continue }
         for (text, x, at) in texts {
-            let l = scene.layout(text, k.label, .None, false, m)
+            let l = scene.layout(text, k.label, .None, m)
             k.tighten(mut l)
             out.height = std.f64.max(out.height, l.height)
             out.labels.push(Placed { label: l, x, upright: false })

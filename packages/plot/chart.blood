@@ -38,7 +38,7 @@ pub fn describe(mut p: Plot, name: str, t: data.Table, low: f64, high: f64) {
 
 /// Says so in the middle of a plot that has nothing in it.
 pub fn no_data<M: scene.Measure>(mut p: Plot, m: M) {
-    let l = scene.layout("No data", LABEL, .None, false, m)
+    let l = scene.layout("No data", LABEL, .None, m)
     put(mut p.scene, l, p.area.x + p.area.w / 2.0, p.area.y + p.area.h / 2.0, .Middle, .Muted, "empty")
 }
 

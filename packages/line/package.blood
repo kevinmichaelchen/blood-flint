@@ -4,5 +4,5 @@ Package {
     version: "0.1.0"
     src: "."
     caps: []
-    deps: [Dep { name: "scene", source: .Git { url: "https://github.com/kevinmichaelchen/blood-pele", tag: "v0.1.0", path: "packages/scene" } }, Dep { name: "spec" }, Dep { name: "data" }, Dep { name: "scale" }, Dep { name: "plot" }]
+    deps: [Dep { name: "scene" }, Dep { name: "spec" }, Dep { name: "data" }, Dep { name: "scale" }, Dep { name: "plot" }]
 }

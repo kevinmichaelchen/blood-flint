@@ -339,8 +339,6 @@ priv fn move_paths(segs: Vec<scene.Seg>, dx: f64, dy: f64, how: Break) -> Vec<sc
                 .ArcLarge => { out.push(.Arc { rx, ry, large: !large, sweep, x: x + sx, y: y + sy }); curx = x + sx; cury = y + sy }
                 _ => { out.push(.Arc { rx, ry, large, sweep, x: x + sx, y: y + sy }); curx = x + sx; cury = y + sy }
             },
-            .Quad { cx, cy, x, y } => out.push(.Quad { cx, cy, x, y }),
-            .Cubic { ax, ay, bx, by, x, y } => out.push(.Cubic { ax, ay, bx, by, x, y }),
             .Close => if !(how is Break.DropClose) { out.push(.Close) },
         }
     }
@@ -410,7 +408,6 @@ priv fn mutate(d: Drawing, class: str, nth: u64, how: Break) -> scene.Scene {
                 let font = if inside && how is Break.Small { scene.Font { size: 9.0 } } else { t.font }
                 s.text(scene.Text { text, x: t.x + dx, y: t.y + dy, width: t.width, font, anchor: t.anchor, paint: t.paint, turn: t.turn })
             }
-            _ => {}
         }
     }
     if how is Break.LateBox(x, y) {
@@ -1466,7 +1463,6 @@ priv fn repainted(s: scene.Scene, class: str, nth: u64, how: str) -> scene.Scene
                     "thin" => new.width = 0.0,
                     "bare" => { new.stroke = .None; new.fill = .None }
                     "other" => if new.stroke == .None { new.fill = .Series(5) } else { new.stroke = .Series(5) },
-                    "dashed" => new.dash = .Dotted,
                     "flat" => if sh.geom is .Box { rect, .. } { new.geom = .Box { rect: scene.Rect { x: rect.x, y: rect.y, w: rect.w, h: 0.0 }, radius: 0.0 } },
                     _ => {}
                 }
@@ -1475,14 +1471,13 @@ priv fn repainted(s: scene.Scene, class: str, nth: u64, how: str) -> scene.Scene
                 if how == "cover" { out.shape(scene.Shape { geom: .Ellipse { cx: s.width / 2.0, cy: s.height / 2.0, rx: 400.0, ry: 400.0 }, fill: .Background }) }
             }
             .Text(t) => out.items.push(.Text(t.clone())),
-            .Icon(k) => out.items.push(.Icon(k.clone())),
         }
     }
     out
 }
 
 priv fn copy_of(s: scene.Shape) -> scene.Shape {
-    scene.Shape { geom: s.geom.clone(), fill: s.fill, stroke: s.stroke, width: s.width, dash: s.dash, flow: s.flow, backward: s.backward }
+    scene.Shape { geom: s.geom.clone(), fill: s.fill, stroke: s.stroke, width: s.width }
 }
 
 test "round: a mark that is hidden, doubled, bare or in another colour is caught" {
@@ -1507,7 +1502,7 @@ test "round: a mark that is hidden, doubled, bare or in another colour is caught
             assert !audit.check(d.chart, s, d.notes)?.is_empty()
         }
         for nth in 0..2 { assert !audit.check(d.chart, repainted(d.scene, "legend", nth, "flat"), d.notes)?.is_empty() }
-        if kind == "Radar Chart" { for nth in 0..2 { for how in ["thin", "dashed"] { assert !audit.check(d.chart, repainted(d.scene, "radar-line", nth, how), d.notes)?.is_empty() } } }
+        if kind == "Radar Chart" { for nth in 0..2 { for how in ["thin"] { assert !audit.check(d.chart, repainted(d.scene, "radar-line", nth, how), d.notes)?.is_empty() } } }
     }
 }
 

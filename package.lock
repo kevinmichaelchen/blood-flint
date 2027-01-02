@@ -1,16 +1,6 @@
 Lock {
   deps: [
     LockedDep {
-      name: "scene"
-      url: "https://github.com/kevinmichaelchen/blood-pele"
-      version: "0.1.0"
-      ref: "refs/tags/v0.1.0"
-      commit: "d80eb9d811cc57589fce1ce34876e7d18748567a"
-      hash: "blake3:fdc7e5484a4ba1026f13633153354c777f72a5dba5798fc2e45403e03508a24a"
-      path: "packages/scene"
-      deps: ["xml", "yaml"]
-    }
-    LockedDep {
       name: "xml"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -18,15 +8,6 @@ Lock {
       commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:3b506fbfcd628df1b25dc3dc103d4e9fce9713cfde75a7734928b69f1f9c1637"
       path: "pkg/xml"
-    }
-    LockedDep {
-      name: "yaml"
-      url: "https://github.com/anomalyco/blood.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.0.28"
-      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
-      hash: "blake3:ea61ae24e3c8f1196f5ed30cb66cdb72cfe3bf1842b005eb53c4eed0151d4660"
-      path: "pkg/yaml"
     }
   ]
 }

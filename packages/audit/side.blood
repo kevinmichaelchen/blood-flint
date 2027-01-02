@@ -17,7 +17,6 @@ priv fn upright(s: scene.Scene) -> scene.Scene {
             }
             .Close => { let _ = open.pop() ?? false; out.close() }
             .Text(t) => out.text(scene.Text { text: t.text.clone(), x: t.x, y: t.y, width: t.width, font: t.font, anchor: t.anchor, paint: t.paint, turn: t.turn }),
-            .Icon(_) => {}
             .Shape(shape) => {
                 let geom = if still { shape.geom.clone() } else {
                     match shape.geom {

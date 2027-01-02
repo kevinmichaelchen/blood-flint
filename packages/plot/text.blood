@@ -48,8 +48,7 @@ priv fn cleaned(name: str) -> str {
     out
 }
 
-/// Text from the data, written so that `scene` shows it exactly. `scene.layout` reads HTML tags,
-/// entities and `\n`, which are only characters here.
+/// Text from the data on one line, and no longer than can be measured in little time.
 pub fn literal(raw: str) -> str { literal_to(raw, MAX_LABEL) }
 
 priv fn literal_to(raw: str, most: u64) -> str {
@@ -60,11 +59,7 @@ priv fn literal_to(raw: str, most: u64) -> str {
         let b = raw.byte(at)
         let next = at + 1
         while !raw.is_char_boundary(next) { next += 1 }
-        if b == '&' { out.push("&amp;") }
-        else if b == '<' { out.push("&lt;") }
-        else if b == '#' { out.push("&#35;") }
-        else if b == '\\' { out.push("&#92;") }
-        else if b < 32 || b == 127 { out.push(" ") }
+        if b < 32 || b == 127 { out.push(" ") }
         else { out.push(raw[at..next]) }
         at = next
     }
@@ -81,10 +76,10 @@ pub fn fit_numbered<M: scene.Measure>(raw: str, number: u64, font: scene.Font, r
 
 /// The same, with `suffix` always kept.
 priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
-    let all = scene.layout("${literal(raw)}$suffix", font, .Some(room), false, m)
+    let all = scene.layout("${literal(raw)}$suffix", font, .Some(room), m)
     let cut = raw.len() > MAX_LABEL
     if !cut && all.lines.len() <= lines && all.width <= room { return (all, false) }
-    if !suffix.is_empty() { all = scene.layout(literal(raw), font, .Some(room), false, m) }
+    if !suffix.is_empty() { all = scene.layout(literal(raw), font, .Some(room), m) }
     let out = scene.Label { line_height: all.line_height, font }
     let rest = ""
     for i in 0..all.lines.len() {
@@ -93,7 +88,7 @@ priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room
         out.lines.push(all.lines[i].clone())
     }
     if !rest.is_empty() || !suffix.is_empty() {
-        let last = scene.layout(literal_to(squeeze(rest.trim(), suffix, font, room, m), MAX_LABEL + 64), font, .None, false, m)
+        let last = scene.layout(literal_to(squeeze(rest.trim(), suffix, font, room, m), MAX_LABEL + 64), font, .None, m)
         out.width = std.f64.max(out.width, last.width)
         for line in last.lines { out.lines.push(line.clone()) }
     }
@@ -235,7 +230,7 @@ priv fn fit_from<M: scene.Measure>(raw: str, from: u64, font: scene.Font, room: 
     for head in [24u64, 16, 8, 4] {
         if head >= from { continue }
         let text = "${raw[0..raw.floor_char_boundary(head)].trim_end()}…$rest"
-        if scene.widest_word(literal(text), font, false, m) > room { continue }
+        if scene.widest_word(literal(text), font, m) > room { continue }
         let (l, cut) = fit_with(text, "", font, room, lines, m)
         if !cut { return l }
     }
@@ -321,6 +316,6 @@ priv fn put_upright(mut s: scene.Scene, l: scene.Label, x: f64, top: f64, class:
     if l.lines.is_empty() { return }
     let bounds = scene.Rect { x: x - l.height / 2.0, y: top, w: l.height, h: l.width }
     s.open(scene.Group { role: .Label, class: class.clone(), bounds: .Some(bounds) })
-    scene.put_slanted(mut s, l, x, top, .End, -90.0, .Ink)
+    scene.put_up(mut s, l, x, top, .End, .Ink)
     s.close()
 }

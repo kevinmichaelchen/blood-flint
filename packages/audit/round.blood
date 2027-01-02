@@ -337,11 +337,10 @@ priv fn check_marks(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen) {
                 }
             }
             .Close => { if open.is_empty() { false } else { open.truncate(open.len() - 1); true } }
-            .Icon(_) => false,
             .Text(t) => top is "title" | "legend-title" | "legend-label" | "radar-label" | "radar-ring-label" | "empty" && t.paint is .Ink | .Muted && t.turn == 0.0,
             .Shape(sh) => {
                 let (coloured, bare) = (sh.fill is .Series(_), sh.stroke == .None)
-                let stroked = sh.fill == .None && sh.dash == .Solid
+                let stroked = sh.fill == .None
                 match sh.geom {
                     .Box { rect, .. } => if i == 0 { sh.fill == .Background && bare && rect == scene.Rect { x: 0.0, y: 0.0, w: s.width, h: s.height } } else { top == "legend" && coloured && bare && rect.w >= 8.0 && rect.h >= 8.0 && rect.w <= 20.0 && rect.h <= 20.0 },
                     .Path { .. } => if top == "slice" { coloured && bare && s.items[i - 1] is .Open(_) && i + 1 < s.items.len() && s.items[i + 1] is .Close }

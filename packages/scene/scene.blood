@@ -1,0 +1,77 @@
+/// What a drawing is made of. A chart builds a `Scene`, and the SVG writer and the checks read it.
+namespace scene
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f64 { r.y + r.h }
+
+/// Moves every side out by `by`, or in if it is negative.
+pub fn Rect.grow(r: Rect, by: f64) -> Rect { Rect { x: r.x - by, y: r.y - by, w: r.w + 2.0 * by, h: r.h + 2.0 * by } }
+
+pub fn Rect.contains(r: Rect, x: f64, y: f64) -> bool { x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom() }
+
+pub fn Rect.overlaps(a: Rect, b: Rect) -> bool { a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom() }
+
+/// A colour by what it is for. `Series` repeats after eight, and `Fixed` is `0xRRGGBBAA`.
+@derive(Copy, Eq, Show)
+pub enum Paint { None, Background, Ink, Muted, SurfaceAlt, Series(u32), Fixed(u32) }
+
+/// One step of a path, from where the last one ended.
+@derive(Copy, Eq, Show)
+pub enum Seg {
+    Move { x: f64, y: f64 }
+    Line { x: f64, y: f64 }
+    Arc { rx: f64, ry: f64, large: bool, sweep: bool, x: f64, y: f64 }
+    Close
+}
+
+pub enum Geom {
+    Box { rect: Rect, radius: f64 }
+    Ellipse { cx: f64, cy: f64, rx: f64, ry: f64 }
+    Path { segs: Vec<Seg> }
+}
+
+pub struct Shape { pub geom: Geom, pub fill: Paint = .None, pub stroke: Paint = .None, pub width: f64 = 1.0 }
+
+@derive(Copy, Eq, Show)
+pub enum Anchor { Start, Middle, End }
+
+/// One line of text on its baseline, with the width that was measured for it.
+pub struct Text {
+    pub text: str
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub font: Font
+    pub anchor: Anchor = .Middle
+    pub paint: Paint = .Ink
+    /// Degrees clockwise about its own point, so -90 reads upwards.
+    pub turn: f64 = 0.0
+}
+
+/// What the checks may expect of a group: no two nodes overlap, and a label holds its text.
+@derive(Copy, Eq, Show)
+pub enum Role { Plain, Node, Label }
+
+pub struct Group { pub role: Role = .Plain, pub class: str, pub id: str = "", pub bounds: Option<Rect> = .None }
+
+/// In the order they are painted. Every `Open` has its `Close`.
+pub enum Item { Open(Group), Close, Shape(Shape), Text(Text) }
+
+pub struct Scene {
+    /// The kind of chart, such as `pie-chart`.
+    pub kind: str
+    pub width: f64
+    pub height: f64
+    /// What a screen reader says.
+    pub title: Option<str> = .None
+    pub descr: Option<str> = .None
+    pub items: Vec<Item> = []
+}
+
+pub fn Scene.open(mut s: Scene, move g: Group) { s.items.push(.Open(move g)) }
+pub fn Scene.close(mut s: Scene) { s.items.push(.Close) }
+pub fn Scene.shape(mut s: Scene, move shape: Shape) { s.items.push(.Shape(move shape)) }
+pub fn Scene.text(mut s: Scene, move text: Text) { s.items.push(.Text(move text)) }

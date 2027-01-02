@@ -1,0 +1,165 @@
+/// Breaks a text into lines. Only a line feed means something. Every other character is shown as it is.
+namespace scene
+
+/// Rounding when widths are added up.
+priv const SLACK: f64 = 0.00001
+
+pub struct LabelLine { pub text: str, pub width: f64 = 0.0 }
+
+pub struct Label {
+    pub lines: Vec<LabelLine> = []
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    pub line_height: f64 = 0.0
+    pub font: Font = Font {}
+}
+
+/// What a line can only break inside of when it has no other choice, with the space before it.
+priv struct Word {
+    text: str
+    width: f64
+    space: str = ""
+    space_width: f64 = 0.0
+    /// How many characters it has, as a reader sees them.
+    count: u64 = 1
+    /// Chinese or Japanese, or punctuation that stays with it.
+    east: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum Kind { Space, Opening, Closing, East, Other }
+
+priv fn is_east(c: u32) -> bool { (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0x20000 && c <= 0x2FA1F) }
+
+priv fn kind_of(c: u32) -> Kind {
+    match c {
+        9 | 10 | 13 | 32 | 0xA0 | 0x3000 => .Space,
+        '(' | '[' | '{' | 0x2045 | 0x3008 | 0x300A | 0x300C | 0x300E | 0x3010 | 0x3014 | 0x3016 | 0x3018 | 0x301A | 0x301D | 0xFF08 | 0xFF3B | 0xFF5B | 0xFF5F => .Opening,
+        ')' | ']' | '}' | ',' | '.' | ':' | ';' | '!' | '?' | 0x2025 | 0x2026 | 0x3001 | 0x3002 | 0x3009 | 0x300B | 0x300D | 0x300F | 0x3011 | 0x3015 | 0x3017 |
+        0x3019 | 0x301B | 0xFF01 | 0xFF09 | 0xFF0C | 0xFF0E | 0xFF1A | 0xFF1B | 0xFF1F | 0xFF3D | 0xFF5D | 0xFF60 => .Closing,
+        // Small kana and marks that Japanese does not put at the start of a line.
+        0x3041 | 0x3043 | 0x3045 | 0x3047 | 0x3049 | 0x3063 | 0x3083 | 0x3085 | 0x3087 | 0x308E | 0x309D | 0x309E | 0x30A1 | 0x30A3 | 0x30A5 | 0x30A7 | 0x30A9 |
+        0x30C3 | 0x30E3 | 0x30E5 | 0x30E7 | 0x30EE | 0x30FB | 0x30FC => .Closing,
+        _ => if is_east(c) { .East } else { .Other },
+    }
+}
+
+/// The words of a text. An East Asian character is a word of its own, except that an opening bracket keeps what comes
+/// after it, and closing punctuation goes with what comes before.
+priv fn words_of<M: Measure>(text: str, font: Font, m: M) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let (from, space_from) = (0u64, 0u64)
+    let (count, east, opened) = (0u64, false, false)
+    let at: u64 = 0
+    while at <= text.len() {
+        let end = if at < text.len() { std.num.max(std.text.cluster_at(text, at).end, at + 1) } else { at }
+        let kind = if at < text.len() { kind_of(std.text.decode_char(text, at).c) } else { Kind.Space }
+        let starts = match kind { .Space | .Opening => true, .Closing => false, .East => !opened, .Other => !opened && east }
+        if starts && count > 0 {
+            out.push(Word { text: text[from..at].clone(), width: m.width(text[from..at], font), space: text[space_from..from].clone(), space_width: m.width(text[space_from..from], font), count, east })
+            space_from = at
+            count = 0
+            east = false
+        }
+        if at == text.len() { break }
+        if kind == .Space { opened = false; at = end; continue }
+        if count == 0 { from = at }
+        count += 1
+        east = match kind { .Space | .Opening | .Closing | .East => true, .Other => if opened { false } else { east } }
+        opened = kind == .Opening || (opened && kind == .Closing)
+        at = end
+    }
+    out
+}
+
+/// One word for each character, for a word that is wider than a whole line.
+priv fn broken<M: Measure>(w: Word, font: Font, m: M) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let at: u64 = 0
+    while at < w.text.len() {
+        let end = std.num.max(std.text.cluster_at(w.text, at).end, at + 1)
+        let one = Word { text: w.text[at..end].clone(), width: m.width(w.text[at..end], font), east: is_east(std.text.decode_char(w.text, at).c) }
+        if at == 0 { one.space = w.space.clone(); one.space_width = w.space_width }
+        out.push(move one)
+        at = end
+    }
+    out
+}
+
+/// Breaks `text` into lines no wider than `room`, if it is given. Only a single character can be wider.
+pub fn layout<M: Measure>(text: str, font: Font, room: Option<f64>, m: M) -> Label {
+    let out = Label { line_height: font.line_height(), font }
+    if text.is_empty() { return out }
+    for part in text.split("\n") {
+        let all = m.width(part, font)
+        let wrap = if room is .Some(r) { r > 0.0 && std.f64.is_finite(r) && all > r + SLACK } else { false }
+        if wrap && room is .Some(r) { for line in wrapped(part, font, r, m) { out.lines.push(line.clone()) } } else { out.lines.push(LabelLine { text: part.clone(), width: all }) }
+    }
+    for line in out.lines { out.width = std.f64.max(out.width, line.width) }
+    out.height = out.line_height * out.lines.len().to_f64()
+    out
+}
+
+priv fn wrapped<M: Measure>(text: str, font: Font, room: f64, m: M) -> Vec<LabelLine> {
+    let words: Vec<Word> = []
+    for w in words_of(text, font, m) { if w.width > room + SLACK && w.count > 1 { for one in broken(w, font, m) { words.push(one.clone()) } } else { words.push(w.clone()) } }
+    if words.is_empty() { return [LabelLine { text: "" }] }
+    // The first word of each line.
+    let starts: Vec<u64> = [0]
+    let used = words[0].width
+    for i in 1..words.len() {
+        let more = words[i].space_width + words[i].width
+        if used + more > room + SLACK { starts.push(i); used = words[i].width } else { used += more }
+    }
+    if starts.len() > 1 { balance(words, mut starts, used, room) }
+    let out: Vec<LabelLine> = []
+    for k in 0..starts.len() {
+        let line = LabelLine { text: words[starts[k]].text.clone(), width: words[starts[k]].width }
+        for i in starts[k] + 1..if k + 1 < starts.len() { starts[k + 1] } else { words.len() } {
+            line.text.push(words[i].space)
+            line.text.push(words[i].text)
+            line.width += words[i].space_width
+            line.width += words[i].width
+        }
+        out.push(move line)
+    }
+    out
+}
+
+/// Keeps one or two East Asian characters from standing alone on the last line, if the line before can spare some.
+priv fn balance(words: Vec<Word>, mut starts: Vec<u64>, width: f64, room: f64) {
+    let last = starts.len() - 1
+    let used = width
+    let (count, east) = (0u64, false)
+    for i in starts[last]..words.len() { count += words[i].count; east = east || words[i].east }
+    while east && count > 0 && count <= 2 && starts[last] - starts[last - 1] > 1 {
+        let next = starts[last] - 1
+        let more = words[next].width + words[next + 1].space_width
+        if !words[next].east || !words[next].space.is_empty() || used + more > room + SLACK { return }
+        starts[last] = next
+        used += more
+        count += words[next].count
+    }
+}
+
+/// The width of the widest word, which is the least room that breaks none.
+pub fn widest_word<M: Measure>(text: str, font: Font, m: M) -> f64 {
+    let most = 0.0
+    for w in words_of(text, font, m) { most = std.f64.max(most, w.width) }
+    most
+}
+
+/// Draws a label with its middle line on `cy`.
+pub fn put(mut s: Scene, l: Label, x: f64, cy: f64, anchor: Anchor, paint: Paint) {
+    for i in 0..l.lines.len() { put_line(mut s, l, i, x, l.font.baseline(cy - l.height / 2.0 + (i.to_f64() + 0.5) * l.line_height), anchor, paint, 0.0) }
+}
+
+/// Draws a label that reads upwards, with its middle line on `x`.
+pub fn put_up(mut s: Scene, l: Label, x: f64, y: f64, anchor: Anchor, paint: Paint) {
+    for i in 0..l.lines.len() { put_line(mut s, l, i, x + l.font.baseline((i.to_f64() + 0.5) * l.line_height - l.height / 2.0), y, anchor, paint, -90.0) }
+}
+
+priv fn put_line(mut s: Scene, l: Label, i: u64, x: f64, y: f64, anchor: Anchor, paint: Paint, turn: f64) {
+    let line = l.lines[i]
+    if line.width > 0.0 { s.text(Text { text: line.text.clone(), x, y, width: line.width, font: l.font, anchor, paint, turn }) }
+}

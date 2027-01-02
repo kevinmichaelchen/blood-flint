@@ -1,0 +1,168 @@
+namespace scene
+
+priv const PLAIN: Font = Font { size: 10.0 }
+
+priv fn page() -> Scene { Scene { kind: "t", width: 100.0, height: 100.0 } }
+
+priv fn line(move text: str, x: f64, y: f64) -> Text { Text { text, x, y, width: 20.0, font: PLAIN, anchor: .Start } }
+
+priv fn lines_of(text: str, room: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in layout(text, PLAIN, .Some(room), TableMeasure {}).lines { out.push(l.text.clone()) }
+    out
+}
+
+/// The SVG of a scene with `text` in every place that takes one.
+priv fn everywhere(text: str) -> str {
+    let s = Scene { kind: "t", width: 100.0, height: 100.0, title: .Some(text.clone()), descr: .Some(text.clone()) }
+    s.open(Group { class: text.clone(), id: text.clone() })
+    s.text(line(text.clone(), 1.0, 20.0))
+    s.close()
+    to_svg(s, 10.0)
+}
+
+/// Leaves only the characters that begin and end tags and values. If these are the same, so are the tags.
+priv fn markup_of(svg: str) -> str {
+    let out = ""
+    let inside = false
+    for c in svg.chars() {
+        if c == '<' { inside = true }
+        if c is '<' | '>' || (inside && c == '"') { std.text.push_char(mut out, c) }
+        if c == '>' { inside = false }
+    }
+    out
+}
+
+test "no text can add to the markup" {
+    let plain = markup_of(everywhere("a"))
+    for text in [
+        "<script>alert(1)</script>", "\" onload=\"alert(1)", "' onload='alert(1)", "]]>", "<!--", "-->", "&lt;script&gt;", "&#60;script&#62;", "&", "</text></svg><script>", "<![CDATA[",
+        "\"><image href=x onerror=alert(1)>", "\n\" x=\"", "\t", "\r\n", "<br>", "<?xml?>", "\u{FFFE}\u{FFFF}", "\u{202E}<", "<\u{301}",
+    ] {
+        let svg = everywhere(text)
+        assert !svg.contains("<script") && !svg.contains("<image") && !svg.contains("<!") && !svg.contains("<?")
+        assert markup_of(svg) == plain
+    }
+}
+
+test "every character of Unicode gives text that XML allows" {
+    let at: u32 = 0
+    while at < 0x30000 {
+        let text = "a"
+        for c in at..at + 256 { if c < 0xD800 || c > 0xDFFF { std.text.push_char(mut text, std.text.Char(c)) } }
+        let svg = everywhere(text)
+        let wrong: u64 = 0
+        for c in svg.chars() { let n: u32 = c; if (n < 32 && n != 9 && n != 10) || n == 0xFFFE || n == 0xFFFF { wrong += 1 } }
+        assert wrong == 0 && markup_of(svg) == markup_of(everywhere("a"))
+        at += 256
+    }
+}
+
+test "numbers have two decimals at most" {
+    for (x, want) in [
+        (0.0f64, "0"), (-0.0, "0"), (-0.001, "0"), (1.0, "1"), (1.5, "1.5"), (1.05, "1.05"), (-1.05, "-1.05"), (0.004, "0"), (0.006, "0.01"), (-0.004999999999, "0"), (0.005, "0.01"), (99.999, "100"), (123456789.123, "123456789.12"),
+        (std.f64.NAN, "0"), (std.f64.INFINITY, "0"), (1.0e21, "1000000000000000000000"),
+    ] {
+        let out = std.bytes.Bytes.with_capacity(8)
+        num(mut out, x)
+        assert std.bytes.Bytes.into_str_lossy(move out) == want
+    }
+}
+
+test "shapes" {
+    let s = page()
+    s.shape(Shape { geom: .Box { rect: Rect { x: 1.0, y: 2.0, w: 3.0, h: 4.0 }, radius: 2.0 }, fill: .Series(9) })
+    s.shape(Shape { geom: .Path { segs: [.Move { x: 1.0, y: 2.0 }, .Line { x: 3.0, y: 4.0 }, .Arc { rx: 5.0, ry: 6.0, large: true, sweep: false, x: 7.0, y: 8.0 }, .Close] }, stroke: .Fixed(0x01020304), width: 2.0 })
+    s.shape(Shape { geom: .Ellipse { cx: 1.0, cy: 2.0, rx: 3.0, ry: 4.0 }, fill: .Background, stroke: .Muted })
+    let svg = to_svg(s, 10.0)
+    assert svg.contains("<rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" rx=\"2\" fill=\"#e08a3c\"/>")
+    assert svg.contains("<path d=\"M1,2L3,4A5,6 0 1 0 7,8Z\" fill=\"none\" stroke=\"#01020304\" stroke-width=\"2\"/>")
+    assert svg.contains("<ellipse cx=\"1\" cy=\"2\" rx=\"3\" ry=\"4\" fill=\"#fff\" stroke=\"#6e6e6e\"/>")
+}
+
+test "lines break between words, and inside one only if it is wider than a line" {
+    assert lines_of("aa bb cc", 30.0) == ["aa bb", "cc"]
+    assert lines_of("aa bb cc", 1000.0) == ["aa bb cc"]
+    assert lines_of("a wwwwww", 15.0) == ["a", "ww", "ww", "ww"]
+    assert lines_of("  a  ", 5.0) == ["a"]
+    assert lines_of("a\nb", 100.0) == ["a", "b"] && lines_of("a\n\nb", 100.0) == ["a", "", "b"]
+    assert lines_of("", 5.0).is_empty() && lines_of("   ", 2.0) == [""]
+    assert lines_of("one (two)", 30.0) == ["one", "(two)"]
+}
+
+test "Chinese and Japanese break anywhere but beside punctuation" {
+    assert lines_of("漢字漢字", 20.0) == ["漢字", "漢字"]
+    assert lines_of("漢字。漢字", 20.0) == ["漢", "字。", "漢字"]
+    assert lines_of("漢「字」漢漢", 30.0) == ["漢", "「字」", "漢漢"]
+    // One or two characters do not stand alone at the end.
+    assert lines_of("漢漢漢漢漢漢", 50.0) == ["漢漢漢", "漢漢漢"]
+}
+
+test "nothing in a text is read as markup" {
+    for text in ["<b>x</b>", "&amp;", "&#35;", "\\n", "**x**", "`x`", "<br>", "#", "a<script>b"] {
+        let l = layout(text, PLAIN, .None, TableMeasure {})
+        assert l.lines.len() == 1 && l.lines[0].text == text
+    }
+}
+
+test "no character is lost or added, and no line is too wide" (seed: u64, mut random: std.Tape) {
+    let parts = ["a", "bb", "www", " ", "  ", "-", "(", ")", ",", "漢", "。", "「", "」", "ッ", "e\u{301}", "👩\u{200D}👩", "🏴\u{E0067}\u{E007F}", "\u{3000}", "\u{1820}\u{180B}", "가", "\u{A0}"]
+    let text = ""
+    for _ in 0..random.pick(31) { text.push(parts[random.pick(parts.len())]) }
+    let room = (random.pick(120) + 1).to_f64()
+    let m = TableMeasure {}
+    let l = layout(text, PLAIN, .Some(room), m)
+    let (shown, want) = ("", "")
+    for part in l.lines {
+        for c in part.text.chars() { if !std.text.is_whitespace(c) { std.text.push_char(mut shown, c) } }
+        assert part.width <= room + 0.001 || std.text.cluster_at(part.text, 0).end == part.text.len()
+        assert std.f64.abs(part.width - m.width(part.text, PLAIN)) < 0.001 && part.width <= l.width
+    }
+    for c in text.chars() { if !std.text.is_whitespace(c) { std.text.push_char(mut want, c) } }
+    assert shown == want
+}
+
+test "the checks find what does not fit" {
+    let fine = page()
+    fine.open(Group { role: .Label, class: "l", bounds: .Some(Rect { x: 10.0, y: 10.0, w: 20.0, h: 15.0 }) })
+    fine.text(line("x", 10.0, 21.0))
+    fine.close()
+    assert check(fine).is_empty()
+    let cases: Vec<(Item, str)> = [
+        (.Close, "closes twice"), (.Open(Group { class: "g" }), "never closed"), (.Text(line("x", 90.0, 50.0)), "outside"), (.Text(line("x", 50.0, 2.0)), "outside"),
+        (.Shape(Shape { geom: .Box { rect: Rect { x: -5.0, y: 0.0, w: 10.0, h: 5.0 }, radius: 0.0 } }), "outside"),
+        (.Shape(Shape { geom: .Ellipse { cx: 99.0, cy: 50.0, rx: 5.0, ry: 5.0 } }), "outside"),
+        (.Shape(Shape { geom: .Path { segs: [.Move { x: 0.0, y: 0.0 }, .Line { x: 0.0, y: 101.0 }] } }), "outside"),
+        (.Shape(Shape { geom: .Path { segs: [.Move { x: 0.0, y: 0.0 }, .Line { x: std.f64.NAN, y: 1.0 }] } }), "outside"),
+    ]
+    for (item, want) in cases {
+        let s = page()
+        s.items.push(item.clone())
+        let found = check(s)
+        assert found.len() == 1 && found[0].contains(want)
+    }
+    let tight = page()
+    tight.open(Group { role: .Label, class: "l", bounds: .Some(Rect { x: 10.0, y: 10.0, w: 15.0, h: 15.0 }) })
+    tight.text(line("x", 10.0, 21.0))
+    tight.close()
+    assert check(tight) == ["text \"x\" does not fit l"]
+    assert check(Scene { kind: "t", width: std.f64.NAN, height: 1.0 }) == ["the drawing has no size"]
+}
+
+test "two nodes overlap, however they are ordered" {
+    for (a, b, hit) in [(0.0f64, 5.0f64, true), (5.0, 0.0, true), (0.0, 10.0, false), (0.0, 9.5, false), (3.0, 3.0, true)] {
+        let s = page()
+        for (id, x) in [("a", a), ("between", 60.0), ("b", b)] { s.open(Group { role: .Node, class: "n", id: id.clone(), bounds: .Some(Rect { x, y: 0.0, w: 10.0, h: 10.0 }) }); s.close() }
+        assert check(s).len() == if hit { 1 } else { 0 }
+    }
+}
+
+test "a turned text is where it reads" {
+    let s = page()
+    let l = layout("wide text", PLAIN, .None, TableMeasure {})
+    put_up(mut s, l, 50.0, 10.0, .End, .Ink)
+    assert check(s).is_empty()
+    let .Text(t) = s.items[0] else { assert false; return }
+    let b = t.bounds()
+    assert std.f64.abs(b.y - 10.0) < 0.01 && std.f64.abs(b.h - l.width) < 0.01 && std.f64.abs(b.x - 46.0) < 0.01 && std.f64.abs(b.right() - 55.5) < 0.01
+}

@@ -1,0 +1,8 @@
+/// The drawing itself: shapes, measured text, SVG, and a check for what leaves the page. Knows nothing about charts.
+Package {
+    name: "scene"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [Dep { name: "xml", source: .Blood }]
+}
