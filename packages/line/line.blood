@@ -3,9 +3,9 @@ namespace line
 
 /// Half the width of a dot. A value with no neighbour has no line, so it gets a dot.
 priv const DOT: f64 = 3.0
-/// A point of a line. `breaks` when nothing joins it to the one before.
+/// A point of a line. `breaks` when nothing joins it to the one before. A band has a second height, `base`.
 @derive(Copy)
-priv struct Point { category: u64, value: f64, breaks: bool, x: f64 = 0.0, y: f64 = 0.0 }
+priv struct Point { category: u64, value: f64, breaks: bool, x: f64 = 0.0, y: f64 = 0.0, base: f64 = 0.0 }
 
 /// The points of each series in order. A row without a value breaks the line, as a missing row
 /// does not: series are often measured at different times.
@@ -95,17 +95,19 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     let order: Vec<u64> = []
     for i in 0..lines.len() { if !lines[i].is_empty() { order.push(i) } }
     order.sort_by { (a: u64, b: u64) -> Ordering => if joined(lines[a]) != joined(lines[b]) { joined(lines[b]).cmp(joined(lines[a])) } else { a.cmp(b) } }
-    let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
+    let (drawn, parts): (Vec<Vec<Point>>, Vec<Vec<Vec<(f64, f64)>>>) = ([], [])
     p.scene.open(scene.Group { class: "lines" })
     for i in order {
-        drawn.push(parts_of(lines[i]))
-        draw_line(mut p.scene, name_of(t, i), i, drawn[drawn.len() - 1])
+        drawn.push(lines[i].clone())
+        parts.push(parts_of(lines[i]))
+        draw_line(mut p.scene, name_of(t, i), i, parts[parts.len() - 1])
     }
     p.scene.close()
     if kept == 0 { plot.no_data(mut p, m) }
 
     let notes = plot.all_notes(t, p)
     plot.note_lost(mut notes, t.values.len() - kept)
-    note_hidden(mut notes, drawn)
+    note_hidden(mut notes, drawn, false)
+    note_short(mut notes, parts)
     (p.scene, notes)
 }

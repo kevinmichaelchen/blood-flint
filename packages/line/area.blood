@@ -27,11 +27,7 @@ fn Stack.add(mut s: Stack, v: f64, below: bool) -> (f64, f64) {
     (from, from + v)
 }
 
-/// Which side of zero the values of a slab are on, and whether it starts where its series is zero.
-@derive(Copy)
-priv struct Side { sign: i64, fresh: bool }
-
-priv struct Layers { pieces: Vec<Slab> = [], sides: Vec<Side> = [], lone: Vec<Slab> = [], filled: u64 = 0 }
+priv struct Layers { pieces: Vec<Slab> = [], lone: Vec<Slab> = [], filled: u64 = 0 }
 
 /// Cuts the stretch wherever a series crosses zero, as it then changes sides. The stacks of a streamgraph, which is
 /// `centred`, have zero in the middle.
@@ -47,9 +43,7 @@ priv fn stack_stretch(reach: Vec<Reach>, x0: f64, x1: f64, centred: bool, mut ou
         let (left, right) = (Stack {}, Stack {})
         if centred { for r in reach { left.up += r.left; right.up += r.right }; left.up /= -2.0; right.up /= -2.0 }
         for r in reach {
-            let middle = r.left + (r.right - r.left) * (a + b) / 2.0
-            let below = middle < 0.0
-            out.sides.push(Side { sign: if r.left == 0.0 && r.right == 0.0 { 0 } else if below { -1 } else { 1 }, fresh: k == 1 && r.left == 0.0 })
+            let below = r.left + (r.right - r.left) * (a + b) / 2.0 < 0.0
             let (va, vb) = (r.left + (r.right - r.left) * a, r.left + (r.right - r.left) * b)
             let (from0, to0) = left.add(va, below)
             let (from1, to1) = right.add(vb, below)
@@ -115,29 +109,9 @@ priv fn layers(t: data.Table, lines: Vec<Vec<Point>>, centred: bool) -> Layers f
     out
 }
 
-/// Counts the parts of an area that cannot be seen, as the SVG writes them. A part goes from one zero of the series to
-/// the next, and has to be a pixel thick for the width of a pixel. An area that is zero all along is one part.
-@derive(Copy)
-priv struct Parts { count: u64 = 0, thin: u64 = 0, seen: f64 = 0.0, side: i64 = 0 }
-
-priv fn Parts.end(mut s: Parts) {
-    if s.side == 0 { return }
-    s.count += 1
-    if s.seen < LEAST_PART { s.thin += 1 }
-    s.seen = 0.0
-    s.side = 0
-}
-
-/// Takes the next piece, which is `a` px thick on its left and `b` on its right.
-priv fn Parts.add(mut s: Parts, q: Side, width: f64, a: f64, b: f64) {
-    if q.fresh || q.sign != s.side { s.end() }
-    s.side = q.sign
-    if q.sign != 0 { s.seen += thick_part(width, a, b) }
-}
-
 /// One closed shape for each unbroken run of pieces: along the top, and back along the bottom.
-/// Gives how many parts of them cannot be seen.
-priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Slab>, sides: Vec<Side>, lone: Vec<Slab>) -> u64 {
+/// Gives how many cannot be seen, which takes a pixel that is a pixel thick.
+priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Slab>, lone: Vec<Slab>) -> u64 {
     let fill = scene.Paint.Series(series.to_u32())
     let thin: u64 = 0
     p.scene.open(scene.Group { class: "area", id: name.clone() })
@@ -146,7 +120,7 @@ priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Slab>, 
         let segs: Vec<scene.Seg> = []
         let back: Vec<(f64, f64)> = []
         let first = i
-        let parts = Parts {}
+        let seen = 0.0
         while i < pieces.len() && (i == first || pieces[i].left == pieces[i - 1].right) {
             let q = pieces[i]
             let (x0, x1) = (p.x_of(q.left), p.x_of(q.right))
@@ -155,11 +129,10 @@ priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Slab>, 
             if i == first || q.from0 != pieces[i - 1].from1 { back.push((x0, p.y_at(q.from0))) }
             back.push((x1, p.y_at(q.from1)))
             let (a, b) = (std.f64.abs(written(p.y_at(q.from0)) - written(p.y_at(q.to0))), std.f64.abs(written(p.y_at(q.from1)) - written(p.y_at(q.to1))))
-            parts.add(sides[i], written(x1) - written(x0), a, b)
+            seen += thick_part(written(x1) - written(x0), a, b)
             i += 1
         }
-        parts.end()
-        thin += if parts.count == 0 { 1 } else { parts.thin }
+        if seen < LEAST_PART { thin += 1 }
         let k = back.len()
         while k > 0 { k -= 1; segs.push(.Line { x: back[k].0, y: back[k].1 }) }
         segs.push(.Close)
@@ -167,7 +140,7 @@ priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Slab>, 
     }
     for q in lone {
         let (a, b) = (p.y_at(q.from0), p.y_at(q.to0))
-        if std.f64.abs(written(a) - written(b)) < 1.0 { thin += 1 }
+        if written(std.f64.abs(a - b)) < 1.0 { thin += 1 }
         p.scene.shape(scene.Shape { geom: .Box { rect: scene.Rect { x: p.x_of(q.left) - SLIVER, y: std.f64.min(a, b), w: 2.0 * SLIVER, h: std.f64.abs(a - b) }, radius: 0.0 }, fill })
     }
     p.scene.close()
@@ -201,9 +174,9 @@ pub fn draw_area<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
     let lines = points(t, t.categories.placed())
     let all = layers(t, lines, stream)?
     let (low, high) = (0.0f64, 0.0f64)
-    let (pieces, sides, lone): (Vec<Vec<Slab>>, Vec<Vec<Side>>, Vec<Vec<Slab>>) = ([], [], [])
-    for _ in lines { pieces.push([]); sides.push([]); lone.push([]) }
-    for i in 0..all.pieces.len() { let q = all.pieces[i]; pieces[q.series].push(q); sides[q.series].push(all.sides[i]); for v in [q.from0, q.from1, q.to0, q.to1] { low = std.f64.min(low, v); high = std.f64.max(high, v) } }
+    let (pieces, lone): (Vec<Vec<Slab>>, Vec<Vec<Slab>>) = ([], [])
+    for _ in lines { pieces.push([]); lone.push([]) }
+    for q in all.pieces { pieces[q.series].push(q); for v in [q.from0, q.from1, q.to0, q.to1] { low = std.f64.min(low, v); high = std.f64.max(high, v) } }
     for q in all.lone { lone[q.series].push(q); for v in [q.from0, q.to0] { low = std.f64.min(low, v); high = std.f64.max(high, v) } }
     let r = plot.request(c, t, if stream { "streamgraph" } else { "area-chart" }, low, high)
     r.spaced = true
@@ -222,7 +195,7 @@ pub fn draw_area<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
     p.scene.open(scene.Group { class: "areas" })
     for s in 0..lines.len() {
         kept += lines[s].len()
-        if !lines[s].is_empty() { thin += draw_layer(mut p, name_of(t, s), s, pieces[s], sides[s], lone[s]) }
+        if !lines[s].is_empty() { thin += draw_layer(mut p, name_of(t, s), s, pieces[s], lone[s]) }
     }
     p.scene.close()
     if !stream { plot.baseline(mut p) }

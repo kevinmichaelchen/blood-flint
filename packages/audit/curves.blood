@@ -66,7 +66,7 @@ fn check_range(mut a: Auditor, t: data.Table, drawing: scene.Scene, seen: Seen, 
     let runs = runs_of(t, at.len())
     let (next, thin, kept) = (0u64, 0u64, 0u64)
     let lone: Vec<(u64, f64)> = []
-    let inks: Vec<Ink> = []
+    let all: Vec<Vec<Stop>> = []
     for s in 0..runs.len() {
         if runs[s].is_empty() { continue }
         let name = if t.series.is_empty() { "" } else { t.series[s].clone() }
@@ -76,8 +76,7 @@ fn check_range(mut a: Auditor, t: data.Table, drawing: scene.Scene, seen: Seen, 
         if seen.areas[k].parts != seen.edges[k].parts || seen.areas[k].boxes != seen.edges[k].boxes { a.add(.Areas, "the edge of \"$name\" is not around its band"); return }
         if seen.edges[k].paint != seen.areas[k].paint { a.add(.Colour, "the edge of \"$name\" has another colour than its band") }
         let (parts, boxes) = (0u64, 0u64)
-        let (above, below): (Vec<Vec<(f64, f64)>>, Vec<Vec<(f64, f64)>>) = ([], [])
-        let dots: Vec<(f64, f64, f64)> = []
+        let stops: Vec<Stop> = []
         for run in runs[s] {
             kept += run.len()
             let want: Vec<(Option<f64>, f64)> = []
@@ -90,8 +89,7 @@ fn check_range(mut a: Auditor, t: data.Table, drawing: scene.Scene, seen: Seen, 
                 boxes += 1
                 corners = [(b.x + 1.0, b.y), (b.x + 1.0, b.bottom())]
                 lone.push((t.values[run[0]].category, written(b.x)))
-                dots.push((written(b.x), written(b.y), written(b.bottom())))
-                if written(b.bottom()) - written(b.y) < 1.0 { thin += 1 }
+                if written(b.h) < 1.0 { thin += 1 }
             } else {
                 if parts >= seen.areas[k].parts.len() { a.add(.Areas, "a part of the band \"$name\" is missing"); return }
                 corners = seen.areas[k].parts[parts].clone()
@@ -99,33 +97,17 @@ fn check_range(mut a: Auditor, t: data.Table, drawing: scene.Scene, seen: Seen, 
             }
             if !same_corners(corners, want) { a.add(.Areas, "the band \"$name\" has other corners than its values"); return }
             for (x, y) in corners { if !plot.grow(SLACK).contains(x, y) { a.add(.Areas, "the band \"$name\" leaves the plot"); return } }
-            if run.len() == 1 { continue }
-            let n = run.len()
-            let top: Vec<(f64, f64)> = [corners[2 * n - 1]]
-            let bottom: Vec<(f64, f64)> = []
-            let seen_px = 0.0
-            for j in 0..n {
-                top.push(corners[j])
-                bottom.push(corners[2 * n - 1 - j])
-                if j > 0 {
-                    let (here, next) = (written(corners[2 * n - j].1) - written(corners[j - 1].1), written(corners[2 * n - 1 - j].1) - written(corners[j].1))
-                    seen_px += solid_px(written(corners[j].0) - written(corners[j - 1].0), here, next)
-                }
-            }
-            top.push(corners[n])
-            if is_unseen(seen_px) { thin += 1 }
-            above.push(move top)
-            below.push(move bottom)
+            if run.len() > 1 { if sides(corners) is .Some(shape) { if is_unseen(seen_px(shape)) { thin += 1 } } else { a.add(.Areas, "the band \"$name\" turns back"); return } }
+            let own: Vec<Stop> = []
+            for j in 0..run.len() { own.push(Stop { place: t.values[run[j]].category, x: corners[j].0, top: corners[j].1, bottom: corners[corners.len() - 1 - j].1 }) }
+            linked(mut own)
+            for q in own { stops.push(q) }
         }
         if parts != seen.areas[k].parts.len() || boxes != seen.areas[k].boxes.len() { a.add(.Areas, "the band \"$name\" has more parts than its values"); return }
-        let ink = Ink { solid: joined(mut dots) }
-        ink.take(above)
-        ink.take(below)
-        inks.push(move ink)
+        all.push(move stops)
     }
     if next != seen.areas.len() || next != seen.edges.len() { a.add(.Areas, "$next series but ${seen.areas.len()} bands"); return }
-    let covered = count_hidden(inks)
-    check_count(mut a, .Areas, covered, " band lies under another all the way, and cannot be seen.", " bands lie under another all the way, and cannot be seen.", notes)
+    check_count(mut a, .Areas, count_hidden(all, false), " band lies under another all the way, and cannot be seen.", " bands lie under another all the way, and cannot be seen.", notes)
     check_thin(mut a, thin, lone, notes)
     check_lost(mut a, .Areas, t.values.len() - kept, notes)
 }
@@ -136,25 +118,33 @@ fn check_ecdf(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec<
     let plot = plot_area(seen)
     keep_out(mut a, seen, plot)
     let want: Vec<Vec<(Option<f64>, f64)>> = []
-    for _ in 0..std.num.max(t.series.len(), 1) { want.push([]) }
+    let steps: Vec<Vec<u64>> = []
+    for _ in 0..std.num.max(t.series.len(), 1) { want.push([]); steps.push([]) }
     for v in t.values {
         let w = v.series
+        steps[w].push(v.category)
         let before = if want[w].is_empty() { axis.zero } else { want[w][want[w].len() - 1].1 }
         if want[w].is_empty() { want[w].push((.Some(plot.x), before)) }
         want[w].push((at[v.category], before))
         want[w].push((at[v.category], axis.y_of(v.value)))
     }
     let next: u64 = 0
+    let all: Vec<Vec<Stop>> = []
     for s in 0..want.len() {
         if want[s].is_empty() { continue }
         want[s].push((.Some(plot.right()), axis.y_of(1.0)))
         let name = if t.series.is_empty() { "" } else { t.series[s].clone() }
         if next >= seen.lines.len() || seen.lines[next].name != name { a.add(.Lines, "the series \"$name\" has no line in its place"); return }
-        compare_line(mut a, name, [want[s].clone()], seen.lines[next])
+        if !compare_line(mut a, name, [want[s].clone()], seen.lines[next]) { return }
+        // A step ends at every second corner after the first two.
+        let stops: Vec<Stop> = []
+        for k in 0..steps[s].len() { let (x, y) = seen.lines[next].parts[0][2 * k + 2]; stops.push(Stop { place: steps[s][k], x, top: y, bottom: y }) }
+        linked(mut stops)
+        all.push(move stops)
         next += 1
     }
     if next != seen.lines.len() { a.add(.Lines, "$next series but ${seen.lines.len()} lines") }
-    check_hidden(mut a, seen.lines, notes)
+    check_hidden(mut a, all, true, notes)
 }
 
 /// Whether `text` is `v` with four digits.
@@ -173,7 +163,7 @@ priv fn check_method(mut a: Auditor, widths: Vec<f64>, kinds: Vec<Alike>, notes:
     for w in widths { low = std.f64.min(low, w); high = std.f64.max(high, w) }
     let (same, near) = (kinds.contains(.Same), kinds.contains(.Near))
     let how = if same && near { "the same or nearly the same" } else if near { "nearly the same" } else { "the same" }
-    let end = " by Silverman's rule${if same || near { ", or from a tenth of the value where all are $how" } else { "" }}${if kinds.contains(.Zeros) { ", or from a spread of 1 where all are zero" } else { "" }}. Each has an area of 1."
+    let end = " by Silverman's rule${if same || near { ", or from a tenth of the largest value, without its sign, where all are $how" } else { "" }}${if kinds.contains(.Zeros) { ", or from a spread of 1 where all are zero" } else { "" }}. Each has an area of 1."
     let n = found[0]
     let (one, several) = ("Densities are Gaussian estimates with a bandwidth of ", "Densities are Gaussian estimates with bandwidths from ")
     let right = if !n.ends_with(end) { false }
@@ -250,7 +240,10 @@ fn check_density(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis:
     }
     check_method(mut a, widths, kinds, notes)
     check_count(mut a, .Areas, odd, " curve is too narrow or too flat to be seen at its true size.", " curves are too narrow or too flat to be seen at their true size.", notes)
-    check_hidden(mut a, seen.lines, notes)
+    // These have places of their own, so corners are told apart by their number and where they are.
+    let all: Vec<Vec<Stop>> = []
+    for l in seen.lines { let corners: Vec<u64> = []; for i in 0..l.parts[0].len() { corners.push(i) }; all.push(stops_of([move corners], l)) }
+    check_hidden(mut a, all, true, notes)
 }
 
 /// Checks the notes on the rows of a curve chart, word for word. Only those speak of rows or ranks.
