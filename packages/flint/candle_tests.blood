@@ -1,0 +1,267 @@
+/// Candlestick charts.
+namespace flint
+
+/// One row: its place, then open, high, low and close.
+priv struct Day { x: spec.Cell, four: [spec.Cell; 4] }
+
+priv fn price(v: f64) -> spec.Cell { if v == 99.0 { .Missing } else { .Number(v) } }
+
+priv fn day(x: str, open: f64, high: f64, low: f64, close: f64) -> Day { Day { x: words(x), four: [price(open), price(high), price(low), price(close)] } }
+
+priv fn candle_chart(rows: Vec<Day>, kind: spec.Kind, width: f64 = 320.0) -> spec.Chart {
+    let x = spec.Encoding { field: "x", title: "Day", kind: .Some(kind) }
+    let prices: Vec<spec.Encoding> = []
+    for name in ["Open", "High", "Low", "Close"] { prices.push(spec.Encoding { field: name.lower(), title: name.clone(), kind: .Some(.Measure) }) }
+    for r in rows { x.cells.push(r.x.clone()); for k in 0..4 { prices[k].cells.push(r.four[k].clone()) } }
+    spec.Chart { form: .Candlestick, x, y: spec.Encoding { title: "Low to High", kind: .Some(.Measure) }, prices, rows: rows.len(), width, height: 320.0, max_width: .Some(width) }
+}
+
+/// Rows such as "2026-01-02:1:4:0:3", with null for what is missing.
+priv fn candle_text(rows: str, more: str = "") -> str {
+    let out: Vec<str> = []
+    for part in rows.split(" ") {
+        let f: Vec<str> = []
+        for p in part.split(":") { f.push(p.clone()) }
+        let x = if f[0] == "null" { "null" } else { "\"${f[0]}\"" }
+        out.push("{\"d\":$x,\"o\":${f[1]},\"h\":${f[2]},\"l\":${f[3]},\"c\":${f[4]}}")
+    }
+    "{\"data\":{\"values\":[${std.text.join(out, ",")}]},\"chart_spec\":{\"chartType\":\"Candlestick Chart\",\"encodings\":{\"x\":\"d\",\"open\":\"o\",\"high\":\"h\",\"low\":\"l\",\"close\":\"c\"}$more}}"
+}
+
+/// Each candle as a word, and the place of its wick and its body.
+priv fn candles_of(d: Drawing) -> Vec<(str, scene.Rect)> {
+    let out: Vec<(str, scene.Rect)> = []
+    let inside = false
+    for item in d.scene.items {
+        if item is .Open(g) { inside = g.class == "candle" }
+        if item is .Close { inside = false }
+        if inside && item is .Shape(s) && s.geom is .Box { rect, .. } { out.push((if s.stroke != .None { "hollow" } else if s.fill == .Series(2) { "line" } else { "filled" }, if s.stroke != .None { rect.grow(0.5) } else { rect })) }
+    }
+    out
+}
+
+test "candles: every pair of rows with prices from 5 values, or none" {
+    let t = tally()
+    let at: [f64; 5] = [-2.0, 0.0, 0.005, 3.0, 99.0]
+    for a in 0u64..625 { for b in 0u64..=25 {
+        // All of the first row, with a sample of the second. The last stands for no second row.
+        let (j, k) = (a, (a * 7 + b * 29) % 625)
+        let rows: Vec<Day> = [day("2026-01-02", at[j % 5], at[j / 5 % 5], at[j / 25 % 5], at[j / 125])]
+        if b < 25 { rows.push(day("2026-01-05", at[k % 5], at[k / 5 % 5], at[k / 25 % 5], at[k / 125])) }
+        t.try_chart(candle_chart(rows, if b % 2 == 0 { .Date } else { .Name }, if b % 3 == 0 { 160.0 } else { 400.0 }))?
+    } }
+    assert t.broken(16_000) == ""
+}
+
+test "candles: every order of 4 honest prices for 4 rows, and every set of places" {
+    let t = tally()
+    // Rose, fell, the same, and all four the same.
+    let kinds: [[f64; 4]; 5] = [[1.0, 5.0, 0.0, 4.0], [4.0, 5.0, 0.0, 1.0], [2.0, 5.0, 0.0, 2.0], [2.0, 2.0, 2.0, 2.0], [0.0, 5.0, 0.0, 5.0]]
+    let days = ["2026-01-02", "2026-01-03", "-", "2026-02-27", "2026-01-03T00:10"]
+    for code in 0u64..625 { for first in 0u64..5 { for dated in [true, false] {
+        let (rows, rest): (Vec<Day>, u64) = ([], code)
+        for i in 0u64..4 { let p = kinds[rest % 5]; rest /= 5; rows.push(day(days[(first + i * 2) % 5], p[0], p[1], p[2], p[3])) }
+        t.try_chart(candle_chart(rows, if dated { .Date } else { .Name }))?
+    } } }
+    assert t.broken(6_200) == ""
+}
+
+test "candles: every choice of up to 3 names, at 4 widths" {
+    let t = tally()
+    for width in [160.0f64, 240.0, 400.0, 800.0] { for set in picks(NAMES.len(), 3) {
+        let rows: Vec<Day> = []
+        for i in set { rows.push(day(NAMES[i], 1.0, 4.0 + i.to_f64(), 0.5, 3.0)) }
+        t.try_chart(candle_chart(rows, .Name, width))?
+    } }
+    assert t.broken(3_200) == ""
+}
+
+priv fn trading(n: u64, size: f64, width: f64, step: u64 = 1) -> spec.Chart {
+    let rows: Vec<Day> = []
+    for i in 0..n {
+        let at = i * step
+        let (o, c) = ((i * 7 % 11).to_f64() + 10.0, (i * 5 % 13).to_f64() + 9.0)
+        // Two days off after each five.
+        let d = at + at / 5 * 2
+        rows.push(day("20${10 + d / 336}-${two(d / 28 % 12 + 1)}-${two(d % 28 + 1)}", o * size, (std.f64.max(o, c) + 1.5) * size, (std.f64.min(o, c) - (i % 3).to_f64()) * size, c * size))
+    }
+    candle_chart(rows, .Date, width)
+}
+
+test "candles: every width, every height limit, and every number of candles to 300" {
+    let t = tally()
+    for w in 160u64..800 { t.try_chart(trading(21, 1000.0, w.to_f64()))? }
+    for h in 160u64..500 { let c = trading(9, 1.0, 400.0); c.title = "How the price went, in the first few weeks of the year"; c.max_height = .Some(h.to_f64()); t.try_chart(c)? }
+    for n in 0u64..=300 { let c = trading(n, 1.0, 300.0); t.try_chart(c)?; c.max_width = .None; t.try_chart(c)?; t.try_chart(trading(n, 1.0, 160.0, 3))? }
+    for n in 1u64..=100 { let c = trading(n, 1.0, 200.0); c.x.kind = .Some(.Name); t.try_chart(c)? }
+    assert t.broken(1_900) == ""
+}
+
+test "candles: numbers of any size a spec can hold" {
+    let t = tally()
+    for e in -198i64..198 { for n in [1.0f64, 3.7] { t.try_chart(trading(6, std.num.parse_f64("${n}e$e") ?? 0.0, 320.0))? } }
+    // So close together that the axis can hardly tell them apart, or not at all.
+    for near in [1.0e-3f64, 1.0e-6, 1.0e-8, 1.0e-9, 1.0e-10, 1.0e-14] { for base in [1.0f64, -1.0, 5.0e9, -3.0e-7] {
+        t.try_chart(candle_chart([day("a", base, base + std.f64.abs(base) * near, base, base + std.f64.abs(base) * near), day("b", base, base, base, base)], .Name))?
+        t.try_chart(candle_chart([day("a", base, base + std.f64.abs(base) * near, base, base)], .Name))?
+    } }
+    for (a, b) in [(1.0e200f64, -1.0e200f64), (1.0e-200, 0.0), (0.0, -1.0e-200), (1.0e200, 1.0e-200)] { t.try_chart(candle_chart([day("a", b, a, b, a), day("b", a, a, b, b), day("c", b, b, b, b)], .Name))? }
+    assert t.broken(840) == ""
+}
+
+test "candles: bodies, wicks and the legend are where a hand puts them" {
+    let d = drawn(candle_text("2026-01-02:1:4:0:3 2026-01-05:3:4:0:1 2026-01-06:2:4:0:2"))?
+    assert faults_of(d)? == "" && d.notes.is_empty()
+    let grid = audit.read(d.scene).grid
+    assert texts(d, "y-label") == ["0", "1", "2", "3", "4"] && texts(d, "y-title") == ["l to h"]
+    assert texts(d, "legend-label") == ["c above o", "c below o", "c equals o"]
+    let all = candles_of(d)
+    assert all.len() == 3 && all[0].0 == "hollow" && all[1].0 == "filled" && all[2].0 == "line"
+    for k in 0..2 { assert std.f64.abs(all[k].1.y - grid[3].0) < 0.01 && std.f64.abs(all[k].1.bottom() - grid[1].0) < 0.01 }
+    assert std.f64.abs(all[2].1.y + 0.5 - grid[2].0) < 0.01 && all[2].1.h == 1.0
+    // Three days to the second and one more to the third.
+    let x: Vec<f64> = []
+    for (_, r) in all { x.push(r.x + r.w / 2.0) }
+    assert std.f64.abs((x[1] - x[0]) - 3.0 * (x[2] - x[1])) < 0.01
+    // The axis starts near the prices.
+    assert texts(drawn(candle_text("a:101:104:100:103 b:101:103:100:102"))?, "y-label")[0] == "100"
+}
+
+test "candles: rows that cannot be drawn are left out, and counted" {
+    for (rows, want) in [
+        ("a:1:4:0:3 b:1:4:2:3", "1 row has a low above or a high below another of its prices, so it is left out."),
+        ("a:1:4:0:3 b:1:2:0:3 c:1:0:4:2", "2 rows have a low above or a high below another of their prices, so they are left out."),
+        ("a:1:4:0:3 b:null:4:0:3", "1 row is without an open, a high, a low or a close, so it is left out."),
+        ("a:1:4:0:3 b:1:null:0:3 c:1:4:null:3 d:1:4:0:null", "3 rows are without an open, a high, a low or a close, so they are left out."),
+        ("a:1:4:0:3 null:1:4:0:3", "1 row has no place on x, so it is left out."),
+        // The row that can be drawn has its place to itself.
+        ("a:1:4:0:3 a:1:null:0:3 a:1:0:4:3", "1 row is without an open, a high, a low or a close, so it is left out. 1 row has a low above or a high below another of its prices, so it is left out."),
+        ("null:null:4:0:3 2026-01-02:1:4:0:3", "1 row has no place on x, so it is left out."),
+    ] {
+        let d = drawn(candle_text(rows))?
+        assert "$rows ${faults_of(d)?}" == "$rows "
+        assert std.text.join(d.notes, " ") == want
+        assert candles_of(d).len() == 1
+        assert audit.check(d.chart, d.scene, [])?.len() > 0
+    }
+    // With nothing left, the chart says so.
+    for rows in ["a:1:0:4:3", "null:1:4:0:3", "a:null:null:null:null"] { let d = drawn(candle_text(rows))?; assert texts(d, "empty") == ["No data"] && faults_of(d)? == "" && d.notes.len() == 1 }
+}
+
+test "candles: what cannot be shown is refused by name" {
+    let good = candle_text("a:1:4:0:3 b:3:4:0:1")
+    for (from, to, want) in [
+        ("\"b\"", "\"a\"", "Rows 1 and 2 have the same d. A Candlestick Chart has one row for each place on x."),
+        ("\"open\":\"o\",", "", "A Candlestick Chart needs the channel open."),
+        ("\"close\":\"c\"", "\"close\":\"c\",\"color\":\"d\"", "Not supported: chart_spec.encodings.color"),
+        ("\"close\":\"c\"", "\"close\":\"c\",\"row\":\"d\"", "Not supported: chart_spec.encodings.row"),
+        ("\"close\":\"c\"", "\"close\":\"c\",\"y\":\"c\"", "Not supported: chart_spec.encodings.y"),
+        ("\"close\":\"c\"", "\"close\":{\"field\":\"c\",\"aggregate\":\"mean\"}", "Not supported: chart_spec.encodings.close.aggregate"),
+        ("\"low\":\"l\"", "\"low\":{\"field\":\"l\",\"type\":\"nominal\"}", "Not supported: a category or date on low (chart_spec.encodings.low must be a measure)"),
+        ("\"x\":\"d\"", "\"x\":{\"field\":\"d\",\"aggregate\":\"count\"}", "Not supported: chart_spec.encodings.x.aggregate"),
+        ("\"d\":\"b\",\"o\":3", "\"d\":\"b\",\"o\":\"3\"", "Row 2: o is not a number."),
+        ("\"low\":\"l\"", "\"low\":\"z\"", "No row has the field \"z\", named by chart_spec.encodings.low."),
+        ("}}}", "},\"chartProperties\":{\"wick\":1}}}", "Not supported: chart_spec.chartProperties.wick"),
+    ] {
+        assert good.contains(from)
+        let _ = drawn(good.replace(from, to)) catch { e => { assert e.message() == want; continue } }
+        assert "$to was drawn" == ""
+    }
+    assert refused(candle_chart([Day { x: .Number(1.0), four: [price(1.0), price(1.0), price(1.0), price(1.0)] }], .Measure)) == "x holds numbers. Give it a semantic type such as Year or Category to use it as a category."
+    // The number is that of the row in the spec, whatever was left out before it.
+    assert refused(candle_chart([day("-", 1.0, 1.0, 1.0, 1.0), day("soon", 1.0, 1.0, 1.0, 1.0)], .Date)).starts_with("Row 2: x \"soon\" is not a date")
+    let many: Vec<Day> = []
+    for i in 0u64..5_001 { many.push(day("n$i", 1.0, 1.0, 1.0, 1.0)) }
+    assert refused(candle_chart(many, .Name)).starts_with("Too many")
+}
+
+test "candles: every kind of broken drawing is caught" {
+    let d = drawn(candle_text("2026-01-02:1:4:0:3 2026-01-05:3:4:0:1 2026-01-06:2:4:0:2 2026-01-09:1:9:0:8", ",\"title\":\"Prices\""))?
+    let by = audit.Promise.Candles
+    assert survivors(d, [
+        ("candle", 0, .Shift(0.0, 1.0), by), ("candle", 0, .Shift(0.5, 0.0), by), ("candle", 1, .Drop, by), ("candle", 1, .Paint(0), .Colour), ("candle", 0, .Paint(1), by), ("candle", 2, .Paint(1), .Colour),
+        ("candle", 0, .Hide, by), ("candle", 1, .Bare, .Colour), ("candle", 3, .Taller(3.0), by), ("candle", 2, .Taller(2.0), by), ("candle", 1, .Wider(4.0), by), ("candle", 1, .Stroke(4.0), by), ("candle", 0, .Shift(0.0, 300.0), by),
+        ("legend", 0, .Bare, .Paint), ("legend", 0, .Paint(3), .Paint), ("legend-label", 0, .Say("c below o"), .Names), ("legend-label", 1, .Drop, .Names), ("legend-label", 0, .Shift(40.0, 0.0), .Colour), ("legend-label", 2, .Say("c below o"), .Distinct),
+        ("y-label", 0, .Shift(0.0, 3.0), .Axis), ("y-label", 1, .Say("77"), .Axis), ("x-tick", 0, .Shift(30.0, 0.0), .Names), ("x-label", 1, .Drop, .Names), ("x-label", 1, .Say("Jan 7"), .Names),
+        ("title", 0, .Say("Price"), .Names), ("x-title", 0, .Drop, .Names), ("y-title", 0, .Say("o to c"), .Names), ("y-title", 0, .Shift(60.0, 60.0), .Clear), ("title", 0, .Small, .Readable), ("grid", 0, .Bare, .Paint),
+    ])? == ""
+    // Twice the same candle, and one that lies under its wick.
+    for extra in [scene.Shape { geom: .Box { rect: scene.Rect { x: 100.0, y: 60.0, w: 9.0, h: 20.0 }, radius: 0.0 }, fill: .Series(1) }, scene.Shape { geom: .Path { segs: [.Move { x: 100.0, y: 60.0 }, .Line { x: 100.0, y: 90.0 }] }, stroke: .Series(1) }] {
+        assert caught(d, with_shape(d, extra, "candle"), d.notes, by)? && caught(d, with_shape(d, extra, "other"), d.notes, .Paint)?
+    }
+}
+
+test "candles: a drawing of other rows is caught" {
+    let rows: Vec<Day> = [day("2026-01-02", 1.0, 4.0, 0.0, 3.0), day("2026-01-05", 3.0, 4.0, 0.0, 1.0), day("2026-01-06", 2.0, 4.0, 0.0, 2.0), day("2026-01-09", 1.0, 1.0, 1.0, 1.0)]
+    let c = candle_chart(rows, .Date, 400.0)
+    let d = drawn_from(c)?
+    assert faults_of(d)? == ""
+    for i in 0..rows.len() { for k in 0u64..6 {
+        let other = c.clone()
+        if k < 4 { other.prices[k].cells[i] = match k { 1 => .Number(4.5), 2 => .Number(-0.5), _ => .Number(3.5) } }
+        if k == 3 { other.prices[1].cells[i] = .Number(4.0) }
+        if k == 4 { other.prices[0].cells[i] = .Missing }
+        if k == 5 { other.x.cells[i] = .Text("2026-01-0${[3u64, 4, 7, 8][i]}") }
+        let e = drawn_from(other)?
+        assert if audit.check(c, e.scene, d.notes)?.is_empty() { "row $i changed in way $k is not caught" } else { "" } == ""
+    } }
+}
+
+test "candles: notes on size and closeness are needed, and only when true" {
+    let d = drawn(candle_text("2026-01-02:1:4000:0:3 2026-01-05:3:4000:0:1 2026-01-06T00:00:2:4000:0:2".replace("T00:00", "")))?
+    assert faults_of(d)? == "" && d.notes == ["2 of the candles are too small to be hollow or filled, so only the colour shows which way they went."]
+    for (_, r) in candles_of(d) { assert r.h == 1.0 }
+    let near = drawn(candle_text("2026-01-02:1:4:0:3 2026-01-03:3:4:0:1 2036-01-06:2:4:0:2"))?
+    assert faults_of(near)? == "" && near.notes[near.notes.len() - 1] == "2 of the candles are less than a pixel from another, and can hide it."
+    for e in [d, near] { for i in 0..e.notes.len() {
+        let (less, wrong): (Vec<str>, Vec<str>) = ([], [])
+        for k in 0..e.notes.len() { if k != i { less.push(e.notes[k].clone()) }; wrong.push(if k == i { "1${e.notes[k]}" } else { e.notes[k].clone() }) }
+        assert caught(e, e.scene, less, .Candles)? && caught(e, e.scene, wrong, .Candles)?
+    } }
+    let good = drawn(candle_text("a:1:4:0:3"))?
+    for n in ["1 row has no place on x, so it is left out.", "1 of the candles is too small to be hollow or filled, so only the colour shows which way it went.", "2 of the candles are less than a pixel from another, and can hide it."] { assert caught(good, good.scene, [n.clone()], .Candles)? }
+    // The name of a field is no note.
+    let sly = drawn(candle_text("a:1:4:0:3").replace("\"d\"", "\"1 row has no place on x, so it is left out.\""))?
+    assert faults_of(sly)? == "" && sly.notes.is_empty()
+}
+
+test "any candlestick chart passes the checks" (seed: u64, mut random: std.Tape) {
+    for _ in 0..20 {
+        let size = std.f64.pow(10.0, random.pick(24).to_f64() - 12.0)
+        let (steps, count, dated, close) = ([3u64, 12, 2000][random.pick(3)], [3u64, 40, 400][random.pick(3)], random.pick(3) > 0, random.pick(2) == 0)
+        let rows: Vec<str> = []
+        let at: u64 = 0
+        for i in 0..random.pick(count) {
+            at += 1 + if close { 0 } else { random.pick(20) * random.pick(20) }
+            let x = if random.pick(20) == 0 { "null" } else if dated { "\"${2000 + at / 336}-${two(at / 28 % 12 + 1)}-${two(at % 28 + 1)}\"" } else { std.json.encode("${random_label(mut random)} $i") }
+            let four: Vec<f64> = []
+            for _ in 0..4 { four.push(random.pick(steps).to_f64() - steps.to_f64() / 2.0) }
+            // Most rows are honest.
+            if random.pick(8) > 0 { for k in 0..4 { four[1] = std.f64.max(four[1], four[k]); four[2] = std.f64.min(four[2], four[k]) } }
+            let cells: Vec<str> = []
+            for k in 0..4 { cells.push("\"${["o", "h", "l", "c"][k]}\":${if random.pick(40) == 0 { "null" } else { digits(four[k] * size) }}") }
+            rows.push("{\"d\":$x,${std.text.join(cells, ",")}}")
+        }
+        rows.push("{\"d\":null,\"o\":1,\"h\":1,\"l\":1,\"c\":1}")
+        let text = candle_text("a:1:1:1:1").replace("{\"d\":\"a\",\"o\":1,\"h\":1,\"l\":1,\"c\":1}", std.text.join(rows, ","))
+        let w = 160.0 + random.pick(700).to_f64()
+        let d = drawn(text, .Some(w)) catch { e => { assert "$seed refused: ${e.message()} $text" == ""; continue } }
+        let faults = check(d)?
+        assert if faults.is_empty() { "" } else { "${faults[0]} | --width $w | $text" } == ""
+        assert d.scene.width <= w
+    }
+}
+
+test "candles: a damaged spec never traps" {
+    let good = candle_text("2026-01-02:1:4:0:3 2026-01-05:3:4:0:1 null:2:4:0:2", ",\"title\":\"é\"")
+    let drew: u64 = 0
+    for i in 0..good.len() {
+        if !good.is_char_boundary(i) || !good.is_char_boundary(i + 1) { continue }
+        for bad in ["${good[0..i]}${good[i + 1..good.len()]}", "${good[0..i]}9${good[i + 1..good.len()]}", "${good[0..i]}é${good[i..good.len()]}"] {
+            let d = drawn(bad) catch { spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } | spec.Error.Limit { .. } => continue }
+            assert "$bad ${faults_of(d)?}" == "$bad "
+            drew += 1
+        }
+    }
+    assert drew > 50
+}

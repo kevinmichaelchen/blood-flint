@@ -1,0 +1,223 @@
+/// Checks for candlestick charts. Everything comes from the cells of the spec, and nothing from the code that groups rows.
+namespace audit
+
+/// What a row says, at the place it has along x.
+@derive(Copy)
+priv struct Prices { place: u64, open: f64, high: f64, low: f64, close: f64 }
+
+/// A candle as drawn.
+priv struct Candle { wicks: Vec<((f64, f64), (f64, f64))> = [], bodies: Vec<scene.Rect> = [], hollow: bool = false, paint: scene.Paint = .None, fault: str = "" }
+
+/// The drawing without the shapes right inside groups of these classes, whose own checks see to them.
+fn without_shapes(s: scene.Scene, classes: [str]) -> scene.Scene {
+    let out = scene.Scene { kind: s.kind.clone(), width: s.width, height: s.height }
+    let open: Vec<str> = []
+    for item in s.items {
+        if item is .Open(g) { open.push(g.class.clone()) }
+        if item is .Close { let _ = open.pop() ?? "" }
+        if item is .Shape(_) && !open.is_empty() && for c in classes { if open[open.len() - 1] == c { break true } } else { false } { continue }
+        out.items.push(item.clone())
+    }
+    out
+}
+
+/// The cells of the rows with these numbers.
+fn cells_at(e: spec.Encoding, rows: Vec<u64>) -> spec.Encoding {
+    let out = spec.Encoding { field: e.field.clone(), title: e.title.clone(), kind: e.kind, aggregate: e.aggregate, title_given: e.title_given }
+    for i in rows { if i < e.cells.len() { out.cells.push(e.cells[i].clone()) } }
+    out
+}
+
+/// The numbers of the rows that have a place on x.
+fn rows_on_x(c: spec.Chart) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..c.x.cells.len() { if c.x.cells[i] != .Missing { out.push(i) } }
+    out
+}
+
+/// Checks that the notes are these, and that no other speaks of rows.
+fn check_row_notes(mut a: Auditor, by: Promise, want: Vec<str>, all: Vec<str>) {
+    let (found, short): (Vec<str>, Vec<str>) = ([], without_fields(all))
+    for i in 0..all.len() { if short[i].contains(" row") { found.push(all[i].clone()) } }
+    if found != want { a.add(by, "the notes on the rows are \"${std.text.join(found, " ")}\", not \"${std.text.join(want, " ")}\"") }
+}
+
+priv fn read_candles(s: scene.Scene) -> Vec<Candle> {
+    let out: Vec<Candle> = []
+    let open: Vec<str> = []
+    for item in s.items {
+        match item {
+            .Open(g) => { open.push(g.class.clone()); if g.class == "candle" { out.push(Candle {}) } }
+            .Close => { let _ = open.pop() ?? "" }
+            .Text(_) => {}
+            .Shape(shape) => {
+                if open.is_empty() || open[open.len() - 1] != "candle" { continue }
+                let n = out.len() - 1
+                let paint = if shape.stroke == .None { shape.fill } else { shape.stroke }
+                if out[n].paint != .None && out[n].paint != paint { out[n].fault = "has two colours" }
+                out[n].paint = paint
+                match shape.geom {
+                    .Box { rect, radius } => {
+                        // The edge is as wide on both sides of its box.
+                        out[n].hollow = shape.stroke != .None
+                        out[n].bodies.push(if out[n].hollow { rect.grow(shape.width / 2.0) } else { rect })
+                        if radius != 0.0 || shape.width != 1.0 || (out[n].hollow && shape.fill != .Background) { out[n].fault = "has a body that is neither hollow nor filled" }
+                    }
+                    .Path { segs } => {
+                        if segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } && shape.fill == .None && shape.width == 1.0 && out[n].bodies.is_empty() { out[n].wicks.push(((x0, y0), (x1, y1))) }
+                        else { out[n].fault = "has a wick that is not a thin line under its body" }
+                    }
+                    .Ellipse { .. } => out[n].fault = "has a dot",
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The rows that can be drawn, in the order of the axis, with its places and the notes on all others.
+priv fn prices_of(mut a: Auditor, c: spec.Chart) -> (Vec<Prices>, data.Labels, Vec<str>) {
+    let rows = rows_on_x(c)
+    let (at, places) = by_place(cells_at(c.x, rows))
+    let out: Vec<Prices> = []
+    let (bare, odd): (u64, u64) = (0, 0)
+    for k in 0..rows.len() {
+        let four: Vec<f64> = []
+        for e in c.prices { if e.cells[rows[k]] is .Number(n) { four.push(n) } }
+        if four.len() < 4 { bare += 1; continue }
+        let p = Prices { place: at[k], open: four[0], high: four[1], low: four[2], close: four[3] }
+        let right = for v in four { if v < p.low || v > p.high { break false } } else { true }
+        if right { out.push(p) } else { odd += 1 }
+    }
+    out.sort_by { (p: Prices, q: Prices) -> Ordering => p.place.cmp(q.place) }
+    for i in 1..std.num.max(out.len(), 1) { if out[i].place == out[i - 1].place { a.add(.Candles, "place ${out[i].place} has two rows, and no right candle") } }
+    let notes: Vec<str> = []
+    let lost = c.rows - rows.len()
+    for (n, one, many) in [(lost, "has no place on x", "have no place on x"), (bare, "is without an open, a high, a low or a close", "are without an open, a high, a low or a close"), (odd, "has a low above or a high below another of its prices", "have a low above or a high below another of their prices")] {
+        if n == 1 { notes.push("1 row $one, so it is left out.") }
+        if n > 1 { notes.push("$n rows $many, so they are left out.") }
+    }
+    (out, places, notes)
+}
+
+/// Checks that the squares of the legend are hollow, filled and a line, and gives them back as whole squares.
+priv fn read_squares(mut a: Auditor, s: scene.Scene) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let open: Vec<str> = []
+    for item in s.items {
+        if item is .Open(g) { open.push(g.class.clone()) }
+        if item is .Close { let _ = open.pop() ?? "" }
+        let .Shape(shape) = item else { continue }
+        if open.is_empty() || open[open.len() - 1] != "legend" { continue }
+        let .Box { rect, .. } = shape.geom else { a.add(.Paint, "a mark of the legend is not a box"); return out }
+        let k = out.len()
+        let (paint, edge) = if k == 0 { (shape.stroke, shape.fill == .Background && shape.width == 1.0) } else { (shape.fill, shape.stroke == .None) }
+        if !is_series(paint) || !edge { a.add(.Paint, "mark $k of the legend is not painted as its candles are") }
+        if k == 2 && (rect.h != 1.0 || rect.w < 8.0) { a.add(.Candles, "the legend shows no line for a close that equals the open") }
+        out.push(Mark { at: if k == 0 { rect.grow(0.5) } else if k == 2 { scene.Rect { x: rect.x, y: rect.y + rect.h / 2.0 - rect.w / 2.0, w: rect.w, h: rect.w } } else { rect }, paint })
+    }
+    out
+}
+
+priv fn word_for(title: str, other: str) -> str { if title.trim().is_empty() { other.clone() } else { title.clone() } }
+
+fn check_candles(mut a: Auditor, c: spec.Chart, s: scene.Scene, all: Vec<str>) {
+    let (seen, notes) = (read(s), without_fields(all))
+    check_size(mut a, c, s, seen, notes)
+    check_paint(mut a, without_shapes(s, ["candle", "legend"]))
+    let (want, places_on_x, due) = prices_of(mut a, c)
+    check_row_notes(mut a, .Candles, due, all)
+    let (open, close) = (word_for(c.prices[0].title, "open"), word_for(c.prices[3].title, "close"))
+    let series: Vec<str> = ["$close above $open", "$close below $open"]
+    for p in want { if p.open == p.close { series.push("$close equals $open"); break } }
+    // The range from low to high stands for each candle where only the reach of the data counts.
+    let t = data.Table { categories: places_on_x, series, values: [], gaps: [], notes: [] }
+    let reach: Vec<Ends> = []
+    for p in want {
+        t.values.push(data.Value { category: p.place, series: 0, value: p.high })
+        t.starts.push(p.low)
+        reach.push(Ends { from: p.low, to: p.high, part: false })
+    }
+    seen.swatches = read_squares(mut a, s)
+    check_keys(mut a, t, seen, notes)
+    let (low, high) = (c.prices[2].title.trim(), c.prices[1].title.trim())
+    let up = if low == high || low.is_empty() { high.clone() } else if high.is_empty() { low.clone() } else { "$low to $high" }
+    for (class, name) in [("title", c.title.clone()), ("x-title", c.x.title.clone()), ("y-title", up), ("legend-title", "")] { check_title(mut a, seen, class, name, notes) }
+    if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() { a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels"); return }
+    // As in a scatter plot, only places matter, and zero need not be there.
+    let .Some(axis) = check_axis(mut a, .Scatter, reach, seen) else { return }
+    check_zero(mut a, seen, axis)
+    if t.categories is .Names(_) { check_categories(mut a, t, seen, notes) }
+    let at = places(mut a, t, seen, notes)
+    let plot = plot_area(seen)
+    keep_out(mut a, seen, plot)
+
+    let drawn = read_candles(s)
+    if drawn.len() != want.len() { a.add(.Candles, "${want.len()} rows but ${drawn.len()} candles"); return }
+    let middles: Vec<f64> = []
+    for k in 0..want.len() {
+        let p = want[k]
+        let d = drawn[k]
+        if !d.fault.is_empty() { a.add(.Candles, "candle $k ${d.fault}"); return }
+        if d.bodies.len() != 1 { a.add(.Candles, "candle $k has ${d.bodies.len()} bodies"); return }
+        let b = d.bodies[0]
+        let x = b.x + b.w / 2.0
+        middles.push(x)
+        if at[p.place] is .Some(m) && std.f64.abs(x - m) > 0.05 { a.add(.Candles, "candle $k is at $x, not $m"); return }
+        if k > 0 && x < middles[k - 1] { a.add(.Candles, "candle $k goes back"); return }
+        if d.wicks.len() != if p.high > p.low { 1 } else { 0 } { a.add(.Candles, "candle $k has ${d.wicks.len()} wicks"); return }
+        for ((x0, y0), (x1, y1)) in d.wicks {
+            if std.f64.abs(x0 - x) > SLACK || std.f64.abs(x1 - x) > SLACK || std.f64.abs(y0 - axis.y_of(p.high)) > SLACK || std.f64.abs(y1 - axis.y_of(p.low)) > SLACK { a.add(.Candles, "the wick of candle $k goes from $x0, $y0 to $x1, $y1"); return }
+        }
+        // A body of less than a pixel is a pixel around its middle.
+        let (y0, y1) = (axis.y_of(std.f64.max(p.open, p.close)), axis.y_of(std.f64.min(p.open, p.close)))
+        let less = y1 - y0 < 1.0
+        if std.f64.abs(b.y - if less { (y0 + y1 - 1.0) / 2.0 } else { y0 }) > SLACK || std.f64.abs(b.bottom() - if less { (y0 + y1 + 1.0) / 2.0 } else { y1 }) > SLACK { a.add(.Candles, "the body of candle $k goes from ${b.y} to ${b.bottom()}, not $y0 to $y1"); return }
+        // The pixel that each has at least can lie half outside, where hundreds share the width.
+        if b.x < plot.x - 0.5 - SLACK || b.y < plot.y - 0.5 - SLACK || b.right() > plot.right() + 0.5 + SLACK || b.bottom() > plot.bottom() + 0.5 + SLACK { a.add(.Candles, "candle $k leaves the plot"); return }
+        if b.w != drawn[0].bodies[0].w && std.f64.abs(b.w - drawn[0].bodies[0].w) > SLACK { a.add(.Candles, "candle $k is not as wide as the others"); return }
+        let kind: u64 = if p.close > p.open { 0 } else if p.close < p.open { 1 } else { 2 }
+        if kind >= seen.swatches.len() || d.paint != seen.swatches[kind].paint { a.add(.Colour, "candle $k has the wrong colour"); return }
+        let clear = b.w >= HOLLOW - 1.0e-9 && b.h >= HOLLOW - 1.0e-9
+        if d.hollow != (clear && kind == 0) { a.add(.Candles, "candle $k is ${if d.hollow { "hollow" } else { "filled" }}"); return }
+    }
+    check_candle_size(mut a, want, drawn, middles, plot, t.categories, notes)
+    check_readable(mut a, .RangeArea, t, s, Seen { lines: wicks_of(drawn) }, notes)
+}
+
+/// From here on there is a pixel to see inside the edges of a body.
+priv const HOLLOW: f64 = 3.0
+
+priv fn wicks_of(all: Vec<Candle>) -> Vec<Trace> {
+    let out: Vec<Trace> = []
+    for d in all { for (from, to) in d.wicks { out.push(Trace { name: "", paint: .None, parts: [[from, to]] }) }; for b in d.bodies { out.push(Trace { name: "", paint: .None, parts: [[(b.x, b.y), (b.x, b.bottom())]] }) } }
+    out
+}
+
+/// Checks that the candles are as wide as their places allow, and the notes on those that are too small or too close.
+priv fn check_candle_size(mut a: Auditor, want: Vec<Prices>, drawn: Vec<Candle>, middles: Vec<f64>, plot: scene.Rect, l: data.Labels, notes: Vec<str>) {
+    if want.is_empty() { check_count(mut a, .Candles, 0, SMALL_ONE, SMALL, notes); check_count(mut a, .Candles, 0, NEAR, NEAR, notes); return }
+    let gap = if l is .Names(names) { plot.w / names.len().to_f64() } else { std.f64.INFINITY }
+    for k in 1..middles.len() { gap = std.f64.min(gap, middles[k] - middles[k - 1]) }
+    let w = drawn[0].bodies[0].w
+    if written(w) < 1.0 || w > 16.0 + SLACK || w < std.f64.min(gap * 0.5, 12.0) || (gap > 1.01 && w > std.f64.max(gap * 0.9, 1.0) + SLACK) { a.add(.Candles, "the candles are $w px wide, and $gap px apart") }
+    let small: u64 = 0
+    // The distance is only known to a hundredth of a pixel.
+    let (sure, maybe): (u64, u64) = (0, 0)
+    for k in 0..want.len() {
+        let b = drawn[k].bodies[0]
+        if want[k].open != want[k].close && (b.w < HOLLOW - 1.0e-9 || b.h < HOLLOW - 1.0e-9) { small += 1 }
+        let near = std.f64.INFINITY
+        if k > 0 { near = middles[k] - middles[k - 1] }
+        if k + 1 < want.len() { near = std.f64.min(near, middles[k + 1] - middles[k]) }
+        if near < 0.985 { sure += 1 }
+        if near < 1.005 { maybe += 1 }
+    }
+    check_count(mut a, .Candles, small, SMALL_ONE, SMALL, notes)
+    let said = claimed(notes, NEAR) ?? 0
+    if said < sure || said > maybe { a.add(.Candles, "the notes say $said and not $sure$NEAR") }
+}
+
+priv const SMALL_ONE: str = " of the candles is too small to be hollow or filled, so only the colour shows which way it went."
+priv const SMALL: str = " of the candles are too small to be hollow or filled, so only the colour shows which way they went."
+priv const NEAR: str = " of the candles are less than a pixel from another, and can hide it."

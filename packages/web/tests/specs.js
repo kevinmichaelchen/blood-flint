@@ -23,7 +23,7 @@ const NAMES = ["a", "b", "North", "South east", "A rather long name that will no
   "\"'&<>", "&amp;", "a\\nb", "a\nb", "\u0000\u0001\u001f", "\u202eabc", "\ufeffx", "]]>", "<b>x</b>", "0", "true"];
 const TYPES = ["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Histogram", "Waterfall Chart", "Line Chart", "Area Chart", "Scatter Plot", "Lollipop Chart",
   "Pyramid Chart", "Gantt Chart", "Bullet Chart", "Range Area Chart", "ECDF Plot", "Density Plot", "Streamgraph", "Bump Chart",
-  "Boxplot", "Strip Plot", "Violin Plot",
+  "Boxplot", "Strip Plot", "Violin Plot", "Slope Chart", "Candlestick Chart",
   "Pie Chart", "Donut Chart", "Rose Chart", "Radar Chart"];
 const ROUND = TYPES.slice(-4);
 
@@ -37,7 +37,7 @@ export function randomSpec(d) {
   const dates = d.chance(0.5);
   const x = (i) => (numbers ? amount() : dates ? date(i) : d.chance(0.5) ? d.pick(NAMES) : `item ${i}`);
   const round = ROUND.includes(type);
-  const many = d.pick([1, 2, 5, 12, 40]), series = d.pick([0, 0, 1, 3, 9]);
+  const many = type === "Slope Chart" ? 2 : d.pick([1, 2, 5, 12, 40]), series = d.pick([0, 0, 1, 3, 9]);
   const values = [];
   for (let i = 0; i < many; i++)
     for (let s = 0; s < Math.max(series, 1); s++)
@@ -55,6 +55,13 @@ export function randomSpec(d) {
   if (type === "Range Area Chart") {
     for (const row of values) row.z = amount();
     chart.encodings.y2 = "z";
+  }
+  if (type === "Candlestick Chart") {
+    for (const row of values) {
+      const sorted = [0, 1, 2, 3].map(() => d.next() * power).sort((a, b) => a - b);
+      [row.l, row.o, row.c, row.h] = d.chance(0.9) ? sorted : sorted.reverse();
+    }
+    chart.encodings = { x: "x", open: "o", high: "h", low: "l", close: "c" };
   }
   const other = { "Gantt Chart": "x2", "Bullet Chart": "goal" }[type];
   if (other) {

@@ -63,10 +63,12 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar, Boxplot, Strip, Violin }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar, Boxplot, Strip, Violin, Candlestick, Slope }
 
 /// Whether the values can run along x instead of y.
 pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet | .Boxplot | .Strip | .Violin }
+
+priv const PRICES: [str; 4] = ["open", "high", "low", "close"]
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -95,6 +97,8 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Boxplot" => .Some((.Boxplot, ["x", "y", "color"])),
         "Strip Plot" => .Some((.Strip, ["x", "y", "color"])),
         "Violin Plot" => .Some((.Violin, ["x", "y", "color"])),
+        "Candlestick Chart" => .Some((.Candlestick, ["x", "open", "high", "low", "close"])),
+        "Slope Chart" => .Some((.Slope, ["x", "y", "color", "detail"])),
         _ => .None,
     }
 }
@@ -107,6 +111,8 @@ pub struct Chart {
     pub group: Option<Encoding> = .None
     /// The channel x2 of a Gantt chart, goal of a bullet chart, or y2 of a range area chart.
     pub other: Option<Encoding> = .None
+    /// The channels open, high, low and close of a candlestick chart, in this order.
+    pub prices: Vec<Encoding> = []
     pub rows: u64 = 0
     /// The size to aim for.
     pub width: f64 = 400.0
@@ -350,7 +356,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     } else {
         let .Some(xn) = enc.get("x") else { fail invalid("A $chart_type needs the channel x.") }
         x = encoding(root, xn, "x", mut unsupported)?
-        if !(form is .Histogram | .Ecdf | .Density) {
+        if !(form is .Histogram | .Ecdf | .Density | .Candlestick) {
             let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
             y = encoding(root, yn, "y", mut unsupported)?
         }
@@ -390,6 +396,28 @@ pub fn parse(source: str) -> Chart fails { Error } {
             }
         }
     }
+    if form == .Slope && enc.get("detail") is .Some(d) && !d.is_null() {
+        // Without a colour, each line gets one of its own, as on any other chart with names.
+        let detail = encoding(root, d, "detail", mut unsupported)?
+        if detail.type_given is .Some(.Measure) | .Some(.Date) { unsupported.push("chart_spec.encodings.detail.type other than nominal or ordinal") }
+        if detail.aggregate != .None { unsupported.push("chart_spec.encodings.detail.aggregate"); detail.aggregate = .None }
+        if group is .Some(g) {
+            if g.field != detail.field { unsupported.push("chart_spec.encodings.detail with a field other than color's") }
+            if d.get("title") is .Some(_) && detail.title != g.title { unsupported.push("chart_spec.encodings.detail.title other than color's") }
+        } else { group = .Some(move detail) }
+    }
+    let prices: Vec<Encoding> = []
+    if form == .Candlestick {
+        for channel in PRICES {
+            let .Some(n) = enc.get(channel) else { fail invalid("A $chart_type needs the channel $channel.") }
+            let e = encoding(root, n, channel, mut unsupported)?
+            if e.aggregate != .None { unsupported.push("chart_spec.encodings.$channel.aggregate") }
+            prices.push(move e)
+        }
+        // The axis shows all four, which are between the low and the high.
+        let (low, high) = (prices[2].title.trim(), prices[1].title.trim())
+        y = Encoding { title: if low.is_empty() || low == high { high.clone() } else if high.is_empty() { low.clone() } else { "$low to $high" }, kind: .Some(.Measure) }
+    }
     let second: Option<str> = if form == .Gantt { .Some("x2") } else if form == .Bullet { .Some("goal") } else if form == .RangeArea { .Some("y2") } else { .None }
     let other: Option<Encoding> = .None
     if second is .Some(channel) {
@@ -410,7 +438,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
     note_unknown(data, "data.", ["values"], mut unsupported)
     if !unsupported.is_empty() { fail .Unsupported { names: once(unsupported) } }
 
-    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group, other, inner_radius, color_title }
+    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group, other, prices, inner_radius, color_title }
     if object(cs, "baseSize")? is .Some(size) {
         note_unknown(size, "chart_spec.baseSize.", ["width", "height"], mut unsupported)
         chart.width = side(size, "width", "chart_spec.baseSize")? ?? chart.width
@@ -444,6 +472,12 @@ pub fn parse(source: str) -> Chart fails { Error } {
         let filled = Encoding { field: e.field.clone(), title: e.title.clone(), title_given: e.title_given, kind: e.kind }
         read_cells(mut filled, rows, channel)?
         chart.other = .Some(move filled)
+    }
+    for k in 0..chart.prices.len() {
+        let e = chart.prices[k]
+        let filled = Encoding { field: e.field.clone(), title: e.title.clone(), title_given: e.title_given, kind: e.kind }
+        read_cells(mut filled, rows, PRICES[k])?
+        chart.prices[k] = move filled
     }
     chart
 }

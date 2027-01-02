@@ -12,7 +12,7 @@ pub struct Drawing {
 /// The chart and its notes.
 pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
     match c.form {
-        .Bar | .GroupedBar | .StackedBar | .Histogram | .Waterfall | .Lollipop | .Pyramid | .Gantt | .Bullet => bar.draw(c, m)?,
+        .Bar | .GroupedBar | .StackedBar | .Histogram | .Waterfall | .Lollipop | .Pyramid | .Gantt | .Bullet | .Candlestick => bar.draw(c, m)?,
         .Line | .Bump => line.draw(c, m)?,
         .Area | .Streamgraph => line.draw_area(c, m)?,
         .Scatter => point.draw(c, m)?,
@@ -21,6 +21,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
         .Ecdf => line.draw_ecdf(c, m)?,
         .Density => line.draw_density(c, m)?,
         .Boxplot | .Strip | .Violin => spread.draw(c, m)?,
+        .Slope => line.draw_slope(c, m)?,
     }
 }
 

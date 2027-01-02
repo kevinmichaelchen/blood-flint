@@ -89,6 +89,10 @@ with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor
     for said in pool.map(judge, controls):
         if not said or "SURVIVED" not in said:
             sys.exit(f"the unchanged source does not pass, so nothing here means anything: {said}")
-    bad = [said for said in pool.map(judge, jobs) if said]
-print("\n".join(bad) or f"all {len(jobs)} broken versions were caught")
+    bad = []
+    for said in pool.map(judge, jobs):
+        if said:
+            bad.append(said)
+            print(said, flush=True)
+print(f"{len(jobs) - len(bad)} of {len(jobs)} broken versions were caught" if bad else f"all {len(jobs)} broken versions were caught")
 sys.exit(bool(bad))

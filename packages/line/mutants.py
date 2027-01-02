@@ -1,4 +1,4 @@
-TESTS = "curve"
+TESTS = ["curve", "slope"]
 MUTANTS = [
     # Areas and streams.
     ("area.blood", "let below = middle < 0.0", "let below = false"),
@@ -85,4 +85,21 @@ MUTANTS = [
     ('../plot/chart.blood', '{ t.categories.placed() } else { t.categories.len() }', '{ t.categories.placed() } else { t.categories.placed() }'),
     ('../spec/spec.blood', 'if kind is .None { unsupported.push(', 'if kind is .None && e.kind is .None { unsupported.push('),
     ('../spec/spec.blood', 'title_given: e.title_given, ', ''),
+    # Slopes.
+    ("slope.blood", "if swap && t.categories", "if false && t.categories"),
+    ("slope.blood", "if s / k.to_f64() <= sum / n.to_f64() { break }", "break"),
+    ("slope.blood", "top, bottom - used) + before", "top, bottom) + before"),
+    ("slope.blood", "        sort_ends(mut left)\n", ""),
+    ("slope.blood", "if how != .Key && (look_alike(", "if false && (look_alike("),
+    ("slope.blood", "if cut { return false }", ""),
+    ("slope.blood", "{ round += 1 }", "{}"),
+    ("slope.blood", ".to_i64() - 3)", ".to_i64() - 1)"),
+    ("slope.blood", "for n in [2u64, 1]", "for n in [1u64, 2]"),
+    ("slope.blood", "if n == 1 { lone += 1 }", ""),
+    ("slope.blood", "    note_hidden(mut notes, drawn)\n", ""),
+    ("slope.blood", "i + 1 == lines[s].len())", "i == 0)"),
+    ("slope.blood", "post + way * LEAVE, y: e.y }", "post + way * LEAVE, y: middle }"),
+    ("slope.blood", "t.categories.len() != 2 &&", "t.categories.len() > 2 &&"),
+    ("slope.blood", "if e.number.width > room { return false }", ""),
+    ("slope.blood", "if found is .None { notes", "if false { notes"),
 ]

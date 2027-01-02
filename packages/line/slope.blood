@@ -1,0 +1,249 @@
+/// Slope charts: a line for each name between two places, with its values and its name at the ends.
+namespace line
+
+/// From the end of a line to its label, and the parts of this that the thin line between the two leaves free.
+priv const LEAD: f64 = 18.0
+priv const LEAVE: f64 = 4.0
+priv const ARRIVE: f64 = 3.0
+/// Between a name and the value beside it.
+priv const BETWEEN: f64 = 5.0
+priv const LEADING: f64 = 1.2
+
+/// Where the names of the lines are.
+@derive(Copy, Eq)
+priv enum Naming { Both, Last, Key }
+
+/// One end of a line, with what is written beside it.
+priv struct End { series: u64, right: bool, y: f64, value: str, named: bool, number: scene.Label = scene.Label {}, name: scene.Label = scene.Label {}, height: f64 = 0.0, top: f64 = 0.0 }
+
+priv fn only_rows(e: spec.Encoding, rows: Vec<u64>) -> spec.Encoding {
+    let out = e.clone()
+    if e.cells.is_empty() { return out }
+    out.cells.clear()
+    for i in rows { out.cells.push(e.cells[i].clone()) }
+    out
+}
+
+/// A value for each name and place. Two numbers on x are names as well, with the smaller one first.
+priv fn slopes(c: spec.Chart) -> data.Table fails { spec.Error } {
+    let rows: Vec<u64> = []
+    let numbers = true
+    for i in 0..c.x.cells.len() {
+        if c.x.cells[i] == .Missing { continue }
+        rows.push(i)
+        if !(c.x.cells[i] is .Number(_)) { numbers = false }
+    }
+    let all = spec.Chart { form: .Line, x: c.x.clone(), y: c.y.clone(), group: c.group.clone(), rows: c.rows }
+    // With every row, so that a fault is found under its own number.
+    let t = data.group(all)?
+    if rows.len() < c.rows {
+        all.x = only_rows(c.x, rows)
+        all.y = only_rows(c.y, rows)
+        if c.group is .Some(g) { all.group = .Some(only_rows(g, rows)) }
+        all.rows = rows.len()
+    }
+    let swap = false
+    if t.categories is .Numbers { .. } && numbers {
+        all.x.kind = .Some(.Name)
+        for cell in all.x.cells { if cell is .Number(n) && all.x.cells[0] is .Number(first) && n != first { swap = n < first; break } }
+    }
+    t = data.group(all)?
+    if t.categories.len() != 2 && !rows.is_empty() {
+        fail .Invalid { message: "A Slope Chart goes from one place on x to another, and ${c.x.field} has ${t.categories.len()}. Use a Line Chart for any number but two." }
+    }
+    if swap && t.categories is .Names(names) {
+        t.categories = .Names([names[1].clone(), names[0].clone()])
+        for v in mut t.values { v.category = 1 - v.category }
+        t.values.sort_by { (a: data.Value, b: data.Value) -> Ordering => if a.category != b.category { a.category.cmp(b.category) } else { a.series.cmp(b.series) } }
+    }
+    let lost = c.rows - rows.len()
+    let notes: Vec<str> = []
+    if lost > 0 { notes.push(if lost == 1 { "1 row has no place on x, so it is left out." } else { "$lost rows have no place on x, so they are left out." }) }
+    for n in t.notes { notes.push(n.clone()) }
+    t.notes = notes
+    t
+}
+
+/// `v` with this many digits, and whether that is all of it.
+priv fn in_digits(v: f64, last: i64) -> (f64, bool) {
+    let step = data.Step { digit: 1, exponent: last }
+    let near = step.times(std.f64.round(step.count(v)).to_i64())
+    (near, std.f64.abs(near - v) <= 1.0e-10 * std.f64.abs(v))
+}
+
+/// `v` as short as it can be written, and no longer than is needed to tell it to four digits and to less than a pixel
+/// of an axis this long. The second result says whether it was rounded.
+priv fn end_value(v: f64, span: f64) -> (str, bool) {
+    if v == 0.0 { return ("0", false) }
+    let first = std.f64.floor(std.f64.log10(std.f64.abs(v)))
+    let (near, all) = in_digits(v, std.num.min(first, std.f64.floor(std.f64.log10(span))).to_i64() - 3)
+    let (whole, short) = (scale.short_number(v), scale.short_number(near))
+    // No number here has more than ten digits.
+    if all || whole.len() <= short.len() { (whole, !in_digits(v, first.to_i64() - 9).1) } else { (short, true) }
+}
+
+/// Puts labels as close to the ends of their lines as they can be without touching, from `top` to `bottom`. They come
+/// in the order of the lines. Labels that would touch form a block, which is where it has the least to make up for.
+priv fn settle(mut ends: Vec<End>, top: f64, bottom: f64) -> bool {
+    // Where the first label would be, if each were where it wants to be.
+    let blocks: Vec<(f64, u64)> = []
+    let used = 0.0
+    for e in ends {
+        let (sum, n) = (e.y - e.height / 2.0 - used, 1u64)
+        while !blocks.is_empty() {
+            let (s, k) = blocks[blocks.len() - 1]
+            if s / k.to_f64() <= sum / n.to_f64() { break }
+            sum += s
+            n += k
+            blocks.truncate(blocks.len() - 1)
+        }
+        blocks.push((sum, n))
+        used += e.height
+    }
+    if used > bottom - top { return false }
+    let (i, before) = (0u64, 0.0f64)
+    for (sum, n) in blocks { for _ in 0..n {
+        ends[i].top = std.f64.clamp(sum / n.to_f64(), top, bottom - used) + before
+        before += ends[i].height
+        i += 1
+    } }
+    true
+}
+
+priv fn tight(move l: scene.Label) -> scene.Label {
+    l.line_height = l.font.size * LEADING
+    l.height = l.line_height * l.lines.len().to_f64()
+    l
+}
+
+/// Fits the labels of one side into the room there is, or says that they do not fit.
+priv fn fit_side<M: scene.Measure>(t: data.Table, mut ends: Vec<End>, room: f64, area: scene.Rect, size: f64, stacked: bool, m: M) -> bool {
+    let font = scene.Font { size }
+    if ends.len().to_f64() * size * LEADING > area.h { return false }
+    for e in mut ends {
+        e.number = tight(scene.layout(e.value, font, .None, m))
+        if e.number.width > room { return false }
+        e.name = scene.Label {}
+        e.height = e.number.height
+        if !e.named { continue }
+        let name = t.series[e.series]
+        let free = if stacked { room } else { room - e.number.width - BETWEEN }
+        if free <= 0.0 || scene.widest_word(plot.literal(name), font, m) > free { return false }
+        let (l, cut) = plot.fit(name, font, free, if stacked { 2 } else { 1 }, m)
+        if cut { return false }
+        e.name = tight(l)
+        e.height = if stacked { e.number.height + e.name.height } else { std.f64.max(e.number.height, e.name.height) }
+    }
+    settle(mut ends, area.y, area.bottom())
+}
+
+/// Whether two of the names with a line would look the same. Only a legend can number them.
+priv fn look_alike<M: scene.Measure>(t: data.Table, ends: Vec<End>, m: M) -> bool {
+    let all: Vec<str> = []
+    for e in ends { if e.named { let (l, _) = plot.fit(t.series[e.series], plot.LABEL, std.f64.INFINITY, 1, m); all.push(plot.joined(l)) } }
+    all.sort()
+    for i in 1..std.num.max(all.len(), 1) { if all[i] == all[i - 1] { return true } }
+    false
+}
+
+priv fn sort_ends(mut ends: Vec<End>) { ends.sort_by { (a: End, b: End) -> Ordering => if a.y < b.y { .Less } else if a.y > b.y { .Greater } else { a.series.cmp(b.series) } } }
+
+/// The labels of both sides in the best way that has room for them all, or none.
+priv fn label_ends<M: scene.Measure>(p: plot.Plot, t: data.Table, lines: Vec<Vec<Point>>, naming: Naming, m: M) -> Option<(Vec<End>, bool)> {
+    let least = plot.LABEL.size - 2.0
+    for how in [Naming.Both, .Last, .Key] {
+        if (how == .Key) != (naming == .Key) { continue }
+        let (left, right): (Vec<End>, Vec<End>) = ([], [])
+        for s in 0..lines.len() { for i in 0..lines[s].len() {
+            let q = lines[s][i]
+            let e = End { series: s, right: q.category == 1, y: q.y, value: end_value(q.value, p.y.high - p.y.low).0, named: how == .Both || (how == .Last && i + 1 == lines[s].len()) }
+            if e.right { right.push(move e) } else { left.push(move e) }
+        } }
+        sort_ends(mut left)
+        sort_ends(mut right)
+        if std.num.max(left.len(), right.len()).to_f64() * least * LEADING > p.area.h { return .None }
+        if how != .Key && (look_alike(t, left, m) || look_alike(t, right, m)) { return .None }
+        for stacked in [false, true] {
+            if stacked && how == .Key { continue }
+            for size in [plot.LABEL.size, plot.LABEL.size - 1.0, least] {
+                if fit_side(t, mut left, p.band.middle(0) - LEAD - p.area.x, p.area, size, stacked, m) && fit_side(t, mut right, p.area.right() - p.band.middle(1) - LEAD, p.area, size, stacked, m) {
+                    for e in right { left.push(e.clone()) }
+                    return .Some((left, stacked))
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn draw_end(mut p: plot.Plot, t: data.Table, e: End, stacked: bool) {
+    let (way, anchor) = if e.right { (1.0f64, scene.Anchor.Start) } else { (-1.0f64, scene.Anchor.End) }
+    let post = p.band.middle(if e.right { 1 } else { 0 })
+    let x = post + way * LEAD
+    let middle = e.top + e.height / 2.0
+    let beside = if stacked || e.name.lines.is_empty() { 0.0 } else { e.number.width + BETWEEN }
+    let w = std.f64.max(e.number.width, beside + e.name.width)
+    p.scene.open(scene.Group { class: "end", id: name_of(t, e.series) })
+    // Keeps the lines of the grid from running through the text.
+    p.scene.shape(scene.Shape { geom: .Box { rect: scene.Rect { x: if e.right { x } else { x - w }, y: e.top, w, h: e.height }, radius: 0.0 }, fill: .Background })
+    p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: post + way * LEAVE, y: e.y }, .Line { x: x - way * ARRIVE, y: middle }] }, stroke: .Series(e.series.to_u32()) })
+    plot.put(mut p.scene, e.number, x, if stacked { e.top + e.number.height / 2.0 } else { middle }, anchor, .Ink, "end-value")
+    plot.put(mut p.scene, e.name, x + way * beside, if stacked { e.top + e.number.height + e.name.height / 2.0 } else { middle }, anchor, .Muted, "end-name")
+    p.scene.close()
+}
+
+/// Lines with one value are dots, and go on top.
+pub fn draw_slope<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let t = slopes(c)?
+    plot.check_limits(t, "points", spec.MAX_ROWS)?
+    let (low, high, kept) = extent(t)
+    let (from, to) = scale.range(low, high)
+    let r = plot.request(c, t, "slope-chart", from, to)
+    r.keys = []
+    r.key_title = ""
+    let p = plot.frame(r, m)
+    // Nothing breaks a line with two values.
+    let lines: Vec<Vec<Point>> = []
+    for _ in 0..std.num.max(t.series.len(), 1) { lines.push([]) }
+    for v in t.values { let n = lines[v.series].len(); lines[v.series].push(Point { category: v.category, value: v.value, breaks: n == 0 }) }
+    let naming: Naming = if t.series.is_empty() { .Key } else { .Both }
+    let found: Option<(Vec<End>, bool)> = .None
+    for attempt in [naming, .Key] {
+        // The names found no room at the lines, so the frame needs a legend.
+        if attempt != naming {
+            r = plot.request(c, t, "slope-chart", from, to)
+            p = plot.frame(r, m)
+        }
+        for line in mut lines { for q in mut line { q.x = p.band.middle(q.category); q.y = p.y_at(q.value) } }
+        found = label_ends(p, t, lines, attempt, m)
+        if found is .Some(_) || attempt == .Key { break }
+    }
+    plot.describe(mut p, "Slope chart", t, low, high)
+    plot.baseline(mut p)
+    let round: u64 = 0
+    if found is .Some((ends, stacked)) && kept > 0 {
+        p.scene.open(scene.Group { class: "ends" })
+        for e in ends { draw_end(mut p, t, e, stacked) }
+        p.scene.close()
+        for v in t.values { if end_value(v.value, p.y.high - p.y.low).1 { round += 1 } }
+    }
+
+    let order: Vec<u64> = []
+    let lone: u64 = 0
+    for n in [2u64, 1] { for s in 0..lines.len() { if lines[s].len() == n { order.push(s); if n == 1 { lone += 1 } } } }
+    let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
+    p.scene.open(scene.Group { class: "lines" })
+    for s in order {
+        drawn.push(parts_of(lines[s]))
+        draw_line(mut p.scene, name_of(t, s), s, drawn[drawn.len() - 1])
+    }
+    p.scene.close()
+    if kept == 0 { plot.no_data(mut p, m) }
+
+    let notes = plot.all_notes(t, p)
+    if lone > 0 { notes.push(if lone == 1 { "1 line has a value at only one of the two places, so it is a dot." } else { "$lone lines have a value at only one of the two places, so they are dots." }) }
+    if round > 0 { notes.push(if round == 1 { "1 value at the end of a line is rounded." } else { "$round values at the ends of the lines are rounded." }) }
+    if found is .None { notes.push("There is no room for the values at the ends of the lines, so only the axis shows them.") }
+    note_hidden(mut notes, drawn)
+    (p.scene, notes)
+}

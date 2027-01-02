@@ -1,0 +1,321 @@
+/// Slope charts.
+namespace flint
+
+priv fn slope_chart(rows: Vec<Row>, grouped: bool, kind: spec.Kind, width: f64 = 400.0) -> spec.Chart { curve(.Slope, rows, grouped, kind, width) }
+
+priv fn slope_text(rows: str, more: str = "") -> str { curve_text("Slope Chart", rows, more) }
+
+/// The texts beside the ends of the lines, each side from the top down, with the value first.
+priv fn tags_of(d: Drawing) -> Vec<str> {
+    let found: Vec<(f64, f64, str)> = []
+    let middle = d.scene.width / 2.0
+    let (inside, words, at): (bool, str, (f64, f64)) = (false, "", (0.0, 0.0))
+    for item in d.scene.items {
+        if item is .Open(g) { if g.class == "end" { inside = true; words = "" } else if !(g.class is "end-value" | "end-name") { inside = false } }
+        if inside && item is .Shape(s) && s.geom is .Box { rect, .. } { at = (if rect.x < middle { 0.0 } else { 1.0 }, rect.y); found.push((at.0, at.1, "")) }
+        if inside && item is .Text(t) { let n = found.len() - 1; found[n].2 = "${found[n].2}${if found[n].2.is_empty() { "" } else { " " }}${t.text}" }
+    }
+    found.sort_by { (p: (f64, f64, str), q: (f64, f64, str)) -> Ordering => if p.0 != q.0 { if p.0 < q.0 { .Less } else { .Greater } } else if p.1 < q.1 { .Less } else if p.1 > q.1 { .Greater } else { .Equal } }
+    let out: Vec<str> = []
+    for (side, _, w) in found { out.push("${if side == 0.0 { "<" } else { ">" }} $w") }
+    out
+}
+
+test "slopes: every pattern of values of 3 names at 2 places" {
+    let t = tally()
+    // The first stands for no row, and the last for a row without a value.
+    let at: [f64; 6] = [0.0, 0.0, 1.0, 1.0001, -40.0, 99.0]
+    for kind in [spec.Kind.Name, .Date] { for code in 0u64..46_656 {
+        let rows: Vec<Row> = []
+        let rest = code
+        for i in 0u64..6 {
+            let k = rest % 6
+            rest /= 6
+            if k > 0 { rows.push(Row { x: .Text(if kind == .Date { UNEVEN[1 + i % 2].clone() } else { "c${i % 2}" }), g: "s${i / 2}", y: number_or_gap(at[k]) }) }
+        }
+        let places = (if code % 6 + code / 36 % 6 + code / 1296 % 6 > 0 { 1u64 } else { 0 }) + if code / 6 % 6 + code / 216 % 6 + code / 7776 % 6 > 0 { 1 } else { 0 }
+        let c = slope_chart(rows, true, kind)
+        if places == 1 { assert refused(c).ends_with("has 1. Use a Line Chart for any number but two."); continue }
+        t.try_chart(c)?
+    } }
+    assert t.broken(90_000) == ""
+}
+
+test "slopes: one line of every pair of numbers, at every pair of places" {
+    let t = tally()
+    let at: [f64; 7] = [-3.0, 0.0, 0.001, 1.0, 1.0000000001, 250.0, 99.0]
+    for width in [160.0f64, 400.0] { for code in 0u64..2_401 {
+        let (a, b, p, q) = (code % 7, code / 7 % 7, code / 49 % 7, code / 343)
+        let c = slope_chart([Row { x: number_or_gap(at[p]), y: number_or_gap(at[a]) }, Row { x: number_or_gap(at[q]), y: number_or_gap(at[b]) }], false, .Measure, width)
+        if p == q && p < 6 || (p == 6) != (q == 6) { assert refused(c).contains("has 1."); continue }
+        t.try_chart(c)?
+    } }
+    assert t.broken(3_000) == ""
+}
+
+test "slopes: every choice of up to 3 names, and of 2 places, at 4 widths" {
+    let t = tally()
+    for width in [160.0f64, 240.0, 400.0, 800.0] { for set in picks(NAMES.len(), 3) { for (p, q) in [(0u64, 3u64), (1, 0), (2, 7), (5, 6), (8, 9)] {
+        let rows: Vec<Row> = []
+        for k in 0..set.len() { for (x, v) in [(p, k * 5), (q, 7 - k * k)] { rows.push(Row { x: words(NAMES[x]), g: NAMES[set[k]].clone(), y: .Number(v.to_f64()) }) } }
+        t.try_chart(slope_chart(rows, true, .Name, width))?
+    } } }
+    assert t.broken(16_000) == ""
+}
+
+/// `n` lines that end close together, `near` apart.
+priv fn fan(n: u64, near: f64, width: f64) -> spec.Chart {
+    let rows: Vec<Row> = []
+    for k in 0..n { for (x, v) in [("2019", (k * 7 % 23).to_f64()), ("2024", 11.0 + near * k.to_f64())] { rows.push(Row { x: .Text(x.clone()), g: "Name $k", y: .Number(v) }) } }
+    slope_chart(rows, true, .Date, width)
+}
+
+test "slopes: any number of lines that end nearly together" {
+    let t = tally()
+    for n in 1u64..=60 { for near in [0.0f64, 1.0e-9, 0.0003, 0.02, 0.5, -0.2] { for width in [160.0f64, 200.0, 320.0, 400.0, 640.0, 900.0] { t.try_chart(fan(n, near, width))? } } }
+    assert t.broken(2_160) == ""
+}
+
+test "slopes: every width and every height limit" {
+    let t = tally()
+    for n in [1u64, 5, 14] {
+        for w in 160u64..=1000 { t.try_chart(fan(n, 0.4, w.to_f64()))? }
+        for h in 160u64..=700 { let c = fan(n, 0.4, 420.0); c.title = "How the names went from one year to the other"; c.height = h.to_f64(); c.max_height = .Some(h.to_f64()); t.try_chart(c)? }
+    }
+    assert t.broken(4_000) == ""
+}
+
+test "slopes: numbers of any size a spec can hold" {
+    let t = tally()
+    for e in -198i64..198 { for n in [1.0f64, 3.7, -2.123456789012] {
+        let size = std.num.parse_f64("${n}e$e") ?? 0.0
+        let rows: Vec<Row> = []
+        for (x, g, v) in [("a", "p", 1.0f64), ("b", "p", 3.0), ("a", "q", 0.5), ("b", "q", 1.0 / 3.0), ("b", "r", -0.25)] { rows.push(Row { x: .Text(x.clone()), g: g.clone(), y: .Number(v * size) }) }
+        t.try_chart(slope_chart(rows, true, .Name, 320.0))?
+    } }
+    for (a, b) in [(1.0e200f64, -1.0e200f64), (1.0e-200, 0.0), (1.0e200, 1.0e-200), (-1.0e-200, 1.0e200), (5.0e9, 5000000001.0), (1.0e15, 1000000000000001.0), (1.0e7, 3.0), (0.1, 0.30000000000000004), (1234567.891, 1234567.892)] {
+        for (p, q) in [(a, b), (b, a), (a, a), (b, b)] { t.try_chart(slope_chart([Row { x: .Text("a"), y: .Number(p) }, Row { x: .Text("b"), y: .Number(q) }], false, .Name, 320.0))? }
+    }
+    assert t.broken(1_200) == ""
+}
+
+test "slopes: values, names and places are where a hand puts them" {
+    let d = drawn(slope_text(xy("2024:30:North 2019:10:North 2019:20:South 2024:20:South")))?
+    assert faults_of(d)? == "" && d.notes.is_empty()
+    // The smaller number comes first, and is a name without a comma.
+    assert texts(d, "x-label") == ["2019", "2024"]
+    assert tags_of(d) == ["< 20 South", "< 10 North", "> 30 North", "> 20 South"]
+    let seen = audit.read(d.scene)
+    assert seen.keys.is_empty() && seen.lines.len() == 2 && seen.lines[0].name == "North"
+    let (bottom, x0, x1) = seen.grid[0]
+    let top = seen.grid[seen.grid.len() - 1].0
+    assert texts(d, "y-label")[0] == "10"
+    let ((ax, ay), (bx, by)) = (seen.lines[0].parts[0][0], seen.lines[0].parts[0][1])
+    assert std.f64.abs(ax - (x0 * 3.0 + x1) / 4.0) < 0.01 && std.f64.abs(bx - (x0 + x1 * 3.0) / 4.0) < 0.01 && std.f64.abs(ay - bottom) < 0.01 && std.f64.abs(by - top) < 0.01
+    // Names stay in the order of their first row.
+    assert texts(drawn(slope_text("{\"x\":\"Before\",\"y\":1},{\"x\":\"After\",\"y\":2}"))?, "x-label") == ["Before", "After"]
+}
+
+test "slopes: names go to one end, and then to a legend, as the room gets less" {
+    let all = xy("1:10:Northumberland 2:30:Northumberland 1:20:Leicestershire 2:20.5:Leicestershire 1:15:Kent")
+    let wide = drawn(slope_text(all).replace("\"encodings\"", "\"baseSize\":{\"width\":500},\"encodings\""))?
+    let big = drawn(slope_text(all).replace("\"encodings\"", "\"baseSize\":{\"width\":900},\"encodings\""))?
+    assert faults_of(wide)? == "" && texts(wide, "legend-label").is_empty() && faults_of(big)? == "" && texts(big, "legend-label").is_empty()
+    assert tags_of(big)[0] == "< 20 Leicestershire" && tags_of(big)[3] == "> 30 Northumberland"
+    let small = drawn(slope_text(all), .Some(200.0))?
+    assert faults_of(small)? == "" && texts(small, "legend-label").len() == 3 && tags_of(small) == ["< 20", "< 15", "< 10", "> 30", "> 20.5"]
+    // Two names that look the same need the numbers of a legend.
+    let twins = drawn(slope_text(xy("1:1:a 2:2:a").replace("}", "},{\"x\":1,\"y\":3,\"g\":\"a \"}")))?
+    assert faults_of(twins)? == "" && texts(twins, "legend-label") == ["a (1)", "a  (2)"]
+    // So many that not even the values have room.
+    let full = drawn_from(fan(50, 0.1, 400.0))?
+    assert faults_of(full)? == "" && tags_of(full).is_empty() && said(full, "There is no room for the values").len() == 1
+}
+
+test "slopes: rounded values are counted, and never rounded away" {
+    for (rows, tags, note) in [
+        ("1:0.33333333333333:a 2:0.5:a", ["< 0.3333 a", "> 0.5 a"], "1 value at the end of a line is rounded."),
+        ("1:33.33333333333333:a 2:66.66666666666667:a", ["< 33.33 a", "> 66.67 a"], "2 values at the ends of the lines are rounded."),
+        ("1:10000000:a 2:3:a", ["< 10M a", "> 3 a"], ""), ("1:0.1:a 2:0.30000000000000004:a", ["< 0.1 a", "> 0.3 a"], ""),
+        // Four digits would make these the same.
+        ("1:100001:a 2:100002:a", ["< 100,001 a", "> 100,002 a"], ""), ("1:-0.5:a 2:0:a", ["< −0.5 a", "> 0 a"], ""),
+    ] {
+        let d = drawn(slope_text(xy(rows)))?
+        assert "$rows ${faults_of(d)?}" == "$rows "
+        assert tags_of(d) == [tags[0].clone(), tags[1].clone()] && std.text.join(d.notes, " ") == note
+    }
+}
+
+test "slopes: dots, covered lines, sums and lost rows are counted" {
+    for (rows, want) in [
+        ("1:1:a 2:2:a 1:3:b", "1 line has a value at only one of the two places, so it is a dot."),
+        ("1:1:a 2:2:b", "2 lines have a value at only one of the two places, so they are dots."),
+        ("1:1:a 2:null:a 1:2:b 2:3:b", "1 row without a value for y is left out. 1 line has a value at only one of the two places, so it is a dot."),
+        ("1:1:a 2:2:a 1:1:b 2:2:b", "1 line lies under another all the way, and cannot be seen."),
+        ("1:1:a 2:2:a null:3:a", "1 row has no place on x, so it is left out."), ("1:1:a 2:2:a null:3:a null:null:a", "2 rows have no place on x, so they are left out."),
+        ("1:1:a 1:2:a 2:5:a", "1 of the points adds up several rows with the same category and series. Set aggregate to choose how rows combine."),
+        ("1:null:a 2:null:a", "2 rows without a value for y are left out."),
+        ("null:1:a", "1 row has no place on x, so it is left out."),
+    ] {
+        let d = drawn(slope_text(xy(rows)))?
+        assert "$rows ${faults_of(d)?}" == "$rows "
+        assert "$rows ${std.text.join(d.notes, " ")}" == "$rows $want"
+        assert audit.check(d.chart, d.scene, [])?.len() > 0
+        for i in 0..d.notes.len() { let less = d.notes.clone(); less[i] = "2${less[i]}"; assert audit.check(d.chart, d.scene, less)?.len() > 0 }
+    }
+    let good = drawn(slope_text(xy("1:1:a 2:2:a")))?
+    for n in ["1 row has no place on x, so it is left out.", "1 line has a value at only one of the two places, so it is a dot.", "1 value at the end of a line is rounded.", "There is no room for the values at the ends of the lines, so only the axis shows them."] { assert caught(good, good.scene, [n.clone()], .Slopes)? }
+    // A mean and a count need no note on how the rows combine.
+    let mean = drawn(slope_text(xy("1:1:a 1:2:a 2:5:a")).replace("\"y\":\"y\"", "\"y\":{\"field\":\"y\",\"aggregate\":\"mean\"}"))?
+    assert faults_of(mean)? == "" && mean.notes.is_empty() && tags_of(mean) == ["< 1.5 a", "> 5 a"]
+    let count = drawn(slope_text(xy("1:1:a 1:2:a 2:5:a null:1:a")).replace("\"y\":\"y\"", "\"y\":{\"aggregate\":\"count\"}"))?
+    assert faults_of(count)? == "" && count.notes.len() == 1 && tags_of(count) == ["< 2 a", "> 1 a"]
+}
+
+test "slopes: what cannot be shown is refused by name" {
+    let good = slope_text(xy("1:1:a 2:2:a"))
+    for (from, to, want) in [
+        ("\"x\":2", "\"x\":1", "A Slope Chart goes from one place on x to another, and x has 1. Use a Line Chart for any number but two."),
+        ("{\"x\":2", "{\"x\":3,\"y\":1,\"g\":\"b\"},{\"x\":2", "A Slope Chart goes from one place on x to another, and x has 3. Use a Line Chart for any number but two."),
+        ("\"color\":\"g\"", "\"color\":\"g\",\"column\":\"g\"", "Not supported: chart_spec.encodings.column"),
+        ("\"color\":\"g\"", "\"color\":\"g\",\"detail\":\"x\"", "Not supported: chart_spec.encodings.detail with a field other than color's"),
+        ("\"color\":\"g\"", "\"detail\":{\"field\":\"g\",\"type\":\"quantitative\"}", "Not supported: chart_spec.encodings.detail.type other than nominal or ordinal"),
+        ("\"color\":\"g\"", "\"detail\":{\"field\":\"g\",\"aggregate\":\"count\"}", "Not supported: chart_spec.encodings.detail.aggregate"),
+        ("\"x\":\"x\"", "\"x\":{\"field\":\"x\",\"aggregate\":\"sum\"}", "Not supported: chart_spec.encodings.x.aggregate"),
+        ("\"y\":\"y\"", "\"y\":{\"field\":\"y\",\"type\":\"nominal\"}", "Not supported: a category or date on y (chart_spec.encodings.y must be a measure)"),
+        ("\"x\":\"x\",", "", "A Slope Chart needs the channel x."), ("}}}", "},\"chartProperties\":{\"labels\":1}}}", "Not supported: chart_spec.chartProperties.labels"),
+        // The number of the row in the spec, whatever was left out before it.
+        ("{\"x\":1", "{\"x\":null,\"y\":1},{\"x\":1,\"y\":\"1\"},{\"x\":1", "Row 2: y is not a number."),
+    ] {
+        assert good.contains(from)
+        let _ = drawn(good.replace(from, to)) catch { e => { assert "$to ${e.message()}" == "$to $want"; continue } }
+        assert "$to was drawn" == ""
+    }
+    // Alone, or with the field of the colour, `detail` names the lines.
+    for to in ["\"detail\":\"g\"", "\"color\":\"g\",\"detail\":\"g\""] { let d = drawn(good.replace("\"color\":\"g\"", to))?; assert faults_of(d)? == "" && tags_of(d) == ["< 1 a", "> 2 a"] }
+}
+
+test "slopes: every kind of broken drawing is caught" {
+    let by = audit.Promise.Slopes
+    let text = slope_text(xy("1:3:North 2:4:North 1:3.1:South 2:1:South 1:1.33333333333:Kent"), ",\"title\":\"T\"").replace(",\"title\":\"T\"", "").replace("\"chartType\"", "\"title\":\"Title\",\"chartType\"")
+    let d = drawn(text)?
+    let all: Vec<(str, u64, Edit, audit.Promise)> = [
+        ("line", 0, .Shift(0.0, 1.0), .Lines), ("line", 1, .Shift(1.0, 0.0), .Lines), ("line", 1, .Drop, by), ("line", 2, .Drop, by), ("line", 0, .Paint(1), .Colour), ("line", 2, .Paint(5), .Colour), ("line", 0, .Bare, .Paint), ("line", 0, .Stroke(0.5), .Paint), ("line", 2, .Size(1.0), .Paint),
+        ("end", 0, .Shift(0.0, 2.0), by), ("end", 1, .Shift(5.0, 0.0), by), ("end", 0, .Paint(6), by), ("end", 2, .Stroke(4.0), by), ("end", 3, .Bare, by),
+        ("end-value", 0, .Say("3"), by), ("end-value", 1, .Say("3.01"), by), ("end-value", 4, .Say("2"), by), ("end-value", 2, .Say("1.3"), by), ("end-value", 2, .Say("about 1"), by), ("end-value", 0, .Drop, by), ("end-value", 1, .Shift(0.0, 20.0), by), ("end-value", 1, .Small, .Readable),
+        ("end-name", 0, .Say("North"), .Names), ("end-name", 3, .Say("Nor…"), .Names), ("end-name", 4, .Drop, .Names), ("end-name", 0, .Shift(0.0, 16.0), .Clear),
+        ("x-label", 0, .Say("2"), .Names), ("x-label", 1, .Drop, .Names), ("x-title", 0, .Say("y"), .Names), ("y-title", 0, .Drop, .Names), ("title", 0, .Say("Titles"), .Names), ("y-label", 1, .Say("77"), .Axis), ("grid", 0, .Bare, .Paint),
+    ]
+    for i in 0..all.len() { assert "$i ${survivors(d, [all[i].clone()])?}" == "$i " }
+    // The same with a legend.
+    let e = drawn(text.replace("North", "Northumberland").replace("South", "Leicestershire"), .Some(250.0))?
+    assert texts(e, "legend-label").len() == 3 && texts(e, "end-value").len() == 5
+    assert survivors(e, [("legend-label", 0, .Say("South"), .Names), ("legend-label", 1, .Drop, .Names), ("legend", 0, .Bare, .Paint), ("legend", 0, .Paint(2), .Colour), ("legend-title", 0, .Drop, .Names), ("line", 0, .Paint(1), .Colour), ("end-value", 0, .Say("9"), by)])? == ""
+    // A shape or a text more than there should be.
+    let bar = scene.Shape { geom: .Box { rect: scene.Rect { x: 200.0, y: 60.0, w: 9.0, h: 20.0 }, radius: 0.0 }, fill: .Background }
+    for class in ["end", "other", "lines"] { assert caught(d, with_shape(d, bar, class), d.notes, if class == "end" { by } else { .Paint })? }
+}
+
+test "slopes: the labels of one side in the wrong order, or none at all, are caught" {
+    let d = drawn(slope_text(xy("1:3:a 2:4:a 1:3.1:b 2:1:b")))?
+    assert faults_of(d)? == "" && tags_of(d)[0] == "< 3.1 b"
+    // Without any of its labels the chart owes a note, and the names are nowhere.
+    let bare = scene.Scene { kind: "x", width: d.scene.width, height: d.scene.height }
+    let (depth, out): (u64, bool) = (0, false)
+    for item in d.scene.items {
+        if item is .Open(g) { if depth == 0 { out = g.class == "ends" }; depth += 1 }
+        if !out { bare.items.push(item.clone()) }
+        if item is .Close { depth -= 1; if depth == 0 { out = false } }
+    }
+    assert caught(d, bare, d.notes, .Slopes)? && caught(d, bare, d.notes, .Names)?
+    assert caught(d, bare, ["There is no room for the values at the ends of the lines, so only the axis shows them."], .Names)?
+    // Each label where the other belongs, with a line to it that is still right at both ends.
+    let (p, q) = (audit.read(d.scene), scene.Scene { kind: "x", width: d.scene.width, height: d.scene.height })
+    let tops: Vec<f64> = []
+    for (class, w) in p.others { if class == "end-value" && w.at.x < d.scene.width / 2.0 { tops.push(w.at.y) } }
+    assert tops.len() == 2
+    let (by, shift, inside) = (tops[1] - tops[0], 0.0f64, false)
+    let seen: u64 = 0
+    for item in d.scene.items {
+        if item is .Open(g) && g.class == "end" { seen += 1; inside = seen <= 2; shift = if seen == 1 { by } else { -by } }
+        if item is .Open(g) && g.class == "lines" { inside = false }
+        if !inside { q.items.push(item.clone()); continue }
+        match item {
+            .Open(g) => q.open(scene.Group { role: g.role, class: g.class.clone(), id: g.id.clone(), bounds: if g.bounds is .Some(b) { .Some(moved(b, .Shift(0.0, shift))) } else { .None } }),
+            .Close => q.close(),
+            .Text(t) => q.text(scene.Text { text: t.text.clone(), x: t.x, y: t.y + shift, width: t.width, font: t.font, anchor: t.anchor, paint: t.paint }),
+            .Shape(s) => match s.geom {
+                .Box { rect, radius } => q.shape(scene.Shape { geom: .Box { rect: moved(rect, .Shift(0.0, shift)), radius }, fill: s.fill }),
+                .Path { segs } => if segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } { q.shape(scene.Shape { geom: .Path { segs: [.Move { x: x0, y: y0 }, .Line { x: x1, y: y1 + shift }] }, stroke: s.stroke }) },
+                _ => {}
+            },
+        }
+    }
+    assert caught(d, q, d.notes, .Order)?
+}
+
+test "slopes: a drawing of other rows is caught" {
+    for width in [190.0f64, 700.0] {
+        let rows: Vec<Row> = []
+        for (x, g, v) in [("a", "North", 1.0f64), ("b", "North", 3.0), ("a", "South", 2.0), ("b", "South", 2.0), ("b", "Kent", 5.0)] { rows.push(Row { x: .Text(x.clone()), g: g.clone(), y: .Number(v) }) }
+        let c = slope_chart(rows, true, .Name, width)
+        let d = drawn_from(c)?
+        assert faults_of(d)? == ""
+        for i in 0..rows.len() { for how in 0u64..4 {
+            let other = c.clone()
+            if how == 0 { other.y.cells[i] = .Number(2.5) }
+            if how == 1 { other.y.cells[i] = .Missing }
+            if how == 2 { let g = other.group ?? spec.Encoding {}; g.cells[i] = .Text("West"); other.group = .Some(g) }
+            if how == 3 { other.x.cells[i] = .Missing }
+            let e = drawn_from(other)?
+            assert if audit.check(c, e.scene, d.notes)?.is_empty() { "row $i changed in way $how is not caught" } else { "" } == ""
+        } }
+    }
+}
+
+test "slopes: thousands of names take no long time" {
+    let rows: Vec<Row> = []
+    for i in 0u64..5_000 { for x in ["a", "b"] { rows.push(Row { x: .Text(x.clone()), g: "s$i", y: .Number((i * 37 % 4_001).to_f64()) }) } }
+    assert faults_of(drawn_from(slope_chart(rows, true, .Name))?)? == ""
+    rows.push(Row { x: .Text("a"), g: "more", y: .Number(1.0) })
+    assert refused(slope_chart(rows, true, .Name)) == "Too many series. The limit is 5000."
+    // Many rows at few places are only added up.
+    let sums: Vec<Row> = []
+    for i in 0u64..100_000 { sums.push(Row { x: .Text(if i % 2 == 0 { "a" } else { "b" }), g: "s${i % 7}", y: .Number((i % 10).to_f64()) }) }
+    assert faults_of(drawn_from(slope_chart(sums, true, .Name))?)? == ""
+}
+
+test "any slope chart passes the checks" (seed: u64, mut random: std.Tape) {
+    for _ in 0..20 {
+        let keys: Vec<str> = []
+        for _ in 0..random.pick([4u64, 12, 40][random.pick(3)]) + 1 { keys.push(if random.pick(3) == 0 { random_label(mut random) } else { ["Kent", "Leeds", "7", "Wales", "Bath", "York"][random.pick(6)].clone() }) }
+        let ends = match random.pick(4) { 0 => ["2019", "2024"], 1 => ["\"2024-01-01\"", "\"2024-01-01T09:30\""], 2 => ["-0.5", "1e9"], _ => [std.json.encode("a${random_label(mut random)}"), std.json.encode("b${random_label(mut random)}")] }
+        let size = std.f64.pow(10.0, random.pick(24).to_f64() - 12.0)
+        let (steps, base) = ([3u64, 12, 2000][random.pick(3)], [0.0f64, -1.0, 1000.0][random.pick(3)])
+        let rows: Vec<str> = []
+        for i in 0..random.pick(90) + 2 {
+            let x = if i < 2 { ends[i].clone() } else if random.pick(20) == 0 { "null" } else { ends[random.pick(2)].clone() }
+            let y = if random.pick(12) == 0 { "null" } else { digits((random.pick(steps).to_f64() / 7.0 + base) * size) }
+            rows.push("{\"x\":$x,\"y\":$y,\"g\":${if random.pick(20) == 0 { "null" } else { std.json.encode(keys[random.pick(keys.len())]) }}}")
+        }
+        let text = slope_text(std.text.join(rows, ","))
+        let w = 160.0 + random.pick(700).to_f64()
+        let d = drawn(text, .Some(w)) catch { e => { assert "$seed refused: ${e.message()} $text" == ""; continue } }
+        let faults = check(d)?
+        assert if faults.is_empty() { "" } else { "${faults[0]} | --width $w | $text" } == ""
+        assert d.scene.width <= w
+    }
+}
+
+test "slopes: a damaged spec never traps" {
+    let good = slope_text(xy("1:1:A 2:3:A 1:2:B 2:null:B null:3:B"))
+    let drew: u64 = 0
+    for i in 0..good.len() {
+        for bad in ["${good[0..i]}${good[i + 1..good.len()]}", "${good[0..i]}9${good[i + 1..good.len()]}", "${good[0..i]}é${good[i..good.len()]}"] {
+            let d = drawn(bad) catch { spec.Error.Json { .. } | spec.Error.Invalid { .. } | spec.Error.Unsupported { .. } | spec.Error.Limit { .. } => continue }
+            assert "$bad ${faults_of(d)?}" == "$bad "
+            drew += 1
+        }
+    }
+    assert drew > 40
+}
