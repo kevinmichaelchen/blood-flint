@@ -65,12 +65,14 @@ pub fn check(s: Scene) -> Vec<str> {
     faults
 }
 
-/// Every pair that overlaps by more than `room` both ways, lower index first and in order. A chart has its boxes in rows
+/// Every pair of finite boxes that overlaps by more than `room` both ways, lower index first and in order. A chart has its boxes in rows
 /// and columns, so cutting it between them, first one way and then the other, leaves few to compare.
 pub fn overlaps(boxes: Vec<Rect>, room: f64) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
+    // A hair less than `room`, so that only the last comparison decides where rounding matters.
+    let sure = room - 1.0e-6
     let all: Vec<u64> = []
-    for i in 0..boxes.len() { all.push(i) }
+    for i in 0..boxes.len() { let b = boxes[i]; if std.f64.is_finite(b.x + b.right()) && std.f64.is_finite(b.y + b.bottom()) { all.push(i) } }
     // Each part, whether to cut it between columns, and whether the other way is known not to cut it.
     let parts: Vec<(Vec<u64>, bool, bool)> = [(all, true, false)]
     let next: u64 = 0
@@ -84,7 +86,7 @@ pub fn overlaps(boxes: Vec<Rect>, room: f64) -> Vec<(u64, u64)> {
         } }
         let (piece, end, cut): (Vec<u64>, f64, bool) = ([], std.f64.NEG_INFINITY, false)
         for i in part {
-            if !piece.is_empty() && start_of(boxes[i], across) >= end - room {
+            if !piece.is_empty() && start_of(boxes[i], across) >= end - sure {
                 parts.push((std.mem.take(mut piece), !across, false))
                 end = std.f64.NEG_INFINITY
                 cut = true
@@ -97,8 +99,9 @@ pub fn overlaps(boxes: Vec<Rect>, room: f64) -> Vec<(u64, u64)> {
             let a = boxes[piece[p]]
             for q in p + 1..piece.len() {
                 let b = boxes[piece[q]]
-                if start_of(b, across) >= (if across { a.right() } else { a.bottom() }) - room { break }
-                if a.grow(-room).overlaps(b) { out.push((std.num.min(piece[p], piece[q]), std.num.max(piece[p], piece[q]))) }
+                if start_of(b, across) >= (if across { a.right() } else { a.bottom() }) - sure { break }
+                let (i, j) = (std.num.min(piece[p], piece[q]), std.num.max(piece[p], piece[q]))
+                if boxes[i].grow(-room).overlaps(boxes[j]) { out.push((i, j)) }
             }
         }
     }

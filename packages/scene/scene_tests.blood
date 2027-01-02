@@ -193,3 +193,11 @@ test "overlaps are those of comparing every pair" (seed: u64, mut random: std.Ta
     for i in 0..boxes.len() { for j in i + 1..boxes.len() { if boxes[i].grow(-0.6).overlaps(boxes[j]) { want.push((i, j)) } } }
     assert overlaps(boxes, 0.6) == want
 }
+
+test "neither rounding nor a box without a place hides an overlap" {
+    assert overlaps([Rect { x: 0.0, y: 0.0, w: 10.0, h: 3.4 }, Rect { x: 0.0, y: 2.8, w: 10.0, h: 10.0 }], 0.6) == [(0, 1)]
+    for bad in [std.f64.NAN, std.f64.INFINITY] {
+        let box = Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
+        assert overlaps([box, Rect { x: 0.0, y: 100.0, w: 10.0, h: 10.0 }, Rect { x: 0.0, y: bad, w: 10.0, h: 10.0 }, box], 0.6) == [(0, 3)]
+    }
+}
