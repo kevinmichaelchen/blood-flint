@@ -85,9 +85,9 @@ priv fn is_score(c: spec.Chart) -> bool { c.form == .Bump && (c.y.semantic == "S
 /// What the title above the plot should say.
 fn title_up(c: spec.Chart) -> str {
     let y = c.y.title
-    if is_score(c) { return if y.trim().is_empty() { "Rank" } else { "Rank (from $y)" } }
+    if is_score(c) { return if y.trim().is_empty() && c.y.title_given { "" } else if y.trim().is_empty() { "Rank" } else { "Rank (from $y)" } }
     if c.form != .RangeArea { return y.clone() }
-    let z = if c.other is .Some(e) { e.title.trim() } else { "" }
+    let z = if c.other is .Some(e) && (e.title_given || !c.y.title_given || !y.is_empty()) { e.title.trim() } else { "" }
     if y.trim() == z || z.is_empty() { y.trim().clone() } else if y.trim().is_empty() { z } else { "${y.trim()} to $z" }
 }
 
@@ -109,15 +109,18 @@ fn raw_table(c: spec.Chart) -> data.Table {
     let band = c.form == .RangeArea
     let counting = c.y.aggregate == .Some(.Count)
     let (empty, several, turned): (u64, u64, u64) = (0, 0, 0)
+    let shares: Vec<Share> = []
     for (code, rows) in groups.entries_cloned() {
         let found: Vec<(f64, f64)> = []
+        // What is not drawn needs no word on how it came about.
+        let placed = code / width < t.categories.placed()
         for i in rows {
             if counting { found.push((1.0, 1.0)); continue }
             let (low, high) = (c.y.cells[i].clone(), if band && c.other is .Some(e) { e.cells[i].clone() } else { c.y.cells[i].clone() })
-            if low is .Number(a) && high is .Number(b) { if a > b { turned += 1; found.push((b, a)) } else { found.push((a, b)) } } else { empty += 1 }
+            if low is .Number(a) && high is .Number(b) { if a > b { if placed { turned += 1 }; found.push((b, a)) } else { found.push((a, b)) } } else { empty += 1 }
         }
         if found.is_empty() { t.gaps.push((code / width, code % width)); continue }
-        if found.len() > 1 { several += 1 }
+        if found.len() > 1 && placed { several += 1 }
         let (low, high) = found[0]
         if band { for (a, b) in found { low = std.f64.min(low, a); high = std.f64.max(high, b) } }
         else if counting { high = found.len().to_f64() }
@@ -125,6 +128,11 @@ fn raw_table(c: spec.Chart) -> data.Table {
             let sum = Exact {}
             for (a, _) in found { sum.add(a) }
             high = sum.value() / if c.y.aggregate == .Some(.Mean) { found.len().to_f64() } else { 1.0 }
+        }
+        if is_score(c) {
+            let sum = Exact {}
+            for (a, _) in found { sum.add(a) }
+            shares.push(sum.over(if c.y.aggregate == .Some(.Mean) { found.len() } else { 1 }))
         }
         t.values.push(data.Value { category: code / width, series: code % width, value: high + 0.0 })
         if band { t.starts.push(low + 0.0) }
@@ -135,22 +143,25 @@ fn raw_table(c: spec.Chart) -> data.Table {
         if empty > 0 { t.notes.push(rows_with(empty, "without both ends is left out.", "without both ends are left out.")) }
         return t
     }
-    let gap = "without a value for ${c.y.field} left a gap."
-    if empty > 0 { t.notes.push(rows_with(empty, gap, gap)) }
+    if empty > 0 { t.notes.push(rows_with(empty, "without a value for ${c.y.field} is left out.", "without a value for ${c.y.field} are left out.")) }
     if several > 0 && c.y.aggregate is .None { t.notes.push("$several of the points add${if several == 1 { "s" } else { "" }} up several rows with the same category and series. Set aggregate to choose how rows combine.") }
-    if is_score(c) { rank(mut t) }
+    if is_score(c) { rank(mut t, shares) }
     t
 }
 
 /// Each value becomes one more than how many of its category are larger.
-priv fn rank(mut t: data.Table) {
+priv fn rank(mut t: data.Table, shares: Vec<Share>) {
     let i: u64 = 0
     while i < t.values.len() {
-        let all: Vec<f64> = []
+        let all: Vec<u64> = []
         let end = i
-        while end < t.values.len() && t.values[end].category == t.values[i].category { all.push(-t.values[end].value); end += 1 }
-        all.sort_by { (p: f64, q: f64) -> Ordering => by_size(p, q) }
-        for k in i..end { t.values[k].value = first_not_below(all, -t.values[k].value).to_f64() + 1.0 }
+        while end < t.values.len() && t.values[end].category == t.values[i].category { all.push(end); end += 1 }
+        all.sort_by { (p: u64, q: u64) -> Ordering => shares[q].compare(shares[p]) }
+        let larger: u64 = 0
+        for k in 0..all.len() {
+            if k > 0 && shares[all[k]].compare(shares[all[k - 1]]) != .Equal { larger = k }
+            t.values[all[k]].value = larger.to_f64() + 1.0
+        }
         i = end
     }
     t.notes.push("Ranks are worked out from the values, with the largest first.")
@@ -203,18 +214,23 @@ priv fn only_x(c: spec.Chart, of: Vec<u64>, series: Vec<str>) -> data.Table {
     t
 }
 
-/// The bandwidth of a density curve by Silverman's rule of thumb, and whether it had to be guessed.
-fn bell_width(sorted: Vec<f64>) -> (f64, bool) {
+/// What the values of a series are, if they say too little to choose a bandwidth.
+@derive(Copy, Eq)
+enum Alike { No, Zeros, Same, Near }
+
+/// The bandwidth of a density curve by Silverman's rule of thumb, and why if it had to be guessed.
+fn bell_width(sorted: Vec<f64>) -> (f64, Alike) {
     let n = sorted.len()
     let (first, last) = (sorted[0], sorted[n - 1])
     let size = std.f64.max(std.f64.abs(first), std.f64.abs(last))
     let shrink = 1.06 / std.f64.pow(n.to_f64(), 0.2)
-    if last - first <= 1.0e-9 * size { return (shrink * if size == 0.0 { 1.0 } else { 0.1 * size }, true) }
+    if size == 0.0 { return (shrink, .Zeros) }
+    if last - first <= 1.0e-9 * size { return (shrink * 0.1 * size, if first == last { .Same } else { .Near }) }
     // The mean of the squares less the square of the mean, in units of the largest size from the first.
     let (sum, squares) = (0.0f64, 0.0f64)
     for v in sorted { let d = (v - first) / (last - first) - 0.5; sum += d; squares += d * d }
     let mean = sum / n.to_f64()
     let spread = std.f64.sqrt(squares / n.to_f64() - mean * mean) * (last - first)
     let quarters = (sorted[3 * (n - 1) / 4] - sorted[(n - 1) / 4]) / 1.34
-    (shrink * if quarters > 1.0e-9 * size && quarters < spread { quarters } else { spread }, false)
+    (shrink * if quarters > 1.0e-9 * size && quarters < spread { quarters } else { spread }, .No)
 }

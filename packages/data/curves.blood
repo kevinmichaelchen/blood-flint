@@ -19,7 +19,7 @@ pub fn range(c: spec.Chart) -> Table fails { spec.Error } {
         }
         let code = at[i] * width + of[i]
         if c.y.cells[i] is .Number(a) && y2.cells[i] is .Number(b) {
-            if a > b { swapped += 1 }
+            if a > b && at[i] < categories.placed() { swapped += 1 }
             found.push((code, std.f64.min(a, b) + 0.0, std.f64.max(a, b) + 0.0))
         } else { holes.push(code) }
     }
@@ -34,7 +34,7 @@ pub fn range(c: spec.Chart) -> Table fails { spec.Error } {
             t.starts[n - 1] = std.f64.min(t.starts[n - 1], low)
             t.values[n - 1].value = std.f64.max(t.values[n - 1].value, high)
             rows += 1
-            if rows == 2 { repeated += 1 }
+            if rows == 2 && code / width < t.categories.placed() { repeated += 1 }
             continue
         }
         rows = 1
@@ -122,8 +122,11 @@ pub struct Estimate {
     pub table: Table
     /// One for each series that has values.
     pub bandwidths: Vec<f64> = []
-    /// Whether any series has values that are all the same, which say nothing about how wide to make its curve.
-    pub guessed: bool = false
+    /// Whether any series has values that are all zero, all the same or nearly so. They say nothing about how wide to
+    /// make its curve.
+    pub zeros: bool = false
+    pub same: bool = false
+    pub near: bool = false
 }
 
 /// Silverman's rule of thumb: 1.06 times the smaller of the standard deviation and the quartile range over 1.34, over
@@ -161,8 +164,8 @@ pub fn density(c: spec.Chart) -> Estimate fails { spec.Error } {
         let (end, rows) = end_of(all, i)
         let (first, last) = (all[i].value, all[end - 1].value)
         let width = if silverman(all[i..end], rows) is .Some(w) { w } else {
-            out.guessed = true
             let size = std.f64.max(std.f64.abs(first), std.f64.abs(last))
+            if size == 0.0 { out.zeros = true } else if first == last { out.same = true } else { out.near = true }
             1.06 * (if size > 0.0 { size / 10.0 } else { 1.0 }) * std.f64.pow(rows.to_f64(), -0.2)
         }
         let (from, to) = (first - PAST * width, last + PAST * width)
@@ -193,12 +196,22 @@ pub fn density(c: spec.Chart) -> Estimate fails { spec.Error } {
 /// The sizes of a streamgraph, which has no side for values below zero.
 pub fn stream(c: spec.Chart) -> Table fails { spec.Error } {
     let t = group(c)?
-    if c.y.aggregate != .Some(.Count) { for cell in c.y.cells { if cell is .Number(n) && n < 0.0 { fail .Unsupported { names: ["negative values in a Streamgraph (${c.y.field})"] } } } }
+    // A row without a place is not drawn, whatever it holds.
+    let (at, l) = number_categories(c.x)?
+    if c.y.aggregate != .Some(.Count) { for i in 0..c.rows { if at[i] < l.placed() && c.y.cells[i] is .Number(n) && n < 0.0 { fail .Unsupported { names: ["negative values in a Streamgraph (${c.y.field})"] } } } }
     t
 }
 
 /// Whether the values are sizes and not standings. A rank says which comes first, and a score only leads to it.
 priv fn is_ranked(c: spec.Chart) -> bool { c.y.semantic == "Score" || c.y.semantic == "Level" }
+
+/// Compares two values of a bump chart by what they add up. The values themselves are rounded, and say enough where
+/// they are far apart.
+priv fn by_total(t: Table, i: u64, k: u64) -> Ordering {
+    let (a, b) = (t.values[i].value, t.values[k].value)
+    if std.f64.abs(a - b) > SAME * std.f64.max(std.f64.abs(a), std.f64.abs(b)) { return by_size(a, b) }
+    t.totals[i].0.against(t.totals[i].1, t.totals[k].0, t.totals[k].1)
+}
 
 /// The standings of a bump chart, as given or worked out. Equal values share a rank, and the next one is skipped.
 pub fn bump(c: spec.Chart) -> Table fails { spec.Error } {
@@ -206,15 +219,17 @@ pub fn bump(c: spec.Chart) -> Table fails { spec.Error } {
     if !is_ranked(c) { return t }
     let i: u64 = 0
     while i < t.values.len() {
-        let order: Vec<(f64, u64)> = []
+        let order: Vec<u64> = []
         let end = i
-        while end < t.values.len() && t.values[end].category == t.values[i].category { order.push((t.values[end].value, end)); end += 1 }
-        order.sort_by { (a: (f64, u64), b: (f64, u64)) -> Ordering => by_size(b.0, a.0) }
+        while end < t.values.len() && t.values[end].category == t.values[i].category { order.push(end); end += 1 }
+        order.sort_by { (a: u64, b: u64) -> Ordering => by_total(t, b, a) }
+        let ranks: Vec<f64> = []
         let rank: u64 = 0
         for k in 0..order.len() {
-            if k == 0 || order[k].0 != order[k - 1].0 { rank = k + 1 }
-            t.values[order[k].1].value = rank.to_f64()
+            if k == 0 || by_total(t, order[k], order[k - 1]) != .Equal { rank = k + 1 }
+            ranks.push(rank.to_f64())
         }
+        for k in 0..order.len() { t.values[order[k]].value = ranks[k] }
         i = end
     }
     t.notes.push("Ranks are worked out from the values, with the largest first.")

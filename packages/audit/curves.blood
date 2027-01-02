@@ -17,7 +17,7 @@ fn read_bar(mut a: Auditor, t: data.Table, s: scene.Scene, seen: Seen) -> Option
     if w.at.right() > x - 3.0 || w.at.y > y1 || w.at.bottom() < y0 { a.add(.Axis, "\"${w.text}\" is not beside the scale bar") }
     if size <= 0.0 || y1 - y0 < 12.0 || y0 < plot.y - SLACK || y1 > plot.bottom() + SLACK { a.add(.Axis, "the scale bar is ${y1 - y0} px long") }
     let span = size / (y1 - y0) * plot.h
-    let any = for v in t.values { if v.value != 0.0 { break true } } else { false }
+    let any = for v in t.values { if v.value != 0.0 && v.category < t.categories.placed() { break true } } else { false }
     // The widest stack is as high as the plot.
     let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
     for l in seen.areas { for part in l.parts { let (_, p, _, q) = extent_of(part); top = std.f64.min(top, p); bottom = std.f64.max(bottom, q) }; for b in l.boxes { top = std.f64.min(top, b.y); bottom = std.f64.max(bottom, b.bottom()) } }
@@ -66,7 +66,7 @@ fn check_range(mut a: Auditor, t: data.Table, drawing: scene.Scene, seen: Seen, 
     let runs = runs_of(t, at.len())
     let (next, thin, kept) = (0u64, 0u64, 0u64)
     let lone: Vec<(u64, f64)> = []
-    let (tops, bottoms): (Vec<Ink>, Vec<Ink>) = ([], [])
+    let inks: Vec<Ink> = []
     for s in 0..runs.len() {
         if runs[s].is_empty() { continue }
         let name = if t.series.is_empty() { "" } else { t.series[s].clone() }
@@ -103,27 +103,28 @@ fn check_range(mut a: Auditor, t: data.Table, drawing: scene.Scene, seen: Seen, 
             let n = run.len()
             let top: Vec<(f64, f64)> = [corners[2 * n - 1]]
             let bottom: Vec<(f64, f64)> = []
-            let thick = 0.0
+            let seen_px = 0.0
             for j in 0..n {
                 top.push(corners[j])
                 bottom.push(corners[2 * n - 1 - j])
-                thick = std.f64.max(thick, written(corners[2 * n - 1 - j].1) - written(corners[j].1))
+                if j > 0 {
+                    let (here, next) = (written(corners[2 * n - j].1) - written(corners[j - 1].1), written(corners[2 * n - 1 - j].1) - written(corners[j].1))
+                    seen_px += solid_px(written(corners[j].0) - written(corners[j - 1].0), here, next)
+                }
             }
             top.push(corners[n])
-            if thick < 1.0 || written(corners[n - 1].0) - written(corners[0].0) < 1.0 { thin += 1 }
+            if is_unseen(seen_px) { thin += 1 }
             above.push(move top)
             below.push(move bottom)
         }
         if parts != seen.areas[k].parts.len() || boxes != seen.areas[k].boxes.len() { a.add(.Areas, "the band \"$name\" has more parts than its values"); return }
-        let ink = ink_of(above)
-        ink.dots = dots
-        sort_spots(mut ink.dots)
-        tops.push(move ink)
-        bottoms.push(ink_of(below))
+        let ink = Ink { solid: joined(mut dots) }
+        ink.take(above)
+        ink.take(below)
+        inks.push(move ink)
     }
     if next != seen.areas.len() || next != seen.edges.len() { a.add(.Areas, "$next series but ${seen.areas.len()} bands"); return }
-    let covered: u64 = 0
-    for i in 0..tops.len() { for j in i + 1..tops.len() { if hidden_by(tops[j], tops[i]) && hidden_by(bottoms[j], bottoms[i]) { covered += 1; break } } }
+    let covered = count_hidden(inks)
     check_count(mut a, .Areas, covered, " band lies under another all the way, and cannot be seen.", " bands lie under another all the way, and cannot be seen.", notes)
     check_thin(mut a, thin, lone, notes)
     check_lost(mut a, .Areas, t.values.len() - kept, notes)
@@ -163,14 +164,16 @@ priv fn is_rounded(text: str, v: f64) -> bool {
 }
 
 /// Checks the one note on how the curves were made, and the bandwidths in it.
-priv fn check_method(mut a: Auditor, widths: Vec<f64>, guessed: bool, notes: Vec<str>) {
+priv fn check_method(mut a: Auditor, widths: Vec<f64>, kinds: Vec<Alike>, notes: Vec<str>) {
     let found: Vec<str> = []
     for n in notes { if n.contains("andwidth") || n.starts_with("Densit") { found.push(n.clone()) } }
     if found.len() != if widths.is_empty() { 0 } else { 1 } { a.add(.Areas, "${found.len()} notes say how the curves were made"); return }
     if widths.is_empty() { return }
     let (low, high) = (std.f64.INFINITY, 0.0f64)
     for w in widths { low = std.f64.min(low, w); high = std.f64.max(high, w) }
-    let end = " by Silverman's rule${if guessed { ", or from a tenth of the value where all are the same" } else { "" }}. Each has an area of 1."
+    let (same, near) = (kinds.contains(.Same), kinds.contains(.Near))
+    let how = if same && near { "the same or nearly the same" } else if near { "nearly the same" } else { "the same" }
+    let end = " by Silverman's rule${if same || near { ", or from a tenth of the value where all are $how" } else { "" }}${if kinds.contains(.Zeros) { ", or from a spread of 1 where all are zero" } else { "" }}. Each has an area of 1."
     let n = found[0]
     let (one, several) = ("Densities are Gaussian estimates with a bandwidth of ", "Densities are Gaussian estimates with bandwidths from ")
     let right = if !n.ends_with(end) { false }
@@ -193,7 +196,7 @@ fn check_density(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis:
     let one = t.values.len() == 1
     if seen.lines.len() != (if one { 0 } else { t.values.len() }) || seen.areas.len() != (if one { 1 } else { 0 }) { a.add(.Areas, "${t.values.len()} series but ${seen.lines.len()} lines and ${seen.areas.len()} areas"); return }
     let widths: Vec<f64> = []
-    let guessed = false
+    let kinds: Vec<Alike> = []
     let odd: u64 = 0
     let .Numbers { values: span, .. } = t.categories else { return }
     for k in 0..t.values.len() {
@@ -210,9 +213,9 @@ fn check_density(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis:
             curve.truncate(n - 2)
         }
         let n = curve.len()
-        let (w, guess) = bell_width(all[s])
+        let (w, kind) = bell_width(all[s])
         widths.push(w)
-        guessed = guessed || guess
+        kinds.push(kind)
         // In bandwidths from the first value, as the numbers themselves can be very large or small.
         let length = (all[s][all[s].len() - 1] - all[s][0]) / w
         let step = (length + 6.0) / (n - 1).to_f64()
@@ -245,7 +248,7 @@ fn check_density(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis:
         shown = shown * ((span[1] - span[0]) / (right - left)) * (axis.span / (axis.bottom - axis.top))
         if written(x1) - written(x0) < 1.0 || written(axis.zero) - written(y0) < 1.0 || shown < 0.95 || shown > 1.05 { odd += 1 }
     }
-    check_method(mut a, widths, guessed, notes)
+    check_method(mut a, widths, kinds, notes)
     check_count(mut a, .Areas, odd, " curve is too narrow or too flat to be seen at its true size.", " curves are too narrow or too flat to be seen at their true size.", notes)
     check_hidden(mut a, seen.lines, notes)
 }

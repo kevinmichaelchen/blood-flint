@@ -56,3 +56,30 @@ fn Exact.less(e: Exact, other: Exact) -> Exact {
     for k in 0..other.columns.len() { out.columns[k] -= other.columns[k] }
     out
 }
+
+/// A sum without the empty columns above and below its digits, and how many rows it is shared by.
+struct Share { from: u64, digits: Vec<i64>, rows: i64 }
+
+fn Exact.over(e: Exact, rows: u64) -> Share {
+    let (sign, d) = e.signed()
+    let (from, to) = (0u64, d.len())
+    while from < to && d[from] == 0 { from += 1 }
+    while to > from && d[to - 1] == 0 { to -= 1 }
+    let out = Share { from, digits: [], rows: rows.to_i64() }
+    for k in from..to { out.digits.push(sign * d[k]) }
+    out
+}
+
+priv fn Share.digit(s: Share, column: u64) -> i64 { if column < s.from || column >= s.from + s.digits.len() { 0 } else { s.digits[column - s.from] } }
+
+/// Compares two shares on paper: each sum as often as the other has rows, one less the other, column by column.
+fn Share.compare(p: Share, q: Share) -> Ordering {
+    let (carry, any): (i64, bool) = (0, false)
+    for k in std.num.min(p.from, q.from)..std.num.max(p.from + p.digits.len(), q.from + q.digits.len()) {
+        let all = p.digit(k) * q.rows - q.digit(k) * p.rows + carry
+        let digit = (all % 10 + 10) % 10
+        any = any || digit != 0
+        carry = (all - digit) / 10
+    }
+    if carry < 0 { .Less } else if carry > 0 || any { .Greater } else { .Equal }
+}

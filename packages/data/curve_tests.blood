@@ -72,9 +72,12 @@ test "curve data: the bandwidth is Silverman's" {
     // All the same: a tenth of their size, or 1.
     for (text, want) in [("7", 0.742f64), ("-7 -7", 0.742 * std.f64.pow(2.0, -0.2)), ("0", 1.06)] {
         let e = density(curve_of(.Density, text))?
-        assert e.guessed && about(e.bandwidths[0], want)
+        assert e.zeros == (text == "0") && e.same != e.zeros && !e.near && about(e.bandwidths[0], want)
     }
-    assert !density(curve_of(.Density, "1 2"))?.guessed
+    let e = density(curve_of(.Density, "1 2"))?
+    assert !e.zeros && !e.same && !e.near
+    let n = density(curve_of(.Density, "1 1.0000000001"))?
+    assert n.near && !n.zeros && !n.same
 }
 
 test "curve data: each density has an area of 1 and ends three bandwidths past its values" {

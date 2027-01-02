@@ -18,18 +18,20 @@ priv fn bands_of(p: plot.Plot, t: data.Table, low: Vec<Point>, high: Vec<Point>)
     while i < high.len() {
         let first = i
         let (there, back): (Vec<(f64, f64)>, Vec<(f64, f64)>) = ([], [])
-        let thick = 0.0
+        let (seen, before): (f64, (f64, f64)) = (0.0, (0.0, 0.0))
         while i < high.len() && (i == first || !high[i].breaks) {
             let x = p.x_at(t.categories, high[i].category)
             let (a, b) = (p.y_at(low[i].value), p.y_at(high[i].value))
             there.push((x, b))
             back.push((x, a))
-            thick = std.f64.max(thick, written(a) - written(b))
+            let now = (written(x), written(a) - written(b))
+            if i > first { seen += thick_part(now.0 - before.0, before.1, now.1) }
+            before = now
             i += 1
         }
         let n = there.len() - 1
         let ((x0, y0), (x1, y1)) = (there[0], back[n])
-        if thick < 1.0 || (n > 0 && written(x1) - written(x0) < 1.0) { out.thin += 1 }
+        if if n == 0 { before.1 < 1.0 } else { seen < LEAST_PART } { out.thin += 1 }
         if n == 0 {
             out.shapes.push(.Box { rect: scene.Rect { x: x0 - SLIVER, y: y0, w: 2.0 * SLIVER, h: y1 - y0 }, radius: 0.0 })
             out.lone.push((written(x0 - SLIVER), written(y0), written(y1)))
@@ -78,20 +80,23 @@ pub fn draw_range<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<st
 
     let notes = plot.all_notes(t, p)
     plot.note_lost(mut notes, t.values.len() - kept)
-    let (thin, hidden): (u64, u64) = (0, 0)
-    let (tops, bottoms, lone): (Vec<Shown>, Vec<Shown>, Vec<(f64, f64)>) = ([], [], [])
+    let thin: u64 = 0
+    let (edges, lone): (Vec<Ink>, Vec<(f64, f64)>) = ([], [])
     for b in all {
         thin += b.thin
         for at in b.places { lone.push(at) }
         if b.shapes.is_empty() { continue }
-        let top = shown(b.tops)
-        top.dots = b.lone.clone()
-        tops.push(move top)
-        bottoms.push(shown(b.bottoms))
+        // All edges are on top of all fills. If one covers another all round, its fill does so too. Box edges are as
+        // thick as the boxes are wide, so these count as solid.
+        let ink = Ink {}
+        ink.follow(b.tops)
+        ink.follow(b.bottoms)
+        let boxes = b.lone.clone()
+        ink.mark(mut boxes)
+        ink.close()
+        edges.push(move ink)
     }
-    for i in 0..tops.len() {
-        for j in i + 1..tops.len() { if hides(tops[j], tops[i]) && hides(bottoms[j], bottoms[i]) { hidden += 1; break } }
-    }
+    let hidden = hidden_in(mut edges)
     if hidden > 0 { notes.push("$hidden ${if hidden == 1 { "band lies" } else { "bands lie" }} under another all the way, and cannot be seen.") }
     note_thin(mut notes, thin, crowded(mut lone))
     (p.scene, notes)
@@ -142,7 +147,10 @@ priv fn method(e: data.Estimate) -> str {
     for w in e.bandwidths { low = std.f64.min(low, w); high = std.f64.max(high, w) }
     let (a, b) = (rough(low), rough(high))
     let width = if a == b { "a bandwidth of $a" } else { "bandwidths from $a to $b" }
-    "Densities are Gaussian estimates with $width by Silverman's rule${if e.guessed { ", or from a tenth of the value where all are the same" } else { "" }}. Each has an area of 1."
+    // Without any spread to go by, one is made up.
+    let guess = if e.same && e.near { ", or from a tenth of the value where all are the same or nearly the same" } else if e.same { ", or from a tenth of the value where all are the same" } else if e.near { ", or from a tenth of the value where all are nearly the same" } else { "" }
+    if e.zeros { guess.push(", or from a spread of 1 where all are zero") }
+    "Densities are Gaussian estimates with $width by Silverman's rule$guess. Each has an area of 1."
 }
 
 /// The least that a curve can have of its width, its height and its area, and still be read.

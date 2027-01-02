@@ -53,18 +53,61 @@ priv fn sides(part: Vec<(f64, f64)>) -> Option<Sides> {
 priv fn both_at(side: Vec<(f64, f64)>, x: f64) -> (f64, f64) {
     let (lo, hi) = (0u64, side.len())
     while lo < hi { let mid = (lo + hi) / 2; if side[mid].0 < x { lo = mid + 1 } else { hi = mid } }
-    (side[lo].1, height_at(side, x))
+    let after = height_at(side, x)
+    (if lo < side.len() && side[lo].0 == x { side[lo].1 } else { after }, after)
 }
 
-/// Whether the SVG shows less than a pixel of a shape, one way or the other.
-priv fn is_thin(s: Sides) -> bool {
-    let n = s.there.len() - 1
-    if written(s.there[n].0) - written(s.there[0].0) < 1.0 { return true }
-    for side in [s.there.clone(), s.back.clone()] { for (x, _) in side {
-        let ((p, q), (r, v)) = (both_at(s.there, x), both_at(s.back, x))
-        if std.f64.abs(written(p) - written(r)) >= 1.0 || std.f64.abs(written(q) - written(v)) >= 1.0 { return false }
-    } }
-    true
+/// How many px of a shape between two places are at least a pixel thick, as the SVG writes it.
+priv fn seen_between(s: Sides, from: f64, to: f64) -> f64 {
+    let at: Vec<f64> = []
+    for side in [s.there.clone(), s.back.clone()] {
+        let (lo, hi) = (0u64, side.len())
+        while lo < hi { let mid = (lo + hi) / 2; if side[mid].0 < from - 1.0e-6 { lo = mid + 1 } else { hi = mid } }
+        while lo < side.len() && side[lo].0 <= to + 1.0e-6 { at.push(side[lo].0); lo += 1 }
+    }
+    at.push(from)
+    at.push(to)
+    at.sort_by { (p: f64, q: f64) -> Ordering => by_size(p, q) }
+    let px = 0.0
+    for i in 1..std.num.max(at.len(), 1) {
+        let (x0, x1) = (at[i - 1], at[i])
+        if x0 == x1 { continue }
+        let ((_, a), (_, b)) = (both_at(s.there, x0), both_at(s.back, x0))
+        let ((c, _), (d, _)) = (both_at(s.there, x1), both_at(s.back, x1))
+        px += solid_px(written(x1) - written(x0), std.f64.abs(written(a) - written(b)), std.f64.abs(written(c) - written(d)))
+    }
+    px
+}
+
+/// The corner that a place must be, as the places here come from labels, which are rounded.
+priv fn nearest(s: Sides, x: f64) -> f64 {
+    let (best, off) = (x, 0.05f64)
+    for side in [s.there.clone(), s.back.clone()] {
+        let (lo, hi) = (0u64, side.len())
+        while lo < hi { let mid = (lo + hi) / 2; if side[mid].0 < x { lo = mid + 1 } else { hi = mid } }
+        for k in (if lo > 0 { lo - 1 } else { 0 })..std.num.min(lo + 1, side.len()) {
+            if std.f64.abs(side[k].0 - x) < off { best = side[k].0; off = std.f64.abs(side[k].0 - x) }
+        }
+    }
+    best
+}
+
+/// From where to where a run is not zero, each time. `at` has the places of the categories.
+priv fn stretches(run: Vec<(u64, f64)>, at: Vec<f64>, shape: Sides) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let from = nearest(shape, at[run[0].0])
+    for i in 1..run.len() {
+        let ((c, v), (d, w)) = (run[i - 1], run[i])
+        if v == 0.0 { from = nearest(shape, at[c]) }
+        if (v < 0.0 && w > 0.0) || (v > 0.0 && w < 0.0) {
+            let x = nearest(shape, at[c] + (at[d] - at[c]) * (v / (v - w)))
+            out.push((from, x))
+            from = x
+        }
+        // One ends at a zero, and at the end of the run.
+        if (w == 0.0 && v != 0.0) || (w != 0.0 && i + 1 == run.len()) { out.push((from, nearest(shape, at[d]))) }
+    }
+    out
 }
 
 /// A streamgraph is `centred`: its stacks have zero in the middle.
@@ -125,7 +168,9 @@ fn check_areas(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, centred: b
                 let .Some(shape) = sides(drawn.parts[parts]) else { a.add(.Areas, "the area \"$name\" turns back"); return }
                 let (l, r) = (shape.there[0].0, shape.there[shape.there.len() - 1].0)
                 if std.f64.abs(l - x0) > 0.05 || std.f64.abs(r - x1) > 0.05 { a.add(.Areas, "the area \"$name\" goes from $l to $r, not $x0 to $x1"); return }
-                if is_thin(shape) { thin += 1 }
+                let all = stretches(run, at, shape)
+                if all.is_empty() { thin += 1 }
+                for (from, to) in all { if is_unseen(seen_between(shape, from, to)) { thin += 1 } }
                 shapes[s].push(move shape)
             }
             parts += 1

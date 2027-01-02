@@ -72,7 +72,7 @@ test "a missing value leaves a gap, which is not a zero" {
     let t = group(chart(["a", "a", "b"], ["s", "t", "s"], [0.0, 999.0, 2.0], .Some(.Name)))?
     assert t.values == [Value { category: 0, series: 0, value: 0.0 }, Value { category: 1, series: 0, value: 2.0 }]
     assert t.series == ["s", "t"]
-    assert t.notes == ["1 row without a value for y left a gap."]
+    assert t.notes == ["1 row without a value for y is left out."]
 }
 
 test "rows without a category or series are kept and named" {
