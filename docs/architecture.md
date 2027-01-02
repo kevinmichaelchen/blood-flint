@@ -35,7 +35,7 @@ These are targets, not claims, and goal 4 is the least certain. "No broken chart
 | `Bars` | Every value has one bar or part of a stack, in its own place, as long as the axis says. A bar is at least 1 px. Parts of a stack keep their true size, and a note counts those under 1 px. The rows in each bin of a histogram are counted again from the spec, and a waterfall's steps are added up again. A sideways bar shows a whole pixel of its thickness wherever there is room, and a note counts those that do not. Each row of a Gantt chart has a bar with its own task, series, start and end |
 | `Sticks` | Every value of a lollipop chart is a dot at its own height, on a line from zero |
 | `Goals` | Every goal of a bullet chart has a mark at its value. The colour and the legend say whether the bar reaches it, to the last digit |
-| `Lines` | Every value is a point on its series' line, at its own height and its true place in time. A line breaks only where a row has no value. A value alone gets a dot. A note counts values without a date, and lines that another covers, whatever the order and the corners. ECDF steps and bump lines are lines too, and a density curve is checked against the curve worked out from the rows |
+| `Lines` | Every value is a point on its series' line, at its own height and its true place in time. A line breaks only where a row has no value. A value alone gets a dot. A note counts values without a date, and lines hidden by one drawn later: that has a point at each of the same places, within half a pixel, and none between. ECDF steps and bump lines are lines too, and a density curve is checked against the curve worked out from the rows |
 | `Areas` | At every place along x, each series is as thick as its value there, and rests on those before it on the same side of zero. Nothing is drawn beside a row without a value. Checked at five cuts between each two dates. A value with no neighbour is a box 2 px wide on top of the rest. Notes count values estimated between two others, and areas under 1 px. A band of a range area lies between its two values. A density curve that is more than 5% off in size when written, or too small to see, is noted |
 | `Points` | Every row of a scatter plot is a dot at its own values, and all dots are the same size. A note counts rows without a place, and dots exactly on others |
 | `Round` | Every slice, wedge and spoke is at its share of the circle, in order and in its colour, and as large as its value: pies by angle, roses by area, radars by distance on one scale. The outline of a radar breaks only at a spoke without a value. Notes count slices under 1 px and outlines that others hide |
@@ -67,7 +67,8 @@ Tests in `packages/flint/sweep_tests.blood` draw and check about 2,271,000 chart
 What the promises do not cover yet:
 
 - **Everything that makes a chart easy to read.** Bars 1 px wide still pass, and so does a tangle of a hundred lines.
-- **Lines and dots that partly cover each other.** Only a line that one other hides from end to end, not one that several hide together, or a dot exactly on another, gets a note.
+- **Lines and dots that partly cover each other.** A note counts a line only if one later line goes through the same places all the way, and a dot only if it is exactly on another. So a line hidden by several others together, or by one with other places, goes unnoted, and so does a narrow band under a wider one.
+- **Thin parts of an area.** A note counts areas with less than a pixel to see as a whole. Part of a visible area can be too thin to see without one.
 - **Real fonts.** Text widths come from `scene`'s Helvetica table, so a viewer's fallback font can differ.
 
 ## The layout search
