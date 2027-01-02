@@ -80,5 +80,5 @@ MUTANTS = [
     ("../plot/text.blood", ' || n == 0x25CC', ''),
     ("../unicode/unicode.blood", '0x11A7 + at % 28', '0x11A8 + at % 28'),
     ("../audit/audit.blood", 'if on && picks_form(n)', 'if false && picks_form(n)'),
-    ("../audit/audit.blood", 'if !picks_form(c) { take_apart(mut letters, c) }', 'if !picks_form(c) { letters.push(c) }'),
+    ("../audit/audit.blood", 'if !picks_form(c) { take_apart(mut letters, c) }', 'if !picks_form(c) { let n: u32 = c; letters.push(n) }'),
 ]
