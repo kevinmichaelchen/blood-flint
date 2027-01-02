@@ -1,0 +1,154 @@
+/// The groups of box plots, strip plots and violins, which keep every row, and what sums up a group.
+namespace data
+
+/// The rows of one category and series are `table.values[from..to]`, from small to large.
+@derive(Copy, Eq, Show)
+pub struct Group { pub category: u64, pub series: u64, pub from: u64, pub to: u64 }
+
+pub struct Spread { pub table: Table, pub groups: Vec<Group> }
+
+/// Fewer values than this say too little for quartiles or a curve.
+pub const FEW: u64 = 5
+
+pub fn Spread.numbers(d: Spread, g: Group) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(g.to - g.from)
+    for i in g.from..g.to { out.push(d.table.values[i].value) }
+    out
+}
+
+/// One value for each row that has one, by category, series and size.
+pub fn spread(c: spec.Chart) -> Spread fails { spec.Error } {
+    let sideways = is_on_x(c)
+    let (across, up) = (names_of(c), measure_of(c))
+    let channel = if sideways { "x" } else { "y" }
+    if is_measure(across) { fail .Unsupported { names: ["a number on both axes (chart_spec.encodings.x and y are both measures)"] } }
+    if up.kind is .Some(.Name) | .Some(.Date) { fail .Unsupported { names: ["a category or date on $channel (chart_spec.encodings.$channel must be a measure)"] } }
+    if across.kind is .None && all_number(across.cells) { fail .Invalid { message: "${across.field} holds numbers. Give it a semantic type such as Year or Category to use it as a category." } }
+    let (at, categories) = number_categories(across)?
+    let (of, series) = number_series(c)
+    let width = std.num.max(series.len(), 1)
+    let found: Vec<(u64, f64)> = []
+    for i in 0..c.rows {
+        match up.cells[i] {
+            // Adding zero makes -0 into 0.
+            .Number(n) => found.push((at[i] * width + of[i], n + 0.0)),
+            .Missing => {}
+            .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${up.field} is not a number." },
+        }
+    }
+    found.sort_by { (a: (u64, f64), b: (u64, f64)) -> Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else { by_size(a.1, b.1) } }
+    let notes: Vec<str> = []
+    note_left_out(mut notes, c.rows - found.len(), up.field)
+    let values = Vec.with_capacity<Value>(found.len())
+    let groups: Vec<Group> = []
+    for i in 0..found.len() {
+        let (code, v) = found[i]
+        if i == 0 || code != found[i - 1].0 { groups.push(Group { category: code / width, series: code % width, from: i, to: i }) }
+        groups[groups.len() - 1].to = i + 1
+        values.push(Value { category: code / width, series: code % width, value: v })
+    }
+    Spread { table: Table { categories, series, values, gaps: [], notes, sideways }, groups }
+}
+
+/// The five numbers of a box plot, and how many values lie beyond its whiskers.
+pub struct Summary {
+    /// Where the whiskers end. A side without a value between the box and the limit ends with the box.
+    pub low: f64
+    pub q1: f64
+    pub median: f64
+    pub q3: f64
+    pub high: f64
+    /// The values before `below` and those from `above` on are outliers.
+    pub below: u64
+    pub above: u64
+}
+
+/// The value `k` quarters of the way through, on the straight line between the two nearest to it.
+priv fn quarter(sorted: [f64], k: u64) -> f64 {
+    let (i, rest) = ((sorted.len() - 1) * k / 4, (sorted.len() - 1) * k % 4)
+    if rest == 0 { sorted[i] } else { sorted[i] + (sorted[i + 1] - sorted[i]) * (rest.to_f64() / 4.0) }
+}
+
+/// Adds four times a quartile to `s`, `times` times, without rounding.
+priv fn add_quarter(mut s: Sum, sorted: [f64], k: u64, times: i64) {
+    let (i, rest) = ((sorted.len() - 1) * k / 4, (sorted.len() - 1) * k % 4)
+    let sign = if times < 0 { -1.0 } else { 1.0 }
+    for _ in 0..std.num.max(times, -times) { for j in 0u64..4 { s.add(sign * sorted[if j < rest { i + 1 } else { i }]) } }
+}
+
+/// Whether `v` is more than 1.5 lengths of the box away from it: from the third quartile up, or from the first one down.
+/// A value right at the limit is not, which rounding could hide, so close calls are made with every digit.
+priv fn is_beyond(sorted: [f64], v: f64, up: bool) -> bool {
+    let (q1, q3) = (quarter(sorted, 1), quarter(sorted, 3))
+    let limit = if up { q3 + 1.5 * (q3 - q1) } else { q1 - 1.5 * (q3 - q1) }
+    let size = std.f64.max(std.f64.abs(v), std.f64.max(std.f64.abs(q1), std.f64.abs(q3)))
+    if std.f64.abs(v - limit) > SAME * size { return (v > limit) == up }
+    // Eight times the value less eight times the limit.
+    let s = Sum {}
+    for _ in 0..8 { s.add(v) }
+    add_quarter(mut s, sorted, 1, if up { 3 } else { -5 })
+    add_quarter(mut s, sorted, 3, if up { -5 } else { 3 })
+    s.against(1, Sum {}, 1) == if up { Ordering.Greater } else { Ordering.Less }
+}
+
+/// Sums up values that are in order.
+pub fn summary(sorted: [f64]) -> Summary {
+    let n = sorted.len()
+    // Only the ends can be beyond, so the first that is not can be searched for.
+    let (below, end) = (0u64, n)
+    while below < end { let mid = (below + end) / 2; if is_beyond(sorted, sorted[mid], false) { below = mid + 1 } else { end = mid } }
+    let (above, last) = (below, n)
+    while above < last { let mid = (above + last) / 2; if is_beyond(sorted, sorted[mid], true) { last = mid } else { above = mid + 1 } }
+    let (q1, q3) = (quarter(sorted, 1), quarter(sorted, 3))
+    Summary { low: std.f64.min(sorted[below], q1), q1, median: quarter(sorted, 2), q3, high: std.f64.max(sorted[above - 1], q3), below, above }
+}
+
+pub struct Curve {
+    pub bandwidth: f64
+    /// All values are nearly the same, so their spread says nothing about the bandwidth.
+    pub near: bool
+    /// How high the curve is as a share of its highest point, at even steps from the smallest value to the largest.
+    pub shares: Vec<f64>
+}
+
+/// A bell is next to nothing so many bandwidths from its middle.
+priv const FAR: f64 = 9.0
+
+/// The density curve of values that are in order, between the first and the last. None if these are equal. `used`
+/// counts the points of all curves.
+pub fn curve(sorted: [f64], mut used: u64) -> Option<Curve> fails { spec.Error } {
+    let (first, last) = (sorted[0], sorted[sorted.len() - 1])
+    if first == last { return .None }
+    let all: Vec<Repeat> = []
+    for v in sorted {
+        let n = all.len()
+        if n > 0 && all[n - 1].value == v { all[n - 1].rows += 1 } else { all.push(Repeat { series: 0, value: v, rows: 1 }) }
+    }
+    let rows = sorted.len()
+    let spread = silverman(all, rows)
+    // As the density plot does.
+    let width = spread ?? 0.106 * std.f64.max(std.f64.abs(first), std.f64.abs(last)) * std.f64.pow(rows.to_f64(), -0.2)
+    let span = last - first
+    let steps = std.f64.max(std.f64.ceil(span / width * PER_BANDWIDTH - 1.0e-9), 1.0)
+    if used.to_f64() + steps >= MAX_POINTS.to_f64() { fail .Limit { what: "points of violins${if steps >= MAX_POINTS.to_f64() { ", as the values are far apart for how close most of them are" } else { "" }}", max: MAX_POINTS } }
+    let n = steps.to_u64()
+    used += n + 1
+    let out = Curve { bandwidth: width, near: spread is .None, shares: Vec.with_capacity<f64>(n + 1) }
+    let (top, from) = (0.0f64, 0u64)
+    for k in 0..=n {
+        let x = k.to_f64() / steps * (span / width)
+        // Each value is near few points, so this takes no longer for many values than for many points.
+        while (all[from].value - first) / width < x - FAR { from += 1 }
+        let (sum, i) = (0.0f64, from)
+        while i < all.len() {
+            let z = (all[i].value - first) / width - x
+            if z > FAR { break }
+            sum += all[i].rows.to_f64() * std.f64.exp(-0.5 * z * z)
+            i += 1
+        }
+        top = std.f64.max(top, sum)
+        out.shares.push(sum)
+    }
+    for s in mut out.shares { s = s / top }
+    .Some(out)
+}

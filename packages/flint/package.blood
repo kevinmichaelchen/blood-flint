@@ -4,5 +4,5 @@ Package {
     version: "0.1.0"
     src: "."
     caps: []
-    deps: [Dep { name: "scene" }, Dep { name: "spec" }, Dep { name: "bar" }, Dep { name: "line" }, Dep { name: "point" }, Dep { name: "round" }, Dep { name: "plot" }, Dep { name: "data" }, Dep { name: "audit" }]
+    deps: [Dep { name: "scene" }, Dep { name: "spec" }, Dep { name: "bar" }, Dep { name: "line" }, Dep { name: "point" }, Dep { name: "round" }, Dep { name: "spread" }, Dep { name: "plot" }, Dep { name: "data" }, Dep { name: "audit" }]
 }

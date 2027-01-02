@@ -1,0 +1,195 @@
+/// Box plots, strip plots and violins: how the values of each category are spread.
+namespace spread
+
+/// More boxes or violins than this cannot be told apart at any size this tool draws.
+priv const MOST: u64 = 5_000
+/// The share of its category that a group or a row of groups takes.
+priv const SHARE: f64 = 0.9
+/// The share of its place that a box or violin takes, so that neighbours do not touch.
+priv const FILL: f64 = 0.8
+/// The widest place for a box and for a violin. Wider ones look like blocks. Dots can use any room.
+priv const BOX: f64 = 70.0
+priv const VIOLIN: f64 = 125.0
+/// A narrower box looks like its whiskers, and a narrower violin has no shape.
+priv const NARROW: f64 = 3.0
+/// A shorter box could not be seen beside its median, nor a flatter violin at all.
+priv const SHORT: f64 = 4.0
+priv const FLAT: f64 = 2.0
+/// An SVG holds two decimals, in which this much less is the same.
+priv const ROUNDING: f64 = 0.005
+
+/// One group and its place.
+priv struct Place { group: data.Group, middle: f64 }
+
+/// What the notes have to tell.
+priv struct Tally { boxes: u64 = 0, curves: u64 = 0, few: u64 = 0, short: u64 = 0, flat: u64 = 0, low: f64 = std.f64.INFINITY, high: f64 = 0.0, near: bool = false, hiding: u64 = 0 }
+
+/// The dots that do not stand for a whole group, and the top and bottom of the box they belong to.
+priv struct Loose { columns: Vec<Column> = [], series: Vec<u64> = [], boxes: Vec<(f64, f64)> = [] }
+
+priv fn least_place(form: spec.Form) -> f64 { if form == .Strip { 2.0 * SIZES[SIZES.len() - 1] } else { NARROW / FILL } }
+
+priv fn path(p: plot.Plot, points: Vec<(f64, f64)>, closed: bool) -> scene.Geom {
+    let segs: Vec<scene.Seg> = []
+    for i in 0..points.len() { let (x, y) = p.spot(points[i].0, points[i].1); segs.push(if i == 0 { .Move { x, y } } else { .Line { x, y } }) }
+    if closed { segs.push(.Close) }
+    .Path { segs }
+}
+
+priv fn open(mut p: plot.Plot, class: str, t: data.Table, g: data.Group, r: scene.Rect) {
+    p.scene.open(scene.Group { role: .Node, class: class.clone(), id: if t.series.is_empty() { "${g.category + 1}" } else { "${g.category + 1}, ${g.series + 1}" }, bounds: .Some(p.lay(r)) })
+}
+
+/// A box from quartile to quartile, a line across it at the median, and whiskers with a short line at their ends. Gives
+/// the top and bottom of it all.
+priv fn draw_box(mut p: plot.Plot, t: data.Table, at: Place, s: data.Summary, width: f64, mut said: Tally) -> (f64, f64) {
+    let (x, paint) = (at.middle, scene.Paint.Series(at.group.series.to_u32()))
+    let (top, bottom) = (p.level(s.q3), p.level(s.q1))
+    let r = scene.Rect { x: x - width / 2.0, y: top, w: width, h: bottom - top }
+    if r.h < SHORT { said.short += 1; r.y = (top + bottom - SHORT) / 2.0; r.h = SHORT }
+    let (from, to) = (std.f64.min(r.y, p.level(s.high)), std.f64.max(r.bottom(), p.level(s.low)))
+    open(mut p, "box", t, at.group, scene.Rect { x: r.x, y: from, w: width, h: to - from })
+    for (end, side) in [(s.low, s.q1), (s.high, s.q3)] {
+        if end == side { continue }
+        let (a, b) = (p.level(side), p.level(end))
+        p.scene.shape(scene.Shape { geom: path(p, [(x, a), (x, b)], false), stroke: paint })
+        p.scene.shape(scene.Shape { geom: path(p, [(x - width / 4.0, b), (x + width / 4.0, b)], false), stroke: paint })
+    }
+    p.scene.shape(scene.Shape { geom: .Box { rect: p.lay(r), radius: 0.0 }, fill: paint })
+    let m = p.level(s.median)
+    p.scene.shape(scene.Shape { geom: path(p, [(r.x, m), (r.right(), m)], false), stroke: .Ink, width: 2.0 })
+    p.scene.close()
+    (from, to)
+}
+
+/// The curve of a group and its mirror image. At least a pixel wide, or a gap between two heaps of values would tear it.
+priv fn draw_violin(mut p: plot.Plot, t: data.Table, at: Place, ends: (f64, f64), curve: Option<data.Curve>, width: f64, mut said: Tally) {
+    let paint = scene.Paint.Series(at.group.series.to_u32())
+    let (bottom, top) = (p.level(ends.0), p.level(ends.1))
+    let (left, right) = (at.middle - width / 2.0, at.middle + width / 2.0)
+    if curve is .Some(c) {
+        said.curves += 1
+        said.low = std.f64.min(said.low, c.bandwidth)
+        said.high = std.f64.max(said.high, c.bandwidth)
+        said.near = said.near || c.near
+    }
+    if bottom - top < FLAT {
+        said.flat += 1
+        let y = (top + bottom) / 2.0
+        open(mut p, "violin", t, at.group, scene.Rect { x: left, y: y - FLAT / 2.0, w: width, h: FLAT })
+        p.scene.shape(scene.Shape { geom: path(p, [(left, y), (right, y)], false), stroke: paint, width: FLAT })
+        p.scene.close()
+        return
+    }
+    let .Some(c) = curve else { return }
+    let (there, back): (Vec<(f64, f64)>, Vec<(f64, f64)>) = ([], [])
+    let n = c.shares.len() - 1
+    for i in 0..=n {
+        let half = std.f64.min(std.f64.max(c.shares[i] * width, 1.0), width) / 2.0
+        let y = bottom + (top - bottom) * (i.to_f64() / n.to_f64())
+        there.push((at.middle + half, y))
+        back.push((at.middle - half, y))
+    }
+    for i in 0..=n { there.push(back[n - i]) }
+    open(mut p, "violin", t, at.group, scene.Rect { x: left, y: top, w: width, h: bottom - top })
+    p.scene.shape(scene.Shape { geom: path(p, there, true), fill: paint })
+    p.scene.close()
+}
+
+/// With four digits, as no one can see more in a curve.
+priv fn rough(v: f64) -> str {
+    let step = data.Step { digit: 1, exponent: std.f64.floor(std.f64.log10(v)).to_i64() - 3 }
+    scale.short_number(step.times(std.f64.round(step.count(v)).to_i64()))
+}
+
+priv fn either(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+priv fn notes_of(said: Tally, t: data.Table, form: spec.Form, s: Swarm, width: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    if said.boxes > 0 { out.push("Boxes go from the first quartile to the third, with a line at the median. Quartiles between two values are on a straight line from one to the other. Whiskers reach the furthest value within 1.5 times the length of the box, and every value beyond is a dot.") }
+    if said.curves > 0 {
+        let (a, b) = (rough(said.low), rough(said.high))
+        out.push("Violins are Gaussian density estimates with ${if a == b { "a bandwidth of $a" } else { "bandwidths from $a to $b" }} by Silverman's rule${if said.near { ", or from a tenth of the value where all are nearly the same" } else { "" }}. They end at the smallest and the largest value. All are equally wide at their widest and at least 1 px wide elsewhere, so widths only compare within one violin.")
+    }
+    let (place, places) = if t.series.is_empty() { ("category", "categories") } else { ("group", "groups") }
+    if said.few > 0 { out.push("${either(said.few, "$place has", "$places have")} fewer than five values, too few for a ${if form == .Boxplot { "box" } else { "violin" }}, so each value is a dot.") }
+    if said.short > 0 { out.push("${either(said.short, "box is", "boxes are")} less than 4 px long, and drawn 4 px long to be seen.") }
+    if said.flat > 0 { out.push("${either(said.flat, "violin is", "violins are")} less than 2 px long, as the values are the same or close, and drawn as a line.") }
+    if s.covers > 0 { out.push("${either(s.covers, "dot covers another", "dots cover others")}, as there is no room beside ${if s.covers == 1 { "it" } else { "them" }}.") }
+    if said.hiding > 0 { out.push("${either(said.hiding, "dot lies", "dots lie")} over the end of a box or its whiskers.") }
+    let help = "A larger baseSize or canvasSize would help."
+    if said.boxes > 0 && width < NARROW - ROUNDING { out.push("The boxes are narrower than 3 px, so they look like their whiskers. $help") }
+    if said.curves + said.flat > 0 && width < NARROW - ROUNDING { out.push("The violins are narrower than 3 px, so their shapes cannot be seen. $help") }
+    if !s.steps.is_empty() && 2.0 * s.r < 1.0 - ROUNDING { out.push("The dots are smaller than a pixel. $help") }
+    out
+}
+
+pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let d = data.spread(c)?
+    let t = d.table
+    plot.check_limits(t, "points", spec.MAX_ROWS)?
+    if t.categories.len() > MOST { fail .Limit { what: "categories", max: MOST } }
+    if c.form != .Strip && d.groups.len() > MOST { fail .Limit { what: if c.form == .Boxplot { "boxes" } else { "violins" }, max: MOST } }
+    let (low, high) = if t.values.is_empty() { (0.0f64, 0.0f64) } else { (t.values[0].value, t.values[0].value) }
+    for v in t.values { low = std.f64.min(low, v.value); high = std.f64.max(high, v.value) }
+    // Side by side only if some category has several, as a colour often only repeats the category.
+    let several = for i in 1..std.num.max(d.groups.len(), 1) { if d.groups[i].category == d.groups[i - 1].category { break true } } else { false }
+    let slots = if several { t.series.len() } else { 1 }
+    // Only places matter here, so the axis need not start at zero.
+    let (from, to) = scale.range(low, high)
+    let (kind, name) = match c.form { .Boxplot => ("boxplot", "Box plot"), .Strip => ("strip-plot", "Strip plot"), _ => ("violin-plot", "Violin plot") }
+    let r = plot.request(c, t, kind, from, to)
+    // Each group needs the room of two bars.
+    r.lanes = 2 * slots
+    r.least = if d.groups.is_empty() { 0.0 } else { slots.to_f64() * least_place(c.form) / SHARE }
+    let p = plot.frame(r, m)
+    plot.describe(mut p, name, t, low, high)
+    plot.baseline(mut p)
+
+    let part = p.band.part() * SHARE / slots.to_f64()
+    let lane = match c.form { .Boxplot => std.f64.min(part, BOX), .Violin => std.f64.min(part, VIOLIN), _ => part }
+    let width = lane * FILL
+    let (said, loose, points) = (Tally {}, Loose {}, 0u64)
+    for g in d.groups {
+        let at = Place { group: g, middle: p.band.middle(g.category) + if several { (g.series.to_f64() - (slots - 1).to_f64() / 2.0) * lane } else { 0.0 } }
+        let values = d.numbers(g)
+        let n = values.len()
+        let dots: Vec<f64> = []
+        let ends = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+        if c.form == .Strip || n < data.FEW {
+            if c.form != .Strip { said.few += 1 }
+            dots = values
+        } else if c.form == .Boxplot {
+            said.boxes += 1
+            let s = data.summary(values)
+            ends = draw_box(mut p, t, at, s, width, mut said)
+            for i in 0..n { if i < s.below || i >= s.above { dots.push(values[i]) } }
+        } else { draw_violin(mut p, t, at, (values[0], values[n - 1]), data.curve(values, mut points)?, width, mut said) }
+        if dots.is_empty() { continue }
+        let levels = Vec.with_capacity<f64>(dots.len())
+        for v in dots { levels.push(p.level(v)) }
+        loose.columns.push(Column { middle: at.middle, levels })
+        loose.series.push(g.series)
+        loose.boxes.push(ends)
+    }
+
+    // On top, so that no box hides a dot.
+    let s = swarm(loose.columns, lane / 2.0)
+    if !s.steps.is_empty() { p.scene.open(scene.Group { class: "points" }) }
+    for i in 0..s.steps.len() {
+        let (top, bottom) = loose.boxes[i]
+        for k in 0..s.steps[i].len() {
+            let (off, y) = (s.steps[i][k].to_f64() * 2.0 * s.r, loose.columns[i].levels[k])
+            if y + s.r > top + ROUNDING && y - s.r < bottom - ROUNDING && std.f64.abs(off) - s.r < width / 2.0 - ROUNDING { said.hiding += 1 }
+            let (cx, cy) = p.spot(loose.columns[i].middle + off, y)
+            // A thin edge keeps dots apart where they touch.
+            p.scene.shape(scene.Shape { geom: .Ellipse { cx, cy, rx: s.r, ry: s.r }, fill: .Series(loose.series[i].to_u32()), stroke: if s.r > 2.0 { .Background } else { .None }, width: 0.5 })
+        }
+    }
+    if !s.steps.is_empty() { p.scene.close() }
+    if t.values.is_empty() { plot.no_data(mut p, m) }
+
+    let notes = plot.all_notes(t, p)
+    for n in notes_of(said, t, c.form, s, width) { notes.push(n.clone()) }
+    (p.scene, notes)
+}

@@ -50,9 +50,13 @@ pub enum Promise {
     /// Every slice or spoke is at its share of the circle, in order and without gaps or overlaps,
     /// in its legend's colour; zero and too-thin slices are noted.
     Round
+    /// Every row of a strip plot is a dot, and so is every outlier of a box plot and every value of a group too small to
+    /// sum up. Boxes, whiskers and violins are where the rows put them. Dots are beside each other only where they would
+    /// touch, and never leave their place. Notes say how the marks were made, and count what cannot be seen.
+    Spread
 }
 
-pub const PROMISES: [Promise; 16] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round]
+pub const PROMISES: [Promise; 17] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round, .Spread]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -243,6 +247,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
         check_round(mut a, c, s, read(s), all)
         return a.faults
     }
+    if is_spread(c.form) { check_spread(mut a, c, s, all); return a.faults }
     let t = table_of(c)?
     if is_curve(c.form) { check_rows(mut a, t, all) } else { check_missing(mut a, c, t, all) }
     check_paint(mut a, s)
