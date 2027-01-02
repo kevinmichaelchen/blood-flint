@@ -36,9 +36,9 @@ fn rows_on_x(c: spec.Chart) -> Vec<u64> {
 }
 
 /// Checks that the notes are these, and that no other speaks of rows.
-fn check_row_notes(mut a: Auditor, by: Promise, want: Vec<str>, notes: Vec<str>) {
-    let found: Vec<str> = []
-    for n in notes { if n.contains(" row ") || n.contains(" rows ") { found.push(n.clone()) } }
+fn check_row_notes(mut a: Auditor, by: Promise, want: Vec<str>, all: Vec<str>) {
+    let (found, short): (Vec<str>, Vec<str>) = ([], without_fields(all))
+    for i in 0..all.len() { if short[i].contains(" row") { found.push(all[i].clone()) } }
     if found != want { a.add(by, "the notes on the rows are \"${std.text.join(found, " ")}\", not \"${std.text.join(want, " ")}\"") }
 }
 
@@ -121,12 +121,12 @@ priv fn read_squares(mut a: Auditor, s: scene.Scene) -> Vec<Mark> {
 
 priv fn word_for(title: str, other: str) -> str { if title.trim().is_empty() { other.clone() } else { title.clone() } }
 
-fn check_candles(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
-    let seen = read(s)
+fn check_candles(mut a: Auditor, c: spec.Chart, s: scene.Scene, all: Vec<str>) {
+    let (seen, notes) = (read(s), without_fields(all))
     check_size(mut a, c, s, seen, notes)
     check_paint(mut a, without_shapes(s, ["candle", "legend"]))
     let (want, places_on_x, due) = prices_of(mut a, c)
-    check_row_notes(mut a, .Candles, due, notes)
+    check_row_notes(mut a, .Candles, due, all)
     let (open, close) = (word_for(c.prices[0].title, "open"), word_for(c.prices[3].title, "close"))
     let series: Vec<str> = ["$close above $open", "$close below $open"]
     for p in want { if p.open == p.close { series.push("$close equals $open"); break } }
@@ -173,7 +173,8 @@ fn check_candles(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>)
         let (y0, y1) = (axis.y_of(std.f64.max(p.open, p.close)), axis.y_of(std.f64.min(p.open, p.close)))
         let less = y1 - y0 < 1.0
         if std.f64.abs(b.y - if less { (y0 + y1 - 1.0) / 2.0 } else { y0 }) > SLACK || std.f64.abs(b.bottom() - if less { (y0 + y1 + 1.0) / 2.0 } else { y1 }) > SLACK { a.add(.Candles, "the body of candle $k goes from ${b.y} to ${b.bottom()}, not $y0 to $y1"); return }
-        if b.x < plot.x - SLACK || b.y < plot.y - 0.5 - SLACK || b.right() > plot.right() + SLACK || b.bottom() > plot.bottom() + 0.5 + SLACK { a.add(.Candles, "candle $k leaves the plot"); return }
+        // The pixel that each has at least can lie half outside, where hundreds share the width.
+        if b.x < plot.x - 0.5 - SLACK || b.y < plot.y - 0.5 - SLACK || b.right() > plot.right() + 0.5 + SLACK || b.bottom() > plot.bottom() + 0.5 + SLACK { a.add(.Candles, "candle $k leaves the plot"); return }
         if b.w != drawn[0].bodies[0].w && std.f64.abs(b.w - drawn[0].bodies[0].w) > SLACK { a.add(.Candles, "candle $k is not as wide as the others"); return }
         let kind: u64 = if p.close > p.open { 0 } else if p.close < p.open { 1 } else { 2 }
         if kind >= seen.swatches.len() || d.paint != seen.swatches[kind].paint { a.add(.Colour, "candle $k has the wrong colour"); return }

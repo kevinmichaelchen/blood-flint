@@ -37,6 +37,7 @@ priv fn read_tags(s: scene.Scene, seen: Seen) -> Vec<Tag> {
 }
 
 /// A value at one end of a line.
+@derive(Copy)
 priv struct Tip { series: u64, right: bool, value: f64, y: f64, named: bool = false, middle: f64 = 0.0 }
 
 /// Whether `text` is close enough to `v` for four digits and for an axis this long, and whether it is rounded.
@@ -82,8 +83,8 @@ priv fn slope_table(c: spec.Chart) -> data.Table {
     t
 }
 
-fn check_slopes(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
-    let seen = read(s)
+fn check_slopes(mut a: Auditor, c: spec.Chart, s: scene.Scene, all: Vec<str>) {
+    let (seen, notes) = (read(s), without_fields(all))
     check_size(mut a, c, s, seen, notes)
     check_paint(mut a, without_shapes(s, ["end"]))
     let t = slope_table(c)
@@ -91,8 +92,8 @@ fn check_slopes(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) 
     if count != 2 && count != 0 { a.add(.Slopes, "there are $count places on x"); return }
     let (lost, due): (u64, Vec<str>) = (c.rows - rows_on_x(c).len(), [])
     if lost > 0 { due.push(if lost == 1 { "1 row has no place on x, so it is left out." } else { "$lost rows have no place on x, so they are left out." }) }
-    for n in without_fields(t.notes) { due.push(n.clone()) }
-    check_row_notes(mut a, .Slopes, due, notes)
+    for n in t.notes { due.push(n.clone()) }
+    check_row_notes(mut a, .Slopes, due, all)
 
     let reach: Vec<Ends> = []
     for v in t.values { reach.push(Ends { from: v.value, to: v.value, part: false }) }
@@ -184,7 +185,8 @@ priv fn check_tags(mut a: Auditor, t: data.Table, mut ends: Vec<Vec<Tip>>, tags:
         let (off, left) = if right { (x0 - post, box.x - x1) } else { (post - x0, x1 - box.right()) }
         if off < 3.0 || off > 6.0 || left < 1.0 || left > 5.0 || std.f64.abs(y0 - e.y) > SLACK || std.f64.abs(y1 - box.y - box.h / 2.0) > SLACK { a.add(.Slopes, "the line from \"${tag.name}\" to its label goes from $x0, $y0 to $x1, $y1"); return }
         if tag.paint != .Series(k.to_u32()) { a.add(.Colour, "the line from \"${tag.name}\" to its label has the colour ${tag.paint}") }
-        if !plot.grow(SLACK).contains(box.x, box.y) || !plot.grow(SLACK).contains(box.right(), box.bottom()) || (if right { box.x < post } else { box.right() > post }) { a.add(.Slopes, "the label of \"${tag.name}\" leaves its room"); return }
+        // An axis with a single tick does not show how high the plot is.
+        if box.x < plot.x - SLACK || box.right() > plot.right() + SLACK || (axis.span > 0.0 && (box.y < plot.y - SLACK || box.bottom() > plot.bottom() + SLACK)) || (if right { box.x < post } else { box.right() > post }) { a.add(.Slopes, "the label of \"${tag.name}\" leaves its room"); return }
         let (values, names): (u64, u64) = (0, 0)
         for (class, w) in tag.words {
             if !box.grow(SLACK).contains(w.at.x, w.at.y) || !box.grow(SLACK).contains(w.at.right(), w.at.bottom()) { a.add(.Slopes, "\"${w.text}\" is not on its box"); return }
@@ -207,7 +209,7 @@ priv fn check_tags(mut a: Auditor, t: data.Table, mut ends: Vec<Vec<Tip>>, tags:
     for list in ends {
         for e in list {
             if e.middle == 0.0 { a.add(.Slopes, "a value of line ${e.series} is not at its end"); return }
-            sides.push(e.clone())
+            sides.push(e)
         }
         if list.is_empty() || t.series.is_empty() { continue }
         if keyed { for e in list { if e.named { a.add(.Names, "line ${e.series} is named in the legend and at its end"); return } } }

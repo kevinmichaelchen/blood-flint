@@ -397,7 +397,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
         // Without a colour, each line gets one of its own, as on any other chart with names.
         let detail = encoding(root, d, "detail", mut unsupported)?
         if detail.type_given is .Some(.Measure) | .Some(.Date) { unsupported.push("chart_spec.encodings.detail.type other than nominal or ordinal") }
-        if detail.aggregate != .None { unsupported.push("chart_spec.encodings.detail.aggregate") }
+        if detail.aggregate != .None { unsupported.push("chart_spec.encodings.detail.aggregate"); detail.aggregate = .None }
         if group is .Some(g) {
             if g.field != detail.field { unsupported.push("chart_spec.encodings.detail with a field other than color's") }
             if d.get("title") is .Some(_) && detail.title != g.title { unsupported.push("chart_spec.encodings.detail.title other than color's") }

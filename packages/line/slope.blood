@@ -54,6 +54,7 @@ priv fn slopes(c: spec.Chart) -> data.Table fails { spec.Error } {
     if swap && t.categories is .Names(names) {
         t.categories = .Names([names[1].clone(), names[0].clone()])
         for v in mut t.values { v.category = 1 - v.category }
+        t.values.sort_by { (a: data.Value, b: data.Value) -> Ordering => if a.category != b.category { a.category.cmp(b.category) } else { a.series.cmp(b.series) } }
     }
     let lost = c.rows - rows.len()
     let notes: Vec<str> = []
@@ -145,7 +146,7 @@ priv fn look_alike<M: scene.Measure>(t: data.Table, ends: Vec<End>, m: M) -> boo
     false
 }
 
-priv fn sort_ends(mut ends: Vec<End>) { ends.sort_by { (a: End, b: End) -> Ordering => if a.y != b.y { by_size(a.y, b.y) } else { a.series.cmp(b.series) } } }
+priv fn sort_ends(mut ends: Vec<End>) { ends.sort_by { (a: End, b: End) -> Ordering => if a.y < b.y { .Less } else if a.y > b.y { .Greater } else { a.series.cmp(b.series) } } }
 
 /// The labels of both sides in the best way that has room for them all, or none.
 priv fn label_ends<M: scene.Measure>(p: plot.Plot, t: data.Table, lines: Vec<Vec<Point>>, naming: Naming, m: M) -> Option<(Vec<End>, bool)> {

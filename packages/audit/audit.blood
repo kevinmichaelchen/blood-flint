@@ -250,8 +250,8 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
         check_round(mut a, c, s, read(s), all)
         return a.faults
     }
-    if c.form == .Candlestick { check_candles(mut a, c, s, notes); return a.faults }
-    if c.form == .Slope { check_slopes(mut a, c, s, notes); return a.faults }
+    if c.form == .Candlestick { check_candles(mut a, c, s, all); return a.faults }
+    if c.form == .Slope { check_slopes(mut a, c, s, all); return a.faults }
     let t = table_of(c)?
     if is_curve(c.form) { check_rows(mut a, t, all) } else { check_missing(mut a, c, t, all) }
     check_paint(mut a, s)
