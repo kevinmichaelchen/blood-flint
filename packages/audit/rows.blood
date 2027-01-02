@@ -4,8 +4,8 @@ namespace audit
 /// The name a cell stands for.
 fn name_in(c: spec.Cell) -> str {
     match c {
-        .Missing => data.MISSING.clone(),
-        .Text(s) => if s.trim().is_empty() { data.EMPTY.clone() } else { s.clone() },
+        .Missing => MISSING.clone(),
+        .Text(s) => if s.trim().is_empty() { EMPTY.clone() } else { s.clone() },
         .Flag(b) => if b { "true" } else { "false" },
         .Number(n) => {
             let s = ""

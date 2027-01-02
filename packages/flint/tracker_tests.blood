@@ -58,6 +58,15 @@ test "flint issues 12 and 129: no text of a spec can become markup" {
     }
 }
 
+test "flint issue 49: the area of a wedge in a rose is its value" {
+    let d = drawn(issue_spec("Rose Chart", XY, "{\"x\":\"a\",\"y\":400},{\"x\":\"b\",\"y\":100},{\"x\":\"c\",\"y\":25}"))?
+    assert check(d)?.is_empty()
+    let sizes: Vec<f64> = []
+    for item in d.scene.items { if item is .Shape(shape) && shape.geom is .Path { segs } { for g in segs { if g is .Arc { rx, .. } { sizes.push(rx) } } } }
+    // Half the radius is a quarter of the area.
+    assert sizes.len() == 3 && std.f64.abs(sizes[0] / sizes[1] - 2.0) < 0.01 && std.f64.abs(sizes[1] / sizes[2] - 2.0) < 0.01
+}
+
 test "flint issue 67: text on an axis is never under 10 px" {
     for width in [160u64, 240, 480, 1000] {
         let rows: Vec<str> = []

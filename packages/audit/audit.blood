@@ -45,9 +45,12 @@ pub enum Promise {
     /// The data fills a quarter of the height, or of the width in a sideways chart, and no text is under 10 px, or a
     /// note says so. In a Gantt chart whose tasks are all milestones, which have no length, the room for them does.
     Readable
+    /// Every slice or spoke is at its share of the circle, in order and without gaps or overlaps,
+    /// in its legend's colour; zero and too-thin slices are noted.
+    Round
 }
 
-pub const PROMISES: [Promise; 14] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Colour, .Readable]
+pub const PROMISES: [Promise; 15] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Colour, .Readable, .Round]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -168,10 +171,15 @@ fn Auditor.add(mut a: Auditor, promise: Promise, what: str) {
 /// Every broken promise. An empty list means the drawing can be trusted.
 pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails { spec.Error } {
     let notes = without_fields(all)
-    let t = data.table(c)?
     let a = Auditor {}
     for f in plot.check(s) { a.add(.Clear, f) }
     check_size(mut a, c, s, notes)
+    if c.form is .Pie | .Donut | .Rose | .Radar {
+        // Its notes are compared word for word.
+        check_round(mut a, c, s, read(s), all)
+        return a.faults
+    }
+    let t = data.table(c)?
     let seen = see(t, s)
     if t.sideways { check_side(mut a, s, notes) }
     if c.form == .Pyramid { count_both_ways(mut seen) }

@@ -22,7 +22,8 @@ export function dice(seed) {
 const NAMES = ["a", "b", "North", "South east", "A rather long name that will not fit under one bar", "", " ", "é 漢字 😀", "<script>alert(1)</script>",
   "\"'&<>", "&amp;", "a\\nb", "a\nb", "\u0000\u0001\u001f", "\u202eabc", "\ufeffx", "]]>", "<b>x</b>", "0", "true"];
 const TYPES = ["Bar Chart", "Grouped Bar Chart", "Stacked Bar Chart", "Histogram", "Waterfall Chart", "Line Chart", "Area Chart", "Scatter Plot", "Lollipop Chart",
-  "Pyramid Chart", "Gantt Chart", "Bullet Chart"];
+  "Pyramid Chart", "Gantt Chart", "Bullet Chart", "Pie Chart", "Donut Chart", "Rose Chart", "Radar Chart"];
+const ROUND = TYPES.slice(-4);
 
 export function randomSpec(d) {
   const type = d.pick(TYPES);
@@ -33,15 +34,21 @@ export function randomSpec(d) {
   const numbers = type === "Histogram" || type === "Scatter Plot" || ((type === "Line Chart" || type === "Area Chart") && d.chance(0.4));
   const dates = d.chance(0.5);
   const x = (i) => (numbers ? amount() : dates ? date(i) : d.chance(0.5) ? d.pick(NAMES) : `item ${i}`);
+  const round = ROUND.includes(type);
   const many = d.pick([1, 2, 5, 12, 40]), series = d.pick([0, 0, 1, 3, 9]);
   const values = [];
   for (let i = 0; i < many; i++)
     for (let s = 0; s < Math.max(series, 1); s++)
-      if (!d.chance(0.1)) values.push({ x: x(i), y: amount(), s: s % 2 ? `series ${s}` : NAMES[s] });
+      if (!d.chance(0.1)) values.push({ x: x(i), y: round && d.chance(0.95) ? Math.abs(amount()) : amount(), s: s % 2 ? `series ${s}` : NAMES[s] });
   const side = () => 160 + d.upto(900);
   const chart = { chartType: type, encodings: { x: "x" } };
   if (type !== "Histogram") chart.encodings.y = d.chance(0.3) ? { field: "y", aggregate: d.pick(["sum", "mean", "count"]), title: d.pick(NAMES) } : "y";
   if (series && type !== "Waterfall Chart") chart.encodings.color = "s";
+  if (type === "Rose Chart") delete chart.encodings.color;
+  if (type === "Pie Chart" || type === "Donut Chart") {
+    chart.encodings = { size: chart.encodings.y, color: "x" };
+    if (d.chance(0.3)) chart.chartProperties = { innerRadius: d.upto(200) };
+  }
   const other = { "Gantt Chart": "x2", "Bullet Chart": "goal" }[type];
   if (other) {
     for (const row of values) row.z = amount();

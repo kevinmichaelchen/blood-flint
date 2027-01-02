@@ -24,7 +24,7 @@ test "reads the parts it supports" {
 test "everything unsupported is named" {
     let m = fault(with(chart: ",\"subtitle\":\"s\",\"chartProperties\":{\"showValueLabels\":true}", enc: ",\"column\":\"g\"", top: ",\"theme_spec\":\"ft\""))
     assert m == "Not supported: theme_spec, chart_spec.subtitle, chart_spec.chartProperties.showValueLabels, chart_spec.encodings.column"
-    assert fault(with().replace("Grouped Bar Chart", "Pie Chart")) == "Not supported: chart type \"Pie Chart\""
+    assert fault(with().replace("Grouped Bar Chart", "Treemap")) == "Not supported: chart type \"Treemap\""
     assert fault(with().replace("{\"field\":\"g\"}", "{\"field\":\"g\",\"sortBy\":\"y\"}")) == "Not supported: chart_spec.encodings.group.sortBy"
     assert fault(with().replace("Profit", "Percentage")) == "Not supported: semantic type Percentage (v)"
     assert fault(with().replace("\"values\":[{", "\"url\":\"x\",\"values\":[{")) == "Not supported: data.url"

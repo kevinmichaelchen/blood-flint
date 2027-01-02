@@ -1,0 +1,136 @@
+/// A frame with no axes: a title, a legend, and the room left for a circle.
+namespace plot
+
+/// The least diameter of the circle, so a crowded legend cannot take all the room.
+priv const LEAST_DIAM: f64 = 60.0
+
+/// What a round chart asks the frame for.
+pub struct RoundRequest {
+    pub kind: str
+    pub title: str = ""
+    pub key_title: str = ""
+    /// Legend entries, in the order the chart colours them.
+    pub keys: Vec<str> = []
+    pub width: f64
+    pub height: f64
+    pub max_width: Option<f64> = .None
+    pub max_height: Option<f64> = .None
+}
+
+/// The frame and the room left inside it.
+pub struct RoundPlot {
+    pub scene: scene.Scene
+    /// The room left below the title and legend, inside the padding.
+    pub area: scene.Rect
+    pub cx: f64
+    pub cy: f64
+    pub radius: f64
+    /// The text size chosen for the frame's legend and title.
+    pub font: scene.Font
+    pub notes: Vec<str>
+}
+
+/// One way to draw the frame, with everything in its place, and what it costs the reader.
+priv struct RoundPlan {
+    look: Look
+    title: scene.Label
+    key: Key
+    top: f64
+    area: scene.Rect
+    height: f64
+    notes: Vec<str>
+    cost: f64
+}
+
+priv fn round_plan<M: scene.Measure>(r: RoundRequest, k: Look, width: f64, beat: f64, m: M) -> Option<RoundPlan> {
+    let room = width - 2.0 * k.pad
+    let notes: Vec<str> = []
+    let fixed = k.cost
+    let (title, cut_title) = k.fit(r.title, k.title, room, 4, m)
+    if cut_title { notes.push("The title was shortened to fit."); fixed += CUT }
+    let ask = Request {
+        kind: r.kind.clone(), title: r.title.clone(), key_title: r.key_title.clone(), keys: r.keys.clone(),
+        categories: data.Labels.Names([]), low: 0.0, high: 1.0, width, height: r.height,
+        max_width: r.max_width, max_height: r.max_height,
+    }
+    let key = choose_key(ask, k, room, m)
+    let title_cut = k.fit(r.key_title, k.label, room, 2, m).1
+    if r.keys.is_empty() {
+        let (t, _) = k.fit(r.key_title, k.label, room, 2, m)
+        let only: Vec<str> = []
+        if title_cut { only.push("The legend title was shortened to fit.") }
+        key = Key {
+            title: t, entries: [], height: if title_cut || !r.key_title.is_empty() { t.height } else { 0.0 },
+            notes: only, cost: if title_cut { CUT } else { 0.0 },
+        }
+    } else if title_cut {
+        let fixed_notes: Vec<str> = []
+        for note in key.notes {
+            if note.contains("legend label") && note.contains("shortened to fit.") {
+                let sp = note.find(" ") ?? 0
+                let n = std.num.parse_u64(note[0..sp].clone()) ?? 0
+                let labels_cut = if n > 0 { n - 1 } else { 0 }
+                if labels_cut > 0 {
+                    fixed_notes.push(if labels_cut == 1 { "1 legend label was shortened to fit." } else { "$labels_cut legend labels were shortened to fit." })
+                }
+            } else {
+                fixed_notes.push(note.clone())
+            }
+        }
+        fixed_notes.push("The legend title was shortened to fit.")
+        key.notes = fixed_notes
+    }
+    fixed += key.cost
+    for n in key.notes { notes.push(n.clone()) }
+    if fixed >= beat { return .None }
+
+    let top = k.pad + if title.height > 0.0 { title.height + k.gap } else { 0.0 } + if key.height > 0.0 { key.height + k.gap } else { 0.0 }
+    let goal = std.f64.min(r.height, r.max_height ?? r.height)
+    let diameter = std.f64.max(std.f64.min(room, goal - top - k.pad), LEAST_DIAM)
+    let height = top + diameter + k.pad
+    let area = scene.Rect { x: k.pad, y: top, w: room, h: diameter }
+    let cost = fixed + if r.max_height is .Some(limit) && height > limit { TOO_HIGH + height - limit } else { 0.0 }
+    if cost >= beat { return .None }
+    .Some(RoundPlan { look: k, title, key, top, area, height, notes, cost })
+}
+
+/// Draws everything but the data, in the way that costs the reader least of all those tried.
+pub fn round_frame<M: scene.Measure>(r: RoundRequest, m: M) -> RoundPlot {
+    let width = std.f64.min(r.width, r.max_width ?? r.width)
+    let plans: Vec<RoundPlan> = []
+    let least = std.f64.INFINITY
+    for k in LOOKS {
+        if k.cost >= least { break }
+        let .Some(p) = round_plan(r, k, width, least, m) else { continue }
+        least = p.cost
+        plans.push(move p)
+    }
+    draw_round(r, plans[plans.len() - 1], width, m)
+}
+
+priv fn draw_round<M: scene.Measure>(r: RoundRequest, p: RoundPlan, width: f64, m: M) -> RoundPlot {
+    let k = p.look
+    let s = scene.Scene {
+        kind: r.kind.clone(), width, height: p.height,
+        title: if r.title.is_empty() { .None } else { .Some(r.title.clone()) },
+    }
+    s.items.push(backdrop(width, p.height))
+    let y = k.pad
+    put(mut s, p.title, k.pad, y + p.title.height / 2.0, .Start, .Ink, "title")
+    if p.title.height > 0.0 { y += p.title.height + k.gap }
+    if p.key.entries.is_empty() {
+        put(mut s, p.key.title, k.pad, y + p.key.title.height / 2.0, .Start, .Muted, "legend-title")
+    } else {
+        draw_key(mut s, p.key, k, y)
+    }
+    let notes = p.notes.clone()
+    if r.max_height is .Some(limit) && p.height > limit {
+        notes.push("The drawing is ${p.height.to_u64()} px high, more than the ${limit.to_u64()} px allowed, as its text needs the room.")
+    }
+    let radius = std.f64.min(p.area.w, p.area.h) / 2.0
+    RoundPlot {
+        scene: s, area: p.area,
+        cx: p.area.x + p.area.w / 2.0, cy: p.area.y + p.area.h / 2.0,
+        radius, font: k.label, notes,
+    }
+}

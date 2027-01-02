@@ -1,0 +1,21 @@
+{
+  "data": {"values": [
+    {"Metric": "Speed", "Team": "North", "Score": 80},
+    {"Metric": "Power", "Team": "North", "Score": 65},
+    {"Metric": "Range", "Team": "North", "Score": 90},
+    {"Metric": "Armor", "Team": "North", "Score": 70},
+    {"Metric": "Agility", "Team": "North", "Score": 55},
+    {"Metric": "Speed", "Team": "South", "Score": 60},
+    {"Metric": "Power", "Team": "South", "Score": 85},
+    {"Metric": "Range", "Team": "South", "Score": 50},
+    {"Metric": "Armor", "Team": "South", "Score": 75},
+    {"Metric": "Agility", "Team": "South", "Score": 88}
+  ]},
+  "semantic_types": {"Metric": "Category", "Team": "Category", "Score": "Quantity"},
+  "chart_spec": {
+    "chartType": "Radar Chart",
+    "title": "Team comparison",
+    "encodings": {"x": {"field": "Metric"}, "y": {"field": "Score"}, "color": {"field": "Team"}},
+    "baseSize": {"width": 440, "height": 380}
+  }
+}

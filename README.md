@@ -37,13 +37,13 @@ Its output is byte for byte that of the command line, in tests with every exampl
 | Part of the spec | Supported |
 |---|---|
 | `data` | `values`, up to 100,000 rows, 5,000 bars and 5,000 series |
-| `chartType` | `Line Chart`, `Area Chart`, `Scatter Plot`, `Histogram`, `Waterfall Chart`, `Bar Chart`, `Grouped Bar Chart`, `Stacked Bar Chart`, `Lollipop Chart`, `Pyramid Chart`, `Gantt Chart` and `Bullet Chart`. Bars, waterfalls and lollipops lie on their side when the measure is on `x` |
-| `encodings` | `x`, `y` and `color`, or also `group` for grouped bars, `x2` for the end of a Gantt task and `goal` for bullets, each with `field`, `type`, `title` and, on the measure, `aggregate` |
-| `chart_spec` | `title`, `baseSize`, `canvasSize` |
+| `chartType` | `Line Chart`, `Area Chart`, `Scatter Plot`, `Histogram`, `Waterfall Chart`, `Bar Chart`, `Grouped Bar Chart`, `Stacked Bar Chart`, `Lollipop Chart`, `Pyramid Chart`, `Gantt Chart`, `Bullet Chart`, `Pie Chart`, `Donut Chart`, `Rose Chart` and `Radar Chart`. Bars, waterfalls and lollipops lie on their side when the measure is on `x` |
+| `encodings` | `x`, `y` and `color`, or also `group` for grouped bars, `x2` for the end of a Gantt task `goal` for bullets, and `size` and `color` for pies and donuts, each with `field`, `type`, `title` and, on the measure, `aggregate` |
+| `chart_spec` | `title`, `baseSize`, `canvasSize`, and `chartProperties.innerRadius` for pies and donuts |
 | `semantic_types` | Dates: Date, DateTime, Timestamp, Year, YearMonth, YearQuarter. Measures: Number, Count, Amount, Price, Quantity, Profit. Names: Category, Name, Status, Boolean, ID and places |
 | `field_display_names` | Yes |
 
-Anything else, such as facets, sorting, themes, `chartProperties`, subtitles or `data.url`, is an error that names it.
+Anything else, such as facets, sorting, themes, other `chartProperties`, subtitles or `data.url`, is an error that names it.
 
 It differs from Flint in a few ways:
 
@@ -59,5 +59,6 @@ It differs from Flint in a few ways:
 - The last bar of a waterfall is a total only if it is within 0.5% of the sum of the others, as in Flint. A note says so.
 - A Gantt chart draws tasks in order of their start, and gives those that overlap within one name a lane each.
 - A bullet chart says in its legend which bars meet their goal. Different goals in one category are added up, with a note.
+- A radar chart has one scale for all its spokes, where Flint gives each its own, so spokes can be compared. Round charts refuse negative values.
 - Numbers other than zero must be between 1e-200 and 1e200 in size. They are added up in decimals, so 0.1 and 0.2 make 0.3. Digits after the 15th or so are not kept when a number is read, so two long IDs that differ only at the end can become one name: put those in quotes.
 - Dates must be in ISO form, in UTC or without a time zone.

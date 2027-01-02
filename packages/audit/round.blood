@@ -1,0 +1,1195 @@
+/// Checks for charts drawn round a circle: pie, donut, rose and radar. Expected places come
+/// from the raw totals and the centre and radius read from the drawing, and every endpoint is
+/// compared with its expected place within 0.02 px.
+namespace audit
+
+priv const TAU: f64 = 2.0 * std.f64.PI
+/// Every endpoint must be this close to where the raw rows put it.
+priv const TOL: f64 = 0.02
+/// A zero or a slice thinner than this, give or take 0.02 px, gets a note.
+priv const THIN: f64 = 0.98
+/// A slice this thin may be left out.
+priv const MAY_OMIT: f64 = 1.02
+/// Half the width of a radar dot.
+priv const DOT: f64 = 3.0
+/// The largest spoke-by-series table the drawing allows.
+priv const RADAR_CELLS: u64 = 250_000
+/// The least radius the round frame can draw (its 60 px least diameter).
+priv const MIN_RADIUS: f64 = 30.0
+
+@derive(Copy)
+priv struct ArcAct {
+    rx: f64,
+    ry: f64,
+    large: bool,
+    sweep: bool,
+    sx: f64,
+    sy: f64,
+    ex: f64,
+    ey: f64,
+}
+
+priv struct SliceAct {
+    name: str,
+    paint: scene.Paint,
+    cx: f64,
+    cy: f64,
+    has_inner: bool,
+    inner_start: (f64, f64),
+    outer_start: (f64, f64),
+    outer: Vec<ArcAct>,
+    inner_end: (f64, f64),
+    inner: Vec<ArcAct>,
+}
+
+@derive(Copy)
+priv struct DotRead { x: f64, y: f64, rx: f64, ry: f64, paint: scene.Paint }
+
+priv struct SliceRead { name: str, paint: scene.Paint = .None, segs: Vec<scene.Seg> = [], has_path: bool = false }
+
+priv struct LineRead {
+    name: str,
+    paint: scene.Paint = .None,
+    paths: Vec<Vec<scene.Seg>> = [],
+    dots: Vec<DotRead> = [],
+}
+
+@derive(Copy)
+priv struct RingRead { cx: f64, cy: f64, rx: f64, ry: f64 }
+
+priv struct RoundSeen {
+    slices: Vec<SliceRead> = [],
+    lines: Vec<LineRead> = [],
+    grid_spokes: Vec<Vec<scene.Seg>> = [],
+    grid_rings: Vec<RingRead> = [],
+    ring_label_order: Vec<u64> = [],
+    axis_label_order: Vec<u64> = [],
+    grid_last_order: u64 = 0,
+    data_order: Vec<u64> = [],
+}
+
+@derive(Copy)
+priv struct Run { start: u64, len: u64, closed: bool }
+
+priv fn nice_outer(max: f64) -> f64 {
+    if !(max > 0.0) || !std.f64.is_finite(max) { return 1.0 }
+    let base = std.f64.pow(10.0, std.f64.floor(std.f64.log10(max)))
+    if !(base > 0.0) || !std.f64.is_finite(base) { return 1.0 }
+    for m in [0.25f64, 0.5, 1.0, 2.0, 2.5, 5.0, 10.0] {
+        let outer = base * m * 4.0
+        if outer >= max * (1.0 - 1.0e-12) { return outer }
+    }
+    base * 40.0
+}
+
+/// Names as the drawing writes them: control bytes become spaces.
+priv fn clean_name(raw: str) -> str {
+    let out = ""
+    let at = 0u64
+    while at < raw.len() {
+        let end = std.text.cluster_at(raw, at).end
+        let b = raw.byte(at)
+        if b < 32 || b == 127 { out.push(" ") } else { out.push(raw[at..end]) }
+        at = end
+    }
+    out
+}
+
+/// A note whose whole text is `text`, not merely a number that happens to appear in another.
+priv fn said(notes: Vec<str>, text: str) -> bool {
+    for n in notes { if n == text { return true } }
+    false
+}
+
+priv fn note_count(notes: Vec<str>, text: str) -> u64 {
+    let n = 0u64
+    for note in notes { if note == text { n += 1 } }
+    n
+}
+
+priv fn need_as(mut a: Auditor, promise: Promise, notes: Vec<str>, text: str) {
+    let n = note_count(notes, text)
+    if n == 0 { a.add(promise, "missing note: $text") }
+    else if n > 1 { a.add(promise, "note repeated $n times: $text") }
+}
+
+priv fn need(mut a: Auditor, notes: Vec<str>, text: str) { need_as(mut a, .Round, notes, text) }
+
+priv fn plural_note(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+priv fn hidden_slices(mut a: Auditor, notes: Vec<str>, n: u64) {
+    if n > 0 { need(mut a, notes, plural_note(n, "slice is zero or too thin to see.", "slices are zero or too thin to see.")) }
+}
+
+priv fn hidden_axis(mut a: Auditor, notes: Vec<str>, n: u64) {
+    if n > 0 { need_as(mut a, .Names, notes, plural_note(n, "axis label has no room and is not shown.", "axis labels have no room and are not shown.")) }
+}
+
+priv fn hidden_ring(mut a: Auditor, notes: Vec<str>, n: u64) {
+    if n > 0 { need(mut a, notes, plural_note(n, "ring label has no room and is not shown.", "ring labels have no room and are not shown.")) }
+}
+
+priv fn missing_note(mut a: Auditor, notes: Vec<str>, n: u64) {
+    if n > 0 { need(mut a, notes, plural_note(n, "missing value is left out.", "missing values are left out.")) }
+}
+
+priv fn numbered_note(mut a: Auditor, notes: Vec<str>, n: u64) {
+    if n > 0 { need_as(mut a, .Names, notes, plural_note(n, "label is numbered, as the names would look the same.", "labels are numbered, as the names would look the same.")) }
+}
+
+priv fn hidden_lines_note(mut a: Auditor, notes: Vec<str>, n: u64) {
+    if n > 0 { need(mut a, notes, if n == 1 { "1 line lies under another all the way, and cannot be seen." } else { "$n lines lie under another all the way, and cannot be seen." }) }
+}
+
+priv fn legend_cut_note(mut a: Auditor, notes: Vec<str>, n: u64) {
+    if n > 0 { need_as(mut a, .Names, notes, plural_note(n, "legend label was shortened to fit.", "legend labels were shortened to fit.")) }
+}
+
+priv fn title_note(channel: str, title: str, chart: str) -> str {
+    "chart_spec.encodings.$channel.title \"$title\" has no place on a $chart."
+}
+
+priv fn need_title_note(mut a: Auditor, notes: Vec<str>, channel: str, title: str, chart: str) {
+    if title.is_empty() { return }
+    need_as(mut a, .Names, notes, title_note(channel, title, chart))
+}
+
+priv fn data_notes(
+    mut a: Auditor, c: spec.Chart, notes: Vec<str>, missing_rows: u64, repeated: u64, noun: str,
+) {
+    if missing_rows > 0 {
+        let rows = if missing_rows == 1 { "1 row" } else { "$missing_rows rows" }
+        let verb = if missing_rows == 1 { "is" } else { "are" }
+        need(mut a, notes, "$rows without a value for ${c.y.field} $verb left out.")
+    }
+    if repeated > 0 && c.y.aggregate is .None {
+        need(mut a, notes, "$repeated of the $noun ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
+    }
+}
+
+/// Reads one slice's path into their structural parts, without rounding.
+priv fn parse_slice_actual(s: SliceRead) -> Option<SliceAct> {
+    if !s.has_path { return .None }
+    let segs = s.segs
+    if segs.len() < 4 { return .None }
+    let .Move { x: cx, y: cy } = segs[0] else { return .None }
+    let idx = 1u64
+    let has_inner = false
+    let (ix0, iy0) = (0.0f64, 0.0f64)
+    if idx < segs.len() {
+        match segs[idx] {
+            .Move { x, y } => { has_inner = true; ix0 = x; iy0 = y; idx += 1 }
+            _ => {}
+        }
+    }
+    if idx >= segs.len() { return .None }
+    let .Line { x: ox, y: oy } = segs[idx] else { return .None }
+    idx += 1
+    let (outer_start, curx, cury) = ((ox, oy), ox, oy)
+    let outer: Vec<ArcAct> = []
+    let keep = true
+    while idx < segs.len() && keep {
+        match segs[idx] {
+            .Arc { rx, ry, large, sweep, x, y } => {
+                outer.push(ArcAct { rx, ry, large, sweep, sx: curx, sy: cury, ex: x, ey: y })
+                curx = x
+                cury = y
+                idx += 1
+            }
+            _ => keep = false,
+        }
+    }
+    if outer.is_empty() { return .None }
+    let inner: Vec<ArcAct> = []
+    let (iex, iey) = (0.0f64, 0.0f64)
+    if has_inner {
+        if idx >= segs.len() { return .None }
+        let .Line { x: ix, y: iy } = segs[idx] else { return .None }
+        iex = ix
+        iey = iy
+        idx += 1
+        let (cx2, cy2) = (ix, iy)
+        let keep2 = true
+        while idx < segs.len() && keep2 {
+            match segs[idx] {
+                .Arc { rx, ry, large, sweep, x, y } => {
+                    inner.push(ArcAct { rx, ry, large, sweep, sx: cx2, sy: cy2, ex: x, ey: y })
+                    cx2 = x
+                    cy2 = y
+                    idx += 1
+                }
+                _ => keep2 = false,
+            }
+        }
+        if inner.is_empty() { return .None }
+    }
+    if idx + 1 != segs.len() || !(segs[idx] is .Close) { return .None }
+    .Some(SliceAct {
+        name: s.name.clone(), paint: s.paint, cx, cy, has_inner,
+        inner_start: (ix0, iy0), outer_start, outer, inner_end: (iex, iey), inner,
+    })
+}
+
+priv fn near(x: f64, y: f64, wx: f64, wy: f64) -> bool { std.f64.hypot(x - wx, y - wy) <= TOL }
+
+priv fn polar(cx: f64, cy: f64, r: f64, a: f64) -> (f64, f64) {
+    (cx + r * std.f64.cos(a), cy + r * std.f64.sin(a))
+}
+
+/// Checks a chain of arcs from `start` to `end`, clockwise or back, with every point on the
+/// circle of radius `radius` and its signed steps in the right direction.
+priv fn check_arcs(
+    acts: Vec<ArcAct>, cx: f64, cy: f64, radius: f64, clockwise: bool,
+    start: (f64, f64), end: (f64, f64), span: f64,
+) -> Option<str> {
+    if acts.is_empty() { return .Some("no arcs") }
+    if !near(acts[0].sx, acts[0].sy, start.0, start.1) { return .Some("an arc does not start at its corner") }
+    let total = 0.0
+    let k = 0u64
+    while k < acts.len() {
+        let arc = acts[k]
+        if arc.sweep != clockwise { return .Some("an arc goes the wrong way (sweep flag)") }
+        if arc.large { return .Some("an arc has the large-arc flag") }
+        if std.f64.abs(arc.rx - radius) > TOL || std.f64.abs(arc.ry - radius) > TOL {
+            return .Some("an arc has the wrong radius")
+        }
+        let rs = std.f64.hypot(arc.sx - cx, arc.sy - cy)
+        let re = std.f64.hypot(arc.ex - cx, arc.ey - cy)
+        if std.f64.abs(rs - radius) > TOL || std.f64.abs(re - radius) > TOL {
+            return .Some("an arc endpoint is not on the circle")
+        }
+        let (ax, ay) = (arc.sx - cx, arc.sy - cy)
+        let (bx, by) = (arc.ex - cx, arc.ey - cy)
+        let (ra, rb) = (std.f64.hypot(ax, ay), std.f64.hypot(bx, by))
+        if ra <= 0.0 || rb <= 0.0 { return .Some("an arc has no radius") }
+        if arc.ex == arc.sx && arc.ey == arc.sy { return .Some("an arc ends where it starts") }
+        let dot = (ax * bx + ay * by) / (ra * rb)
+        let cross = (ax * by - ay * bx) / (ra * rb)
+        let delta = if dot <= -1.0 + 1.0e-12 {
+            if clockwise { std.f64.PI } else { -std.f64.PI }
+        } else {
+            let d = std.f64.atan2(cross, dot)
+            if clockwise { if d <= 0.0 { return .Some("an arc turns backwards") }; d }
+            else { if d >= 0.0 { return .Some("an arc turns forwards") }; d }
+        }
+        total += delta
+        k += 1
+    }
+    let last = acts[acts.len() - 1]
+    if !near(last.ex, last.ey, end.0, end.1) { return .Some("an arc chain does not end at its corner") }
+    let slack = if radius > 0.0 { 2.0 * TOL / radius + 1.0e-7 } else { 1.0e-7 }
+    if std.f64.abs(std.f64.abs(total) - span) > slack {
+        return .Some("arcs do not turn the expected angle")
+    }
+    .None
+}
+
+/// Checks one slice against its expected start and end angles and radii.
+priv fn check_wedge(
+    act: SliceAct, cx: f64, cy: f64, a0: f64, a1: f64, r1: f64, r0: f64, span: f64,
+) -> Option<str> {
+    if !near(act.cx, act.cy, cx, cy) { return .Some("the slice has a different centre") }
+    let os = polar(cx, cy, r1, a0)
+    let oe = polar(cx, cy, r1, a1)
+    if !near(act.outer_start.0, act.outer_start.1, os.0, os.1) { return .Some("the outer corner is not where it should be") }
+    let outer_bad = check_arcs(act.outer, cx, cy, r1, true, os, oe, span)
+    if outer_bad is .Some(m) { return .Some(m) }
+    if r0 > 0.0 {
+        if !act.has_inner { return .Some("the hole is missing") }
+        let is = polar(cx, cy, r0, a0)
+        let ie = polar(cx, cy, r0, a1)
+        if !near(act.inner_start.0, act.inner_start.1, is.0, is.1) { return .Some("the inner start is not where it should be") }
+        if !near(act.inner_end.0, act.inner_end.1, ie.0, ie.1) { return .Some("the inner end is not where it should be") }
+        let inner_bad = check_arcs(act.inner, cx, cy, r0, false, ie, is, span)
+        if inner_bad is .Some(m) { return .Some(m) }
+    } else if act.has_inner {
+        if std.f64.hypot(act.inner_start.0 - cx, act.inner_start.1 - cy) > TOL { return .Some("a tiny hole is too large") }
+        if std.f64.hypot(act.inner_end.0 - cx, act.inner_end.1 - cy) > TOL { return .Some("a tiny hole is too large") }
+        if std.f64.hypot(act.inner[0].sx - cx, act.inner[0].sy - cy) > TOL { return .Some("a tiny hole is too large") }
+        for arc in act.inner {
+            if std.f64.abs(arc.rx) > TOL || std.f64.abs(arc.ry) > TOL { return .Some("a tiny hole is too large") }
+            if std.f64.hypot(arc.ex - cx, arc.ey - cy) > TOL { return .Some("a tiny hole is too large") }
+        }
+    }
+    .None
+}
+
+/// Reads the drawing's marks: slices, radar lines, dots, spokes and rings, with item order.
+priv fn read_round(s: scene.Scene) -> RoundSeen {
+    let out = RoundSeen {}
+    let open: Vec<str> = []
+    for idx in 0..s.items.len() {
+        match s.items[idx] {
+            .Open(g) => {
+                open.push(g.class.clone())
+                if g.class == "slice" { out.slices.push(SliceRead { name: g.id.clone() }) }
+                if g.class == "radar-line" { out.lines.push(LineRead { name: g.id.clone() }) }
+                if g.class == "radar-ring-label" { out.ring_label_order.push(idx) }
+                if g.class == "radar-label" { out.axis_label_order.push(idx) }
+            }
+            .Close => {
+                let n = open.len()
+                if n > 0 { open.truncate(n - 1) }
+            }
+            .Shape(sh) => {
+                let top = if open.is_empty() { "" } else { open[open.len() - 1] }
+                if top == "slice" && !out.slices.is_empty() {
+                    let n = out.slices.len() - 1
+                    if !out.slices[n].has_path {
+                        match sh.geom {
+                            .Path { segs } => {
+                                out.slices[n].segs = segs.clone()
+                                out.slices[n].paint = sh.fill
+                                out.slices[n].has_path = true
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if top == "radar-line" && !out.lines.is_empty() {
+                    let n = out.lines.len() - 1
+                    out.data_order.push(idx)
+                    match sh.geom {
+                        .Path { segs } => {
+                            out.lines[n].paths.push(segs.clone())
+                            out.lines[n].paint = sh.stroke
+                        }
+                        .Ellipse { cx, cy, rx, ry } => out.lines[n].dots.push(DotRead { x: cx, y: cy, rx, ry, paint: sh.fill }),
+                        _ => {}
+                    }
+                }
+                if top == "radar-grid" {
+                    out.grid_last_order = idx
+                    match sh.geom {
+                        .Path { segs } => out.grid_spokes.push(segs.clone()),
+                        .Ellipse { cx, cy, rx, ry } => out.grid_rings.push(RingRead { cx, cy, rx, ry }),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Checks a legend of slices or series against the names and colours in the drawing.
+priv fn check_legend(mut a: Auditor, names: Vec<str>, seen: Seen, notes: Vec<str>, what: str) -> bool {
+    if seen.keys.len() != names.len() || seen.swatches.len() != names.len() {
+        a.add(.Names, "${names.len()} $what but ${seen.keys.len()} legend entries")
+        return false
+    }
+    let found: Vec<(str, u64)> = []
+    let cut = 0u64
+    let numbered = 0u64
+    for i in 0..names.len() {
+        let w = seen.keys[i]
+        let c = compare(w.text, clean_name(names[i]))
+        if c.wrong { a.add(.Names, "legend entry $i says \"${w.text}\"") }
+        if c.cut { cut += 1 }
+        if c.numbered { numbered += 1 }
+        found.push((spaced(w.text), i))
+        let sw = seen.swatches[i].at
+        if sw.right() > w.at.x || w.at.x - sw.right() > 12.0 || sw.y < w.at.y || sw.bottom() > w.at.bottom() {
+            a.add(.Colour, "legend entry $i is not beside its colour")
+        }
+    }
+    check_distinct(mut a, mut found)
+    legend_cut_note(mut a, notes, cut)
+    numbered_note(mut a, notes, numbered)
+    if names.len() > 8 {
+        let want = "There are ${names.len()} $what but 8 colours, so some $what share one."
+        need_as(mut a, .Colour, notes, want)
+    } else {
+        for i in 0..names.len() {
+            for j in 0..i {
+                if seen.swatches[i].paint == seen.swatches[j].paint { a.add(.Colour, "$what $j and $i have the same colour") }
+            }
+        }
+    }
+    true
+}
+
+priv fn check_legend_title(mut a: Auditor, name: str, seen: Seen, notes: Vec<str>) {
+    let shown: Option<str> = .None
+    for (class, w) in seen.others { if class == "legend-title" { shown = .Some(w.text.clone()) } }
+    if shown is .Some(text) {
+        let c = compare(text, clean_name(name))
+        if c.wrong { a.add(.Names, "the legend title says \"$text\"") }
+        if c.cut { need_as(mut a, .Names, notes, "The legend title was shortened to fit.") }
+    } else if !name.trim().is_empty() {
+        a.add(.Names, "the legend title is missing")
+    }
+}
+
+priv fn same_colour(a: scene.Paint, b: scene.Paint) -> bool {
+    match (a, b) {
+        (.Series(x), .Series(y)) => x % 8 == y % 8,
+        _ => a == b,
+    }
+}
+
+priv fn check_chart_title(mut a: Auditor, c: spec.Chart, seen: Seen, notes: Vec<str>) {
+    let shown: Option<str> = .None
+    for (class, w) in seen.others { if class == "title" { shown = .Some(w.text.clone()) } }
+    if shown is .Some(text) {
+        let cmp = compare(text, clean_name(c.title))
+        if cmp.wrong { a.add(.Names, "the title says \"$text\"") }
+        if cmp.cut { need_as(mut a, .Names, notes, "The title was shortened to fit.") }
+    } else if !c.title.trim().is_empty() {
+        a.add(.Names, "the title is missing")
+    }
+}
+
+priv fn check_hole(mut a: Auditor, c: spec.Chart, rad: f64, inner: f64, notes: Vec<str>) {
+    let donut = c.form == .Donut
+    let asked = match c.inner_radius { .Some(v) => v, .None => if donut { 50.0 } else { 0.0 } }
+    let cap = rad * 0.9
+    let clamped = std.f64.min(asked, cap)
+    let want = if clamped > 0.0 && clamped < 0.02 { 0.0 } else { clamped }
+    if asked > cap { need(mut a, notes, "The hole is kept at 90% of the radius, smaller than the innerRadius asked for.") }
+    if clamped > 0.0 && clamped < 0.02 { need(mut a, notes, "The hole is too small to see, so the slices meet at the centre.") }
+    if std.f64.abs(inner - want) > TOL * 2.0 {
+        a.add(.Round, "the hole is $inner px, not $want")
+    }
+}
+
+/// Checks pie and donut slices against raw totals.
+priv fn check_pie(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, notes: Vec<str>, rs: RoundSeen) {
+    check_chart_title(mut a, c, seen, notes)
+    let chart = if c.form == .Donut { "Donut Chart" } else { "Pie Chart" }
+    if c.y.title_given { need_title_note(mut a, notes, "size", c.y.title, chart) }
+    let raw = single(c)
+    let legend_ok = check_legend(mut a, raw.names, seen, notes, "slices")
+    check_legend_title(mut a, c.x.title, seen, notes)
+    data_notes(mut a, c, notes, raw.missing_rows, raw.repeated, "slices")
+    if !legend_ok { return }
+    let negatives = false
+    let zeros = 0u64
+    let total = 0.0
+    for i in 0..raw.names.len() {
+        if !raw.present[i] { continue }
+        let v = raw.values[i]
+        if v < 0.0 { negatives = true }
+        else if v == 0.0 { zeros += 1 }
+        else { total += v }
+    }
+    if negatives { a.add(.Round, "a negative value is drawn in a pie"); return }
+    if total <= 0.0 {
+        if !rs.slices.is_empty() { a.add(.Round, "slices are drawn for zero values") }
+        hidden_slices(mut a, notes, zeros)
+        return
+    }
+    if rs.slices.is_empty() {
+        // Nothing drawn: only allowed when every positive slice is too thin even at the least radius.
+        let hidden = zeros
+        for slot in 0..raw.names.len() {
+            if !raw.present[slot] || raw.values[slot] <= 0.0 { continue }
+            let share = raw.values[slot] / total
+            let radial = if c.form == .Donut { MIN_RADIUS * 0.1 } else { MIN_RADIUS }
+            let extent = std.f64.min(radial, share * TAU * MIN_RADIUS)
+            if extent > MAY_OMIT {
+                a.add(.Round, "slice \"${raw.names[slot]}\" is missing although it is $extent px thick")
+                return
+            }
+            hidden += 1
+        }
+        hidden_slices(mut a, notes, hidden)
+        return
+    }
+    let acts: Vec<SliceAct> = []
+    for i in 0..rs.slices.len() {
+        let .Some(act) = parse_slice_actual(rs.slices[i]) else {
+            a.add(.Round, "the slice \"${rs.slices[i].name}\" is not a clean wedge or ring")
+            return
+        }
+        acts.push(move act)
+    }
+    if acts.is_empty() { a.add(.Round, "no slices are drawn for positive values"); return }
+    let (cx, cy) = (acts[0].cx, acts[0].cy)
+    for act in acts { if !near(act.cx, act.cy, cx, cy) { a.add(.Round, "the slices have different centres"); return } }
+    let rad = std.f64.hypot(acts[0].outer_start.0 - cx, acts[0].outer_start.1 - cy)
+    if rad <= 0.0 { a.add(.Round, "the circle has no radius"); return }
+    for act in acts {
+        let r = std.f64.hypot(act.outer_start.0 - cx, act.outer_start.1 - cy)
+        if std.f64.abs(r - rad) > TOL { a.add(.Round, "a slice has a different outer radius"); return }
+    }
+    if 2.0 * rad / s.height < 0.25 {
+        need_as(mut a, .Readable, notes, "The circle leaves little room for the data. A larger baseSize or canvasSize would help.")
+    }
+    let asked = match c.inner_radius { .Some(v) => v, .None => if c.form == .Donut { 50.0 } else { 0.0 } }
+    let cap = rad * 0.9
+    let clamped = std.f64.min(asked, cap)
+    let r0 = if clamped > 0.0 && clamped >= 0.02 { clamped } else { 0.0 }
+    let inner_seen = r0
+    for act in acts {
+        if act.has_inner {
+            let r = std.f64.hypot(act.inner_start.0 - cx, act.inner_start.1 - cy)
+            if std.f64.abs(r - r0) > TOL * 2.0 { inner_seen = r }
+        } else if r0 > 0.0 {
+            inner_seen = 0.0
+        }
+    }
+    check_hole(mut a, c, rad, inner_seen, notes)
+    if !legend_ok { return }
+    // Map names to raw slots.
+    let slots = std.Map.new<str, u64>()
+    for i in 0..raw.names.len() { slots.insert(raw.names[i].clone(), i) }
+    let actual_at = Vec.filled<Option<u64>>(raw.names.len(), .None)
+    let last = -1i64
+    for k in 0..acts.len() {
+        let act = acts[k]
+        let .Some(slot) = slots.lookup(act.name) else { a.add(.Round, "slice \"${act.name}\" is not a category"); return }
+        if !raw.present[slot] || raw.values[slot] <= 0.0 { a.add(.Round, "slice \"${act.name}\" has no positive value"); return }
+        if actual_at[slot] is .Some(_) { a.add(.Round, "slice \"${act.name}\" is drawn twice"); return }
+        if slot.to_i64() <= last { a.add(.Round, "the slices are not in category order"); return }
+        last = slot.to_i64()
+        actual_at[slot] = .Some(k)
+    }
+    let start = -std.f64.PI / 2.0
+    let done = 0.0
+    let hidden = zeros
+    let colours: Vec<u64> = []
+    for slot in 0..raw.names.len() {
+        if !raw.present[slot] || raw.values[slot] <= 0.0 { continue }
+        let v = raw.values[slot]
+        let share = v / total
+        let span = share * TAU
+        let a0 = start + done / total * TAU
+        let a1 = start + (done + v) / total * TAU
+        let extent = if r0 > 0.0 { std.f64.min(rad - r0, span * rad) } else { std.f64.min(rad, span * rad) }
+        let drawn = actual_at[slot]
+        if drawn is .None {
+            if extent > MAY_OMIT {
+                a.add(.Round, "slice \"${raw.names[slot]}\" is missing although it is $extent px thick")
+                return
+            }
+        } else {
+            let k = match drawn { .Some(k) => k, .None => 0 }
+            let act = acts[k]
+            if act.name != raw.names[slot] { a.add(.Round, "slice order is wrong"); return }
+            if legend_ok && seen.swatches.len() == raw.names.len() && act.paint != seen.swatches[slot].paint {
+                a.add(.Colour, "slice \"${act.name}\" has the wrong colour"); return
+            }
+            let bad = check_wedge(act, cx, cy, a0, a1, rad, r0, span)
+            if bad is .Some(m) { a.add(.Round, "slice \"${act.name}\": $m"); return }
+            colours.push(slot)
+        }
+        if extent < THIN { hidden += 1 }
+        done += v
+    }
+    hidden_slices(mut a, notes, hidden)
+    if same_pairs_pie(colours, seen.swatches) is .Some(n) {
+        if n > 0 { need_as(mut a, .Colour, notes, "$n neighbouring slices share a colour.") }
+    }
+}
+
+priv fn same_pairs_pie(colours: Vec<u64>, swatches: Vec<Mark>) -> Option<u64> {
+    if swatches.is_empty() { return .None }
+    let n = colours.len()
+    if n < 2 { return .Some(0) }
+    let pairs = 0u64
+    for i in 0..n {
+        let j = if i + 1 == n { 0 } else { i + 1 }
+        if same_colour(swatches[colours[i]].paint, swatches[colours[j]].paint) { pairs += 1 }
+    }
+    .Some(pairs)
+}
+
+/// Checks rose wedges against raw totals.
+priv fn check_rose(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, notes: Vec<str>, rs: RoundSeen) {
+    check_chart_title(mut a, c, seen, notes)
+    if c.y.title_given { need_title_note(mut a, notes, "y", c.y.title, "Rose Chart") }
+    if c.color_title is .Some(_) && c.x.title_given { need_title_note(mut a, notes, "x", c.x.title, "Rose Chart") }
+    let key_title = match c.color_title { .Some(t) => t.clone(), .None => c.x.title.clone() }
+    let raw = single(c)
+    let legend_ok = check_legend(mut a, raw.names, seen, notes, "slices")
+    check_legend_title(mut a, key_title, seen, notes)
+    data_notes(mut a, c, notes, raw.missing_rows, raw.repeated, "wedges")
+    if !legend_ok { return }
+    let negatives = false
+    let zeros = 0u64
+    let max = 0.0
+    for i in 0..raw.names.len() {
+        if !raw.present[i] { continue }
+        let v = raw.values[i]
+        if v < 0.0 { negatives = true }
+        else if v == 0.0 { zeros += 1 }
+        else { max = std.f64.max(max, v) }
+    }
+    if negatives { a.add(.Round, "a negative value is drawn in a rose"); return }
+    if max <= 0.0 {
+        if !rs.slices.is_empty() { a.add(.Round, "slices are drawn for zero values") }
+        hidden_slices(mut a, notes, zeros)
+        return
+    }
+    if raw.names.is_empty() { a.add(.Round, "the slices have no names"); return }
+    if rs.slices.is_empty() {
+        let hidden = zeros
+        let step_at_least = TAU / raw.names.len().to_f64()
+        for slot in 0..raw.names.len() {
+            if !raw.present[slot] || raw.values[slot] <= 0.0 { continue }
+            let r = MIN_RADIUS * std.f64.sqrt(raw.values[slot] / max)
+            let extent = std.f64.min(r, step_at_least * r)
+            if extent > MAY_OMIT {
+                a.add(.Round, "wedge \"${raw.names[slot]}\" is missing although it is $extent px thick")
+                return
+            }
+            hidden += 1
+        }
+        hidden_slices(mut a, notes, hidden)
+        return
+    }
+    let acts: Vec<SliceAct> = []
+    for i in 0..rs.slices.len() {
+        let .Some(act) = parse_slice_actual(rs.slices[i]) else {
+            a.add(.Round, "the slice \"${rs.slices[i].name}\" is not a clean wedge")
+            return
+        }
+        acts.push(move act)
+    }
+    if acts.is_empty() { a.add(.Round, "no wedges are drawn for positive values"); return }
+    let (cx, cy) = (acts[0].cx, acts[0].cy)
+    for act in acts { if !near(act.cx, act.cy, cx, cy) { a.add(.Round, "the slices have different centres"); return } }
+    let rad = 0.0
+    for act in acts { rad = std.f64.max(rad, std.f64.hypot(act.outer_start.0 - cx, act.outer_start.1 - cy)) }
+    if rad <= 0.0 { a.add(.Round, "the circle has no radius"); return }
+    if 2.0 * rad / s.height < 0.25 {
+        need_as(mut a, .Readable, notes, "The circle leaves little room for the data. A larger baseSize or canvasSize would help.")
+    }
+    let slots = std.Map.new<str, u64>()
+    for i in 0..raw.names.len() { slots.insert(raw.names[i].clone(), i) }
+    let actual_at = Vec.filled<Option<u64>>(raw.names.len(), .None)
+    let last = -1i64
+    for k in 0..acts.len() {
+        let act = acts[k]
+        let .Some(slot) = slots.lookup(act.name) else { a.add(.Round, "wedge \"${act.name}\" is not a category"); return }
+        if !raw.present[slot] || raw.values[slot] <= 0.0 { a.add(.Round, "wedge \"${act.name}\" has no positive value"); return }
+        if actual_at[slot] is .Some(_) { a.add(.Round, "wedge \"${act.name}\" is drawn twice"); return }
+        if slot.to_i64() <= last { a.add(.Round, "the wedges are not in category order"); return }
+        last = slot.to_i64()
+        actual_at[slot] = .Some(k)
+    }
+    let step = TAU / raw.names.len().to_f64()
+    let start = -std.f64.PI / 2.0
+    let hidden = zeros
+    let colours: Vec<u64> = []
+    for slot in 0..raw.names.len() {
+        if !raw.present[slot] || raw.values[slot] <= 0.0 { continue }
+        let v = raw.values[slot]
+        let expected_r = rad * std.f64.sqrt(v / max)
+        let extent = std.f64.min(expected_r, step * expected_r)
+        let a0 = start + slot.to_f64() * step
+        let a1 = a0 + step
+        let drawn = actual_at[slot]
+        if drawn is .None {
+            if extent > MAY_OMIT {
+                a.add(.Round, "wedge \"${raw.names[slot]}\" is missing although it is $extent px thick")
+                return
+            }
+        } else {
+            let k = match drawn { .Some(k) => k, .None => 0 }
+            let act = acts[k]
+            if legend_ok && seen.swatches.len() == raw.names.len() && act.paint != seen.swatches[slot].paint {
+                a.add(.Colour, "wedge \"${act.name}\" has the wrong colour"); return
+            }
+            let bad = check_wedge(act, cx, cy, a0, a1, expected_r, 0.0, step)
+            if bad is .Some(m) { a.add(.Round, "wedge \"${act.name}\": $m"); return }
+            colours.push(slot)
+        }
+        if extent < THIN { hidden += 1 }
+    }
+    hidden_slices(mut a, notes, hidden)
+    // Rose neighbours are only adjacent slots on the circle; zero slots lie between.
+    if !seen.swatches.is_empty() && raw.names.len() > 1 {
+        let here = Vec.filled<bool>(raw.names.len(), false)
+        for slot in colours { here[slot] = true }
+        let pairs = 0u64
+        for slot in 0..raw.names.len() {
+            if !here[slot] { continue }
+            let next = if slot + 1 == raw.names.len() { 0 } else { slot + 1 }
+            if here[next] && same_colour(seen.swatches[slot].paint, seen.swatches[next].paint) { pairs += 1 }
+        }
+        if pairs > 0 { need_as(mut a, .Colour, notes, "$pairs neighbouring slices share a colour.") }
+    }
+}
+
+/// Reads a path of straight segments, open or closed.
+priv fn path_corners(segs: Vec<scene.Seg>) -> Option<(Vec<(f64, f64)>, bool)> {
+    if segs.len() < 2 { return .None }
+    let pts: Vec<(f64, f64)> = []
+    match segs[0] {
+        .Move { x, y } => pts.push((x, y)),
+        _ => return .None,
+    }
+    let closed = false
+    for i in 1..segs.len() {
+        match segs[i] {
+            .Line { x, y } => pts.push((x, y)),
+            .Close => {
+                if i + 1 != segs.len() || closed { return .None }
+                closed = true
+            }
+            _ => return .None,
+        }
+    }
+    if pts.len() < 2 { return .None }
+    .Some((pts, closed))
+}
+
+priv fn segment_hits_rect(a: (f64, f64), b: (f64, f64), r: scene.Rect) -> bool {
+    let lo = 0.0
+    let hi = 1.0
+    let checks = [(a.0, b.0 - a.0, r.x, r.right()), (a.1, b.1 - a.1, r.y, r.bottom())]
+    for (from, d, pmin, pmax) in checks {
+        if std.f64.abs(d) < 1.0e-12 {
+            if from < pmin || from > pmax { return false }
+        } else {
+            let t1 = (pmin - from) / d
+            let t2 = (pmax - from) / d
+            let near = std.f64.min(t1, t2)
+            let far = std.f64.max(t1, t2)
+            lo = std.f64.max(lo, near)
+            hi = std.f64.min(hi, far)
+            if lo > hi { return false }
+        }
+    }
+    true
+}
+
+/// No label or other non-data mark may be painted over a radar dot or line.
+priv fn check_radar_paint(mut a: Auditor, s: scene.Scene, rs: RoundSeen) {
+    if rs.data_order.is_empty() { return }
+    let first = rs.data_order[0]
+    let d_idx: Vec<u64> = []
+    let d_rect: Vec<scene.Rect> = []
+    let d_line: Vec<Vec<(f64, f64)>> = []
+    let m_idx: Vec<u64> = []
+    let m_rect: Vec<scene.Rect> = []
+    let open: Vec<str> = []
+    for idx in 0..s.items.len() {
+        match s.items[idx] {
+            .Open(g) => {
+                open.push(g.class.clone())
+                if idx > first && g.role == .Label && g.bounds is .Some(rect) {
+                    m_idx.push(idx)
+                    m_rect.push(rect)
+                }
+            }
+            .Close => { let n = open.len(); if n > 0 { open.truncate(n - 1) } },
+            .Shape(sh) => {
+                let top = if open.is_empty() { "" } else { open[open.len() - 1] }
+                if top == "radar-line" {
+                    match sh.geom {
+                        .Ellipse { cx, cy, rx, ry } => {
+                            d_idx.push(idx)
+                            d_rect.push(scene.Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry })
+                            d_line.push([])
+                        }
+                        .Path { segs } => {
+                            d_idx.push(idx)
+                            d_rect.push(scene.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+                            let pts: Vec<(f64, f64)> = []
+                            let cur = (0.0f64, 0.0f64)
+                            for seg in segs {
+                                match seg {
+                                    .Move { x, y } => cur = (x, y),
+                                    .Line { x, y } => { pts.push(cur); pts.push((x, y)); cur = (x, y) }
+                                    _ => {}
+                                }
+                            }
+                            d_line.push(pts)
+                        }
+                        _ => {}
+                    }
+                } else if idx > first {
+                    let rect = match sh.geom {
+                        .Box { rect, .. } => rect,
+                        .Ellipse { cx, cy, rx, ry } => scene.Rect { x: cx - rx, y: cy - ry, w: 2.0 * rx, h: 2.0 * ry },
+                        .Path { segs } => {
+                            let lo_x = std.f64.INFINITY
+                            let lo_y = std.f64.INFINITY
+                            let hi_x = -std.f64.INFINITY
+                            let hi_y = -std.f64.INFINITY
+                            for seg in segs {
+                                match seg {
+                                    .Move { x, y } | .Line { x, y } | .Arc { x, y, .. } => {
+                                        lo_x = std.f64.min(lo_x, x); hi_x = std.f64.max(hi_x, x)
+                                        lo_y = std.f64.min(lo_y, y); hi_y = std.f64.max(hi_y, y)
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if hi_x < lo_x { scene.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+                            else { scene.Rect { x: lo_x, y: lo_y, w: hi_x - lo_x, h: hi_y - lo_y } }
+                        }
+                    };
+                    m_idx.push(idx)
+                    m_rect.push(rect)
+                }
+            }
+            _ => {}
+        }
+    }
+    for m in 0..m_idx.len() {
+        let rect = m_rect[m]
+        if rect.w <= 0.0 && rect.h <= 0.0 { continue }
+        for d in 0..d_idx.len() {
+            if d_idx[d] >= m_idx[m] { continue }
+            if d_rect[d].w > 0.0 && d_rect[d].overlaps(rect) {
+                a.add(.Clear, "something is painted over radar data"); return
+            }
+            let pts = d_line[d]
+            let k = 0u64
+            while k + 1 < pts.len() {
+                if segment_hits_rect(pts[k], pts[k + 1], rect) {
+                    a.add(.Clear, "something is painted over a radar line"); return
+                }
+                k += 2
+            }
+        }
+    }
+}
+
+priv fn choose_slot(w: Words, cx: f64, cy: f64, n: u64, rad: f64) -> Option<u64> {
+    let at = w.at
+    let mids = [(at.x, at.y + at.h / 2.0), (at.x + at.w / 2.0, at.y + at.h / 2.0), (at.right(), at.y + at.h / 2.0)]
+    let best = -1.0f64
+    let pick = 0u64
+    let step = TAU / n.to_f64()
+    let tol = std.f64.min(0.4, step * 0.45)
+    for (px, py) in mids {
+        let d = std.f64.hypot(px - cx, py - cy)
+        if d < rad - 0.5 { continue }
+        let a = std.f64.atan2(py - cy, px - cx)
+        for i in 0..n {
+            let g = angle_gap(a, -std.f64.PI / 2.0 + i.to_f64() * step)
+            if g <= tol && (best < 0.0 || g < best) { best = g; pick = i }
+        }
+    }
+    if best < 0.0 { .None } else { .Some(pick) }
+}
+
+priv fn angle_gap(a: f64, b: f64) -> f64 {
+    let d = a - b
+    let out = d
+    while out > std.f64.PI { out -= TAU }
+    while out < -std.f64.PI { out += TAU }
+    std.f64.abs(out)
+}
+
+priv fn covers_raw(a: u64, b: u64, n: u64, present: Vec<bool>, values: Vec<f64>, outer: f64, rad: f64) -> bool {
+    let any = false
+    let i = 0u64
+    while i < n {
+        if present[a * n + i] {
+            any = true
+            if !present[b * n + i] { return false }
+            let ra = if outer > 0.0 { values[a * n + i] / outer * rad } else { 0.0 }
+            let rb = if outer > 0.0 { values[b * n + i] / outer * rad } else { 0.0 }
+            if std.f64.abs(ra - rb) > 0.5 { return false }
+        }
+        i += 1
+    }
+    any
+}
+
+/// How near the data comes to the gap after spoke `g`.
+priv fn gap_score(
+    g: u64, n: u64, m: u64, active: Vec<bool>, present: Vec<bool>, values: Vec<f64>, outer: f64,
+) -> f64 {
+    let i = g
+    let j = if g + 1 == n { 0 } else { g + 1 }
+    let score = 0.0
+    for s0 in 0..m {
+        if !active[s0] { continue }
+        let vi = if present[s0 * n + i] && outer > 0.0 { values[s0 * n + i] / outer } else { 0.0 }
+        let vj = if present[s0 * n + j] && outer > 0.0 { values[s0 * n + j] / outer } else { 0.0 }
+        score = std.f64.max(score, std.f64.max(vi, vj))
+    }
+    score
+}
+
+priv fn check_radar(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, notes: Vec<str>, rs: RoundSeen) {
+    check_chart_title(mut a, c, seen, notes)
+    if c.x.title_given { need_title_note(mut a, notes, "x", c.x.title, "Radar Chart") }
+    if c.y.title_given { need_title_note(mut a, notes, "y", c.y.title, "Radar Chart") }
+    let raw = radar(c)
+    let legend_ok = check_legend(mut a, raw.series, seen, notes, "series")
+    let key_title = match c.group { .Some(g) => g.title.clone(), .None => "" }
+    check_legend_title(mut a, key_title, seen, notes)
+    data_notes(mut a, c, notes, raw.missing_rows, raw.repeated, "points")
+    if !legend_ok { return }
+    let n = raw.names.len()
+    let m = std.num.max(raw.series.len(), 1)
+    if n * m > RADAR_CELLS { a.add(.Round, "the radar has too many spokes and series"); return }
+    let max = 0.0
+    for i in 0..m * n {
+        if raw.present[i] && raw.values[i] < 0.0 { a.add(.Round, "a negative value is drawn in a radar"); return }
+        if raw.present[i] { max = std.f64.max(max, raw.values[i]) }
+    }
+    let outer = if max > 0.0 { nice_outer(max) } else { 1.0 }
+    let active = Vec.filled<bool>(m, false)
+    for s0 in 0..m {
+        for i in 0..n { if raw.present[s0 * n + i] { active[s0] = true } }
+    }
+    let count = 0u64
+    for s0 in 0..m { if active[s0] { count += 1 } }
+
+    // Centre and outer radius come from the grid rings and spokes, all agreeing.
+    let ring_n = rs.grid_rings.len()
+    let cx = 0.0
+    let cy = 0.0
+    let rad = 0.0
+    if n > 0 {
+        if ring_n != 4 { a.add(.Round, "the radar has $ring_n rings, not 4"); return }
+        let first = rs.grid_rings[0]
+        cx = first.cx
+        cy = first.cy
+        rad = std.f64.max(first.rx, first.ry)
+        for r in rs.grid_rings {
+            if !near(r.cx, r.cy, cx, cy) { a.add(.Round, "the rings have different centres"); return }
+            if std.f64.abs(r.rx - r.ry) > TOL { a.add(.Round, "a ring is not a circle"); return }
+            rad = std.f64.max(rad, std.f64.max(r.rx, r.ry))
+        }
+        if rad <= 0.0 { a.add(.Round, "the outer ring has no radius"); return }
+        let radii = Vec.filled<f64>(4, 0.0)
+        for r in rs.grid_rings {
+            let rr = (r.rx + r.ry) / 2.0
+            let level = std.f64.round(rr / rad * 4.0).to_i64()
+            if level < 1 || level > 4 { a.add(.Round, "a ring is not on a quarter radius"); return }
+            let k = level.to_u64() - 1
+            if radii[k] > 0.0 { a.add(.Round, "two rings are on the same radius"); return }
+            radii[k] = rr
+            let want = rad * level.to_f64() / 4.0
+            if std.f64.abs(rr - want) > TOL { a.add(.Round, "a ring is not on its quarter radius"); return }
+        }
+        if rs.grid_spokes.len() != n { a.add(.Round, "the radar has ${rs.grid_spokes.len()} spokes, not $n"); return }
+        for i in 0..n {
+            let .Some((pts, closed)) = path_corners(rs.grid_spokes[i]) else { a.add(.Round, "a spoke is not a line"); return }
+            if closed || pts.len() != 2 { a.add(.Round, "a spoke is not one line"); return }
+            if !near(pts[0].0, pts[0].1, cx, cy) { a.add(.Round, "a spoke does not start at the centre"); return }
+            let (ex, ey) = polar(cx, cy, rad, -std.f64.PI / 2.0 + i.to_f64() * TAU / n.to_f64())
+            if !near(pts[1].0, pts[1].1, ex, ey) { a.add(.Round, "spoke $i is not on its spoke"); return }
+        }
+        if 2.0 * rad / s.height < 0.25 {
+            need_as(mut a, .Readable, notes, "The circle leaves little room for the data. A larger baseSize or canvasSize would help.")
+        }
+    }
+    if rs.lines.len() != count { a.add(.Round, "$count series with values but ${rs.lines.len()} lines"); return }
+    let li = 0u64
+    for s0 in 0..m {
+        if !active[s0] { continue }
+        let line = rs.lines[li]
+        li += 1
+        let want_name = if raw.series.is_empty() { "" } else { raw.series[s0].clone() }
+        if line.name != want_name { a.add(.Round, "line $li is \"${line.name}\", not \"$want_name\""); return }
+        let colour = if !raw.series.is_empty() && seen.swatches.len() == raw.series.len() {
+            seen.swatches[s0].paint
+        } else {
+            scene.Paint.Series(s0.to_u32())
+        }
+        if !line.paths.is_empty() && line.paint != colour { a.add(.Colour, "line \"${line.name}\" has the wrong colour"); return }
+        let runs: Vec<Run> = []
+        if n >= 2 {
+            if n == 2 {
+                if raw.present[s0 * 2] && raw.present[s0 * 2 + 1] { runs.push(Run { start: 0, len: 2, closed: false }) }
+            } else {
+                let all = true
+                for i in 0..n { if !raw.present[s0 * n + i] { all = false } }
+                if all { runs.push(Run { start: 0, len: n, closed: true }) }
+                else {
+                    let gap = 0u64
+                    let found = false
+                    for i in 0..n {
+                        if !raw.present[s0 * n + i] && !found { gap = i; found = true }
+                    }
+                    let start = if gap + 1 == n { 0 } else { gap + 1 }
+                    let step = 0u64
+                    while step < n {
+                        let idx = if start + step < n { start + step } else { start + step - n }
+                        if !raw.present[s0 * n + idx] { step += 1; continue }
+                        let begin = idx
+                        let len = 0u64
+                        while step < n {
+                            let cur = if start + step < n { start + step } else { start + step - n }
+                            if !raw.present[s0 * n + cur] { break }
+                            len += 1
+                            step += 1
+                        }
+                        if len >= 2 { runs.push(Run { start: begin, len, closed: false }) }
+                    }
+                }
+            }
+        }
+        if line.paths.len() != runs.len() { a.add(.Round, "line \"${line.name}\" has ${line.paths.len()} outlines, not ${runs.len()}"); return }
+        for k in 0..runs.len() {
+            let run = runs[k]
+            let .Some((pts, closed)) = path_corners(line.paths[k]) else { a.add(.Round, "line \"${line.name}\" has a path that is not joined lines"); return }
+            if closed != run.closed { a.add(.Round, "line \"${line.name}\" is ${if closed { "closed" } else { "open" }} where it should not be"); return }
+            if pts.len() != run.len { a.add(.Round, "line \"${line.name}\" has ${pts.len()} corners, not ${run.len}"); return }
+            for j in 0..run.len {
+                let i = if run.start + j < n { run.start + j } else { run.start + j - n }
+                let value = if raw.present[s0 * n + i] { raw.values[s0 * n + i] } else { 0.0 }
+                let rr = if outer > 0.0 { value / outer * rad } else { 0.0 }
+                let a0 = -std.f64.PI / 2.0 + i.to_f64() * TAU / n.to_f64()
+                let (wx, wy) = polar(cx, cy, rr, a0)
+                if !near(pts[j].0, pts[j].1, wx, wy) { a.add(.Round, "a corner of \"${line.name}\" is not at its value"); return }
+            }
+        }
+        let dots: Vec<(u64, f64)> = []
+        for i in 0..n { if raw.present[s0 * n + i] { dots.push((i, raw.values[s0 * n + i])) } }
+        if line.dots.len() != dots.len() { a.add(.Round, "line \"${line.name}\" has ${line.dots.len()} dots, not ${dots.len()}"); return }
+        for k in 0..dots.len() {
+            let (i, value) = dots[k]
+            let rr = if outer > 0.0 { value / outer * rad } else { 0.0 }
+            let a0 = -std.f64.PI / 2.0 + i.to_f64() * TAU / n.to_f64()
+            let (wx, wy) = polar(cx, cy, rr, a0)
+            let dot = line.dots[k]
+            if !near(dot.x, dot.y, wx, wy) { a.add(.Round, "a dot of \"${line.name}\" is not at its value"); return }
+            if std.f64.abs(dot.rx - DOT) > TOL || std.f64.abs(dot.ry - DOT) > TOL {
+                a.add(.Round, "a dot of \"${line.name}\" does not have its full size"); return
+            }
+            if dot.paint != colour { a.add(.Colour, "a dot of \"${line.name}\" has the wrong colour"); return }
+        }
+    }
+    // Hidden series: every dot and line lies under a later one.
+    let order: Vec<u64> = []
+    for s0 in 0..m { if active[s0] { order.push(s0) } }
+    let hidden_lines = 0u64
+    for ia in 0..order.len() {
+        for ib in ia + 1..order.len() {
+            if covers_raw(order[ia], order[ib], n, raw.present, raw.values, outer, rad) {
+                hidden_lines += 1
+                break
+            }
+        }
+    }
+    hidden_lines_note(mut a, notes, hidden_lines)
+    missing_note(mut a, notes, raw.missing)
+    // Ring labels: between two spokes, on one gap, before the data.
+    let ring_seen = Vec.filled<bool>(4, false)
+    let ring_visible = 0u64
+    let gap_pick: Option<u64> = .None
+    for (class, w) in seen.others {
+        if class != "radar-ring-label" { continue }
+        ring_visible += 1
+        if max <= 0.0 { a.add(.Round, "ring labels are drawn for zero values"); return }
+        let .Some(v) = read_number(w.text) else { a.add(.Round, "a ring label is not a number"); return }
+        let level: i64 = -1
+        for k in 0..4 {
+            let want = outer * [0.25f64, 0.5, 0.75, 1.0][k]
+            let tol = std.f64.abs(want) * 0.001
+            if std.f64.abs(v - want) <= tol && !ring_seen[k] { level = k.to_i64() }
+        }
+        if level < 0 { a.add(.Round, "ring label \"${w.text}\" is not a ring value"); return }
+        let lv = level.to_u64()
+        ring_seen[lv] = true
+        let wx = w.at.x + w.at.w / 2.0
+        let wy = w.at.y + w.at.h / 2.0
+        let rr = std.f64.hypot(wx - cx, wy - cy)
+        let want_r = rad * [0.25f64, 0.5, 0.75, 1.0][lv]
+        if std.f64.abs(rr - want_r) > TOL { a.add(.Round, "ring label \"${w.text}\" is not on its ring"); return }
+        if n == 0 { a.add(.Round, "a ring label with no spokes"); return }
+        let ang = std.f64.atan2(wy - cy, wx - cx)
+        let best_gap = 0u64
+        let best = std.f64.INFINITY
+        for g in 0..n {
+            let ga = -std.f64.PI / 2.0 + (g.to_f64() + 0.5) * TAU / n.to_f64()
+            let d = angle_gap(ang, ga)
+            if d < best { best = d; best_gap = g }
+        }
+        let ga = -std.f64.PI / 2.0 + (best_gap.to_f64() + 0.5) * TAU / n.to_f64()
+        let (ex, ey) = polar(cx, cy, want_r, ga)
+        if std.f64.hypot(wx - ex, wy - ey) > TOL {
+            a.add(.Round, "a ring label is not halfway between two spokes"); return
+        }
+        if gap_pick is .Some(prev) && prev != best_gap { a.add(.Round, "ring labels are on different gaps"); return }
+        gap_pick = .Some(best_gap)
+    }
+    let want_ring = if max > 0.0 { 4u64 } else { 0u64 }
+    if ring_visible > want_ring { a.add(.Round, "too many ring labels"); return }
+    hidden_ring(mut a, notes, want_ring - ring_visible)
+    if gap_pick is .Some(gap) && n > 0 && max > 0.0 {
+        let chosen = gap_score(gap, n, m, active, raw.present, raw.values, outer)
+        for g in 0..n {
+            if gap_score(g, n, m, active, raw.present, raw.values, outer) + 1.0e-12 < chosen {
+                a.add(.Round, "ring labels are not on the gap with the least data"); return
+            }
+        }
+    }
+    if !rs.ring_label_order.is_empty() {
+        if rs.ring_label_order[0] < rs.grid_last_order {
+            a.add(.Round, "ring labels are painted under the grid"); return
+        }
+        if !rs.data_order.is_empty() {
+            let last_ring = rs.ring_label_order[rs.ring_label_order.len() - 1]
+            if last_ring > rs.data_order[0] { a.add(.Round, "ring labels are painted over the data"); return }
+        }
+    }
+    if !rs.axis_label_order.is_empty() && !rs.data_order.is_empty() {
+        let last_axis = rs.axis_label_order[rs.axis_label_order.len() - 1]
+        if last_axis > rs.data_order[0] { a.add(.Round, "axis labels are painted over the data"); return }
+    }
+    check_radar_paint(mut a, s, rs)
+    // Axis names, each beside its own spoke.
+    let taken = Vec.filled<bool>(n, false)
+    let found: Vec<(str, u64)> = []
+    let visible = 0u64
+    let cut = 0u64
+    let numbered = 0u64
+    for (class, w) in seen.others {
+        if class != "radar-label" { continue }
+        if n == 0 { a.add(.Names, "an axis label with no axes"); return }
+        visible += 1
+        let at = w.at
+        if std.f64.hypot(
+            (at.x + at.w / 2.0) - cx, (at.y + at.h / 2.0) - cy,
+        ) < rad { a.add(.Clear, "the axis label \"${w.text}\" runs into the radar"); return }
+        let near_x = std.f64.clamp(cx, at.x, at.right())
+        let near_y = std.f64.clamp(cy, at.y, at.bottom())
+        if std.f64.hypot(near_x - cx, near_y - cy) < rad + DOT + 1.0 - TOL {
+            a.add(.Clear, "the axis label \"${w.text}\" runs into the radar"); return
+        }
+        let slot = match choose_slot(w, cx, cy, n, rad) {
+            .Some(slot) => slot,
+            .None => { a.add(.Names, "\"${w.text}\" is not beside a spoke"); return }
+        }
+        if taken[slot] { a.add(.Names, "two labels are beside the spoke of \"${raw.names[slot]}\""); return }
+        taken[slot] = true
+        let cmp = compare(w.text, clean_name(raw.names[slot]))
+        if cmp.wrong { a.add(.Names, "\"${w.text}\" is beside the spoke of \"${raw.names[slot]}\""); return }
+        if cmp.cut { cut += 1 }
+        if cmp.numbered { numbered += 1 }
+        found.push((spaced(w.text), slot))
+    }
+    if visible > n { a.add(.Names, "more axis labels than axes"); return }
+    check_distinct(mut a, mut found)
+    hidden_axis(mut a, notes, n - visible)
+    numbered_note(mut a, notes, numbered)
+    if cut > 0 && !said(notes, "The axis labels were shortened to fit.") { a.add(.Names, "$cut axis labels are cut, with no note") }
+}
+
+pub fn check_round(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, notes: Vec<str>) {
+    let rs = read_round(s)
+    for idx in 1..s.items.len() {
+        if s.items[idx] is .Shape(sh) {
+            if sh.geom is .Box { .. } && sh.fill == .Background {
+                a.add(.Clear, "a background box is painted over the chart")
+                break
+            }
+        }
+    }
+    match c.form {
+        .Pie | .Donut => check_pie(mut a, c, s, seen, notes, rs),
+        .Rose => check_rose(mut a, c, s, seen, notes, rs),
+        .Radar => check_radar(mut a, c, s, seen, notes, rs),
+        _ => a.add(.Round, "the drawing has a round chart type this check does not know"),
+    }
+    for item in s.items {
+        if item is .Text(label) && label.font.size < 10.0 {
+            a.add(.Readable, "\"${label.text}\" is ${label.font.size} px")
+            break
+        }
+    }
+}
