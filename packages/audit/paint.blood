@@ -49,10 +49,12 @@ priv fn fault_in(class: str, shape: scene.Shape, drawing: scene.Rect, first: boo
 fn check_paint(mut a: Auditor, s: scene.Scene) {
     let open: Vec<str> = []
     let first = true
+    // What the marks of one series have been painted with so far.
+    let same: scene.Paint = .None
     let drawing = scene.Rect { x: 0.0, y: 0.0, w: s.width, h: s.height }
     for item in s.items {
         match item {
-            .Open(g) => open.push(g.class.clone()),
+            .Open(g) => { open.push(g.class.clone()); same = .None }
             .Close => { let _ = open.pop() ?? "" }
             .Text(t) => if t.paint != .Ink && t.paint != .Muted { a.add(.Paint, "the text \"${t.text}\" has the paint ${t.paint}") },
             .Icon(_) => a.add(.Paint, "there is an icon, which no chart has"),
@@ -60,6 +62,11 @@ fn check_paint(mut a: Auditor, s: scene.Scene) {
                 let class = if open.is_empty() { "" } else { open[open.len() - 1].clone() }
                 if shape.geom is .Path { segs } && segs.len() < 2 { a.add(.Paint, "a path in \"$class\" draws nothing"); first = false; continue }
                 if first && !(class.is_empty() && shape.geom is .Box { .. }) { a.add(.Paint, "the drawing has no background") }
+                if class is "line" | "area" | "edge" {
+                    let paint = if shape.fill == .None { shape.stroke } else { shape.fill }
+                    if same != .None && paint != same { a.add(.Colour, "the marks of one \"$class\" have several colours") }
+                    same = paint
+                }
                 if fault_in(class, shape, drawing, first) is .Some(what) { a.add(.Paint, "a shape in \"$class\" $what") }
                 first = false
             }

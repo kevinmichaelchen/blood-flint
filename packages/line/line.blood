@@ -78,7 +78,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     r.spaced = true
     if bump {
         r.runs = .Down
-        r.whole = for v in t.values { if std.f64.floor(v.value) != v.value { break false } } else { true }
+        r.whole = for v in t.values { if v.category < t.categories.placed() && std.f64.floor(v.value) != v.value { break false } } else { true }
         // A standing by itself needs another one to be read from, as it would have in a race.
         if low == high && r.whole && low >= 1.0 { r.low = 1.0; r.high = std.f64.max(high, 2.0) }
         else { let (from, to) = scale.range(low, high); r.low = from; r.high = to }
@@ -94,7 +94,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
     // Dots and short lines go on top, so that a long one cannot cover them.
     let order: Vec<u64> = []
     for i in 0..lines.len() { if !lines[i].is_empty() { order.push(i) } }
-    order.sort_by { (a: u64, b: u64) -> Ordering => joined(lines[b]).cmp(joined(lines[a])) }
+    order.sort_by { (a: u64, b: u64) -> Ordering => if joined(lines[a]) != joined(lines[b]) { joined(lines[b]).cmp(joined(lines[a])) } else { a.cmp(b) } }
     let drawn: Vec<Vec<Vec<(f64, f64)>>> = []
     p.scene.open(scene.Group { class: "lines" })
     for i in order {

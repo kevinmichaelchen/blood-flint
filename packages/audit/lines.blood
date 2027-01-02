@@ -171,25 +171,25 @@ fn check_lines(mut a: Auditor, t: data.Table, seen: Seen, axis: Axis, notes: Vec
     check_hidden(mut a, seen.lines, notes)
 }
 
-/// Dots are drawn after the path, so parts are put in order first.
-priv fn in_order(l: Trace) -> Vec<Vec<(f64, f64)>> {
-    let parts = l.parts.clone()
-    parts.sort_by { (p: Vec<(f64, f64)>, q: Vec<(f64, f64)>) -> Ordering => if p[0].0 < q[0].0 { .Less } else if p[0].0 > q[0].0 { .Greater } else { .Equal } }
-    parts
-}
-
+/// Compares a line with its parts in order. Its path comes first, with all parts that have several points, and then the
+/// dots. Parts can start at the same place, so each is known by where it comes and not by where it is.
 fn compare_line(mut a: Auditor, name: str, want: Vec<Vec<(Option<f64>, f64)>>, l: Trace) {
-    let got = in_order(l)
-    if got.len() != want.len() { a.add(.Lines, "the line \"$name\" has ${got.len()} parts, not ${want.len()}"); return }
-    let last = std.f64.NEG_INFINITY
-    for i in 0..want.len() {
-        if got[i].len() != want[i].len() { a.add(.Lines, "part $i of the line \"$name\" has ${got[i].len()} points, not ${want[i].len()}"); return }
-        for k in 0..want[i].len() {
-            let (x, y) = got[i][k]
-            if std.f64.abs(y - want[i][k].1) > SLACK { a.add(.Lines, "the line \"$name\" is at height $y, not ${want[i][k].1}"); return }
-            if want[i][k].0 is .Some(at) && std.f64.abs(x - at) > 0.05 { a.add(.Lines, "the line \"$name\" has a point at $x, not $at"); return }
-            if x < last { a.add(.Lines, "the line \"$name\" goes back"); return }
-            last = x
+    if l.parts.len() != want.len() { a.add(.Lines, "the line \"$name\" has ${l.parts.len()} parts, not ${want.len()}"); return }
+    let next: u64 = 0
+    for dots in [false, true] {
+        let last = std.f64.NEG_INFINITY
+        for part in want {
+            if (part.len() == 1) != dots { continue }
+            let got = l.parts[next]
+            if got.len() != part.len() { a.add(.Lines, "part $next of the line \"$name\" has ${got.len()} points, not ${part.len()}"); return }
+            next += 1
+            for k in 0..part.len() {
+                let (x, y) = got[k]
+                if std.f64.abs(y - part[k].1) > SLACK { a.add(.Lines, "the line \"$name\" is at height $y, not ${part[k].1}"); return }
+                if part[k].0 is .Some(at) && std.f64.abs(x - at) > 0.05 { a.add(.Lines, "the line \"$name\" has a point at $x, not $at"); return }
+                if x < last { a.add(.Lines, "the line \"$name\" goes back"); return }
+                last = x
+            }
         }
     }
 }

@@ -11,7 +11,7 @@ priv const CLOSE: f64 = 1.995
 /// One series over a stretch in which all lines are straight and none crosses zero. Positions are
 /// in the units of the data.
 @derive(Copy)
-priv struct Piece { series: u64, left: f64, right: f64, from0: f64, to0: f64, from1: f64, to1: f64 }
+priv struct Slab { series: u64, left: f64, right: f64, from0: f64, to0: f64, from1: f64, to1: f64 }
 
 /// A series between two neighbouring categories, and its values there.
 @derive(Copy)
@@ -27,27 +27,33 @@ fn Stack.add(mut s: Stack, v: f64, below: bool) -> (f64, f64) {
     (from, from + v)
 }
 
-priv struct Layers { pieces: Vec<Piece> = [], lone: Vec<Piece> = [], filled: u64 = 0 }
+/// Which side of zero the values of a slab are on, and whether it starts where its series is zero.
+@derive(Copy)
+priv struct Side { sign: i64, fresh: bool }
+
+priv struct Layers { pieces: Vec<Slab> = [], sides: Vec<Side> = [], lone: Vec<Slab> = [], filled: u64 = 0 }
 
 /// Cuts the stretch wherever a series crosses zero, as it then changes sides. The stacks of a streamgraph, which is
 /// `centred`, have zero in the middle.
-priv fn stack_stretch(reach: Vec<Reach>, x0: f64, x1: f64, centred: bool, mut out: Vec<Piece>) fails { spec.Error } {
+priv fn stack_stretch(reach: Vec<Reach>, x0: f64, x1: f64, centred: bool, mut out: Layers) fails { spec.Error } {
     let cuts: Vec<f64> = [0.0]
     for r in reach { if (r.left < 0.0 && r.right > 0.0) || (r.left > 0.0 && r.right < 0.0) { cuts.push(r.left / (r.left - r.right)) } }
     cuts.push(1.0)
     cuts.sort_by { (a: f64, b: f64) -> Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
-    if out.len() + cuts.len() * reach.len() > MAX_PIECES { fail .Limit { what: "pieces of areas", max: MAX_PIECES } }
+    if out.pieces.len() + cuts.len() * reach.len() > MAX_PIECES { fail .Limit { what: "pieces of areas", max: MAX_PIECES } }
     for k in 1..cuts.len() {
         let (a, b) = (cuts[k - 1], cuts[k])
         if b <= a { continue }
         let (left, right) = (Stack {}, Stack {})
         if centred { for r in reach { left.up += r.left; right.up += r.right }; left.up /= -2.0; right.up /= -2.0 }
         for r in reach {
-            let below = r.left + (r.right - r.left) * (a + b) / 2.0 < 0.0
+            let middle = r.left + (r.right - r.left) * (a + b) / 2.0
+            let below = middle < 0.0
+            out.sides.push(Side { sign: if r.left == 0.0 && r.right == 0.0 { 0 } else if below { -1 } else { 1 }, fresh: k == 1 && r.left == 0.0 })
             let (va, vb) = (r.left + (r.right - r.left) * a, r.left + (r.right - r.left) * b)
             let (from0, to0) = left.add(va, below)
             let (from1, to1) = right.add(vb, below)
-            out.push(Piece { series: r.series, left: x0 + (x1 - x0) * a, right: if b == 1.0 { x1 } else { x0 + (x1 - x0) * b }, from0, to0, from1, to1 })
+            out.pieces.push(Slab { series: r.series, left: x0 + (x1 - x0) * a, right: if b == 1.0 { x1 } else { x0 + (x1 - x0) * b }, from0, to0, from1, to1 })
         }
     }
 }
@@ -100,18 +106,38 @@ priv fn layers(t: data.Table, lines: Vec<Vec<Point>>, centred: bool) -> Layers f
             if over[c].is_empty() && (c == 0 || over[c - 1].is_empty()) { for (_, v) in alone[c] { stack.up -= v / 2.0 } }
         }
         let x = t.categories.position(c)
-        if !over[c].is_empty() { stack_stretch(over[c], x, t.categories.position(c + 1), centred, mut out.pieces)? }
+        if !over[c].is_empty() { stack_stretch(over[c], x, t.categories.position(c + 1), centred, mut out)? }
         for (series, v) in alone[c] {
             let (from, to) = stack.add(v, v < 0.0)
-            out.lone.push(Piece { series, left: x, right: x, from0: from, to0: to, from1: from, to1: to })
+            out.lone.push(Slab { series, left: x, right: x, from0: from, to0: to, from1: from, to1: to })
         }
     }
     out
 }
 
+/// Counts the parts of an area that cannot be seen, as the SVG writes them. A part goes from one zero of the series to
+/// the next, and has to be a pixel thick for the width of a pixel. An area that is zero all along is one part.
+@derive(Copy)
+priv struct Parts { count: u64 = 0, thin: u64 = 0, seen: f64 = 0.0, side: i64 = 0 }
+
+priv fn Parts.end(mut s: Parts) {
+    if s.side == 0 { return }
+    s.count += 1
+    if s.seen < LEAST_PART { s.thin += 1 }
+    s.seen = 0.0
+    s.side = 0
+}
+
+/// Takes the next piece, which is `a` px thick on its left and `b` on its right.
+priv fn Parts.add(mut s: Parts, q: Side, width: f64, a: f64, b: f64) {
+    if q.fresh || q.sign != s.side { s.end() }
+    s.side = q.sign
+    if q.sign != 0 { s.seen += thick_part(width, a, b) }
+}
+
 /// One closed shape for each unbroken run of pieces: along the top, and back along the bottom.
-/// Gives how many of them have less than a pixel one way or the other, as the SVG writes them.
-priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Piece>, lone: Vec<Piece>) -> u64 {
+/// Gives how many parts of them cannot be seen.
+priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Slab>, sides: Vec<Side>, lone: Vec<Slab>) -> u64 {
     let fill = scene.Paint.Series(series.to_u32())
     let thin: u64 = 0
     p.scene.open(scene.Group { class: "area", id: name.clone() })
@@ -120,7 +146,7 @@ priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Piece>,
         let segs: Vec<scene.Seg> = []
         let back: Vec<(f64, f64)> = []
         let first = i
-        let thick = 0.0
+        let parts = Parts {}
         while i < pieces.len() && (i == first || pieces[i].left == pieces[i - 1].right) {
             let q = pieces[i]
             let (x0, x1) = (p.x_of(q.left), p.x_of(q.right))
@@ -128,10 +154,12 @@ priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Piece>,
             segs.push(.Line { x: x1, y: p.y_at(q.to1) })
             if i == first || q.from0 != pieces[i - 1].from1 { back.push((x0, p.y_at(q.from0))) }
             back.push((x1, p.y_at(q.from1)))
-            for (a, b) in [(q.from0, q.to0), (q.from1, q.to1)] { thick = std.f64.max(thick, std.f64.abs(written(p.y_at(a)) - written(p.y_at(b)))) }
+            let (a, b) = (std.f64.abs(written(p.y_at(q.from0)) - written(p.y_at(q.to0))), std.f64.abs(written(p.y_at(q.from1)) - written(p.y_at(q.to1))))
+            parts.add(sides[i], written(x1) - written(x0), a, b)
             i += 1
         }
-        if thick < 1.0 || written(p.x_of(pieces[i - 1].right)) - written(p.x_of(pieces[first].left)) < 1.0 { thin += 1 }
+        parts.end()
+        thin += if parts.count == 0 { 1 } else { parts.thin }
         let k = back.len()
         while k > 0 { k -= 1; segs.push(.Line { x: back[k].0, y: back[k].1 }) }
         segs.push(.Close)
@@ -149,7 +177,7 @@ priv fn draw_layer(mut p: plot.Plot, name: str, series: u64, pieces: Vec<Piece>,
 /// How many values that stand alone are so close to those of another place that one can cover the other. Each has its
 /// place in the data, and the one written in the SVG, where two places can be the same.
 fn crowded(mut places: Vec<(f64, f64)>) -> u64 {
-    places.sort_by { (a: (f64, f64), b: (f64, f64)) -> Ordering => by_size(a.0, b.0) }
+    places.sort_by { (a: (f64, f64), b: (f64, f64)) -> Ordering => if a.0 != b.0 { by_size(a.0, b.0) } else { by_size(a.1, b.1) } }
     let (n, i): (u64, u64) = (0, 0)
     while i < places.len() {
         let end = i
@@ -173,9 +201,9 @@ pub fn draw_area<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
     let lines = points(t, t.categories.placed())
     let all = layers(t, lines, stream)?
     let (low, high) = (0.0f64, 0.0f64)
-    let (pieces, lone): (Vec<Vec<Piece>>, Vec<Vec<Piece>>) = ([], [])
-    for _ in lines { pieces.push([]); lone.push([]) }
-    for q in all.pieces { pieces[q.series].push(q); for v in [q.from0, q.from1, q.to0, q.to1] { low = std.f64.min(low, v); high = std.f64.max(high, v) } }
+    let (pieces, sides, lone): (Vec<Vec<Slab>>, Vec<Vec<Side>>, Vec<Vec<Slab>>) = ([], [], [])
+    for _ in lines { pieces.push([]); sides.push([]); lone.push([]) }
+    for i in 0..all.pieces.len() { let q = all.pieces[i]; pieces[q.series].push(q); sides[q.series].push(all.sides[i]); for v in [q.from0, q.from1, q.to0, q.to1] { low = std.f64.min(low, v); high = std.f64.max(high, v) } }
     for q in all.lone { lone[q.series].push(q); for v in [q.from0, q.to0] { low = std.f64.min(low, v); high = std.f64.max(high, v) } }
     let r = plot.request(c, t, if stream { "streamgraph" } else { "area-chart" }, low, high)
     r.spaced = true
@@ -194,7 +222,7 @@ pub fn draw_area<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str
     p.scene.open(scene.Group { class: "areas" })
     for s in 0..lines.len() {
         kept += lines[s].len()
-        if !lines[s].is_empty() { thin += draw_layer(mut p, name_of(t, s), s, pieces[s], lone[s]) }
+        if !lines[s].is_empty() { thin += draw_layer(mut p, name_of(t, s), s, pieces[s], sides[s], lone[s]) }
     }
     p.scene.close()
     if !stream { plot.baseline(mut p) }
