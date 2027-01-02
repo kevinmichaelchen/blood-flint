@@ -488,6 +488,49 @@ priv fn legend_bottom(s: scene.Scene) -> f64 {
     bottom
 }
 
+priv struct Outline { axes: Vec<u64>, closed: bool }
+
+priv fn radar_outlines(s: scene.Scene, n: u64) -> Vec<Outline> {
+    let out: Vec<Outline> = []
+    let (cx, cy, _) = radar_frame(s)
+    let inside = false
+    for item in s.items {
+        match item {
+            .Open(g) => inside = g.class == "radar-line",
+            .Close => inside = false,
+            .Shape(sh) => if inside {
+                match sh.geom {
+                    .Path { segs } => {
+                        let axes: Vec<u64> = []
+                        let closed = false
+                        for seg in segs {
+                            match seg {
+                                .Move { x, y } | .Line { x, y } => {
+                                    let a = std.f64.atan2(y - cy, x - cx)
+                                    let best = 0u64
+                                    let bestd = 100.0
+                                    for i in 0..n {
+                                        let ga = -std.f64.HALF_PI + i.to_f64() * 2.0 * std.f64.PI / n.to_f64()
+                                        let d = std.f64.abs(std.f64.atan2(std.f64.sin(a - ga), std.f64.cos(a - ga)))
+                                        if d < bestd { bestd = d; best = i }
+                                    }
+                                    axes.push(best)
+                                }
+                                .Close => closed = true,
+                                _ => {}
+                            }
+                        }
+                        out.push(Outline { axes, closed })
+                    }
+                    _ => {}
+                }
+            } else {},
+            _ => {}
+        }
+    }
+    out
+}
+
 priv fn radar_json(legend_title: str, label: str, chart_title: str) -> str {
     "{\"data\":{\"values\":[{\"x\":\"A\",\"g\":\"$label\",\"v\":1},{\"x\":\"B\",\"g\":\"$label\",\"v\":2}]},\"chart_spec\":{\"chartType\":\"Radar Chart\",\"title\":\"$chart_title\",\"baseSize\":{\"width\":160,\"height\":160},\"encodings\":{\"x\":\"x\",\"y\":\"v\",\"color\":{\"field\":\"g\",\"title\":\"$legend_title\"}}}}"
 }
@@ -1355,5 +1398,28 @@ test "round: data notes list missing rows and repeated groups exactly" {
         let (sc, nc) = draw(c, scene.TableMeasure {})?
         assert audit.check(c, sc, nc)?.is_empty()
         assert nc.is_empty()
+    }
+}
+
+test "round: radar runs cross the wrap around a gap at every spoke" {
+    let names = ["Speed", "Power", "Range", "Armor", "Agility"]
+    for missing in 0..5u64 {
+        let rows: Vec<(str, str, spec.Cell)> = []
+        for i in 0..5u64 {
+            let value: spec.Cell = if i == missing { .Missing } else { .Number(([80.0f64, 60.0, 40.0, 75.0, 50.0][i])) }
+            rows.push((names[i].clone(), "", value))
+        }
+        let c = round_chart(.Radar, rows, 400.0)
+        c.height = 400.0
+        let (s, notes) = draw(c, scene.TableMeasure {})?
+        assert audit.check(c, s, notes)?.is_empty()
+        let outlines = radar_outlines(s, 5)
+        assert outlines.len() == 1
+        assert !outlines[0].closed
+        assert outlines[0].axes.len() == 4
+        for j in 0..4u64 {
+            let want = (missing + 1 + j) % 5
+            assert outlines[0].axes[j] == want
+        }
     }
 }

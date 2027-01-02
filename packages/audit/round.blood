@@ -1002,13 +1002,25 @@ priv fn check_radar(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, n
                 for i in 0..n { if !raw.present[s0 * n + i] { all = false } }
                 if all { runs.push(Run { start: 0, len: n, closed: true }) }
                 else {
-                    let i0 = 0u64
-                    while i0 < n {
-                        if !raw.present[s0 * n + i0] { i0 += 1; continue }
-                        let end = i0
-                        while end < n && raw.present[s0 * n + end] { end += 1 }
-                        if end - i0 >= 2 { runs.push(Run { start: i0, len: end - i0, closed: false }) }
-                        i0 = end
+                    let gap = 0u64
+                    let found = false
+                    for i in 0..n {
+                        if !raw.present[s0 * n + i] && !found { gap = i; found = true }
+                    }
+                    let start = if gap + 1 == n { 0 } else { gap + 1 }
+                    let step = 0u64
+                    while step < n {
+                        let idx = if start + step < n { start + step } else { start + step - n }
+                        if !raw.present[s0 * n + idx] { step += 1; continue }
+                        let begin = idx
+                        let len = 0u64
+                        while step < n {
+                            let cur = if start + step < n { start + step } else { start + step - n }
+                            if !raw.present[s0 * n + cur] { break }
+                            len += 1
+                            step += 1
+                        }
+                        if len >= 2 { runs.push(Run { start: begin, len, closed: false }) }
                     }
                 }
             }
@@ -1020,7 +1032,7 @@ priv fn check_radar(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, n
             if closed != run.closed { a.add(.Round, "line \"${line.name}\" is ${if closed { "closed" } else { "open" }} where it should not be"); return }
             if pts.len() != run.len { a.add(.Round, "line \"${line.name}\" has ${pts.len()} corners, not ${run.len}"); return }
             for j in 0..run.len {
-                let i = run.start + j
+                let i = if run.start + j < n { run.start + j } else { run.start + j - n }
                 let value = if raw.present[s0 * n + i] { raw.values[s0 * n + i] } else { 0.0 }
                 let rr = if outer > 0.0 { value / outer * rad } else { 0.0 }
                 let a0 = -std.f64.PI / 2.0 + i.to_f64() * TAU / n.to_f64()
