@@ -1671,3 +1671,43 @@ test "a number for a long name is never cut" {
         assert std.text.join(check(e)?, "; ") == ""
     } } }
 }
+
+test "a number for an accent with a long tail of spaces" {
+    for kind in ["Pie Chart", "Rose Chart", "Radar Chart", "Bar Chart"] { for (head, a, b) in [("\\u0301", 596u64, 597u64), ("\\u0301", 40, 700), ("\\u0301 ", 597, 598), ("e", 598, 599), ("\\u200b\\u0301", 595, 2000)] {
+        let d = drawn(round_spec(kind, "{\"k\":\"$head${" ".repeat(a)}\",\"v\":1},{\"k\":\"$head${" ".repeat(b)}\",\"v\":2}"))?
+        assert std.text.join(check(d)?, "; ") == ""
+    } }
+}
+
+/// Names made of parts that are hard to draw: accents, spaces, joiners, numbers and dots, often very long.
+priv fn odd_name(next: u64) -> str {
+    let parts = ["\\u0301", "\\u0302", " ", "  ", "\\u00a0", "\\u200b", "\\u0001", "\\u25cc", "…", "(1)", " (2)", "a", "b", "e\\u0301", "漢", "\\u3164", "\\ufe0f", "\\u1161", "👩\\u200d👩", "-", "wwwwwwwwww"]
+    let out = ""
+    let seed = next
+    for k in 0..6 {
+        seed = (seed * 48271 + 11) % 2147483647
+        let part = parts[seed / 64 % parts.len()]
+        let times = if k == 3 && seed / 4096 % 2 == 0 { [3u64, 30, 150, 199, 200, 201, 300, 301, 596, 597, 598, 599, 600, 601, 700][seed / 8192 % 15] } else { 1 }
+        out.push(part.repeat(times))
+        if seed / 1024 % 5 == 0 { break }
+    }
+    out
+}
+
+test "names made of parts that are hard to draw pass the checks in every form" {
+    let parts = ["a", "\\u0301", " ", "\\u200b", "…", " (2)", "-"]
+    let seed: u64 = 1
+    for round in 0u64..1500 {
+        let rows: Vec<str> = []
+        for i in 0..3 {
+            seed = (seed * 48271 + 11) % 2147483647
+            let name = odd_name(seed)
+            rows.push("{\"k\":\"$name\",\"q\":\"z\",\"v\":${i + 1}}")
+            rows.push("{\"k\":\"$name${parts[seed / 32 % parts.len()]}\",\"q\":\"z\",\"v\":${i + 4}}")
+        }
+        let kind = ["Pie Chart", "Rose Chart", "Radar Chart", "Bar Chart", "Lollipop Chart", "Line Chart"][round % 6]
+        let size = ",\"title\":\"${odd_name(seed + 1)}\",\"baseSize\":{\"width\":${[160u64, 300, 900][round / 6 % 3]},\"height\":${[200u64, 700][round / 18 % 2]}}"
+        let d = drawn(round_spec(kind, std.text.join(rows, ","), size))?
+        assert std.text.join(check(d)?, "; ") == ""
+    }
+}

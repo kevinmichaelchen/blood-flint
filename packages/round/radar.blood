@@ -36,17 +36,6 @@ priv fn rect_distance(cx: f64, cy: f64, r: scene.Rect) -> f64 {
     std.f64.hypot(nx - cx, ny - cy)
 }
 
-priv fn norm_label(l: scene.Label) -> str {
-    let out = ""
-    for line in l.lines {
-        for w in line.text.split_whitespace() {
-            if !out.is_empty() { out.push(" ") }
-            out.push(w)
-        }
-    }
-    out
-}
-
 /// Fits every axis name in the room its own place leaves at radius `r`, numbering names that
 /// would look the same. Cut names are marked so the caller can leave them out with a note.
 priv fn fit_axis_labels<M: scene.Measure>(
@@ -74,7 +63,7 @@ priv fn fit_axis_labels<M: scene.Measure>(
         labels.push(FitLabel { label: l, cut, numbered: false })
     }
     let keyed: Vec<(str, u64)> = []
-    for i in 0..n { keyed.push((norm_label(labels[i].label), i)) }
+    for i in 0..n { keyed.push((plot.joined(labels[i].label), i)) }
     keyed.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
     let numbers = plot.numbers_for(names)
     for k in 0..n {

@@ -84,7 +84,7 @@ priv fn label_choices<M: scene.Measure>(categories: data.Labels, along: Option<s
         .Numbers { .. } => [Below {}],
         .Names(names) => {
             let word = 0.0
-            for n in names { word = std.f64.max(word, scene.widest_word(literal(n), k.label, false, m)) }
+            for n in names { word = std.f64.max(word, scene.widest_word(literal(drawable(n)), k.label, false, m)) }
             if flat_labels(names, word, band, k, m) is .Some(b) { return [b] }
             let out: Vec<Below> = []
             for longest in [LONGEST, 140.0, 100.0, 70.0] {

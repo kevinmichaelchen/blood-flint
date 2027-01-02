@@ -89,14 +89,6 @@ pub fn is_seen(c: std.text.Char) -> bool {
     true
 }
 
-/// Whether all that can be seen of a name is accents without a letter, which have no width of their own. The label gets
-/// a circle to put them on. The name stays as it is, as another name can have that circle already.
-pub fn is_bare(s: str) -> bool {
-    let accents = false
-    for c in s.chars() { if is_seen(c) { if std.text.char_width(c) > 0 { return false }; accents = true } }
-    accents
-}
-
 priv fn is_blank(s: str) -> bool {
     for c in s.chars() { if is_seen(c) { return false } }
     true

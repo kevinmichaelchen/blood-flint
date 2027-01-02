@@ -7,19 +7,17 @@ priv const NOTHING: [u32; 40] = [
     65024, 65039, 65279, 65279, 65440, 65440, 65520, 65528, 113824, 113827, 119155, 119162, 917504, 921599,
 ]
 
-/// What can be seen of a name: how many characters, and how many of those take room.
-fn visible(s: str) -> (u64, u64) {
-    let (all, wide): (u64, u64) = (0, 0)
-    for c in s.chars() {
-        let n: u32 = c
-        let nothing = std.text.is_whitespace(c)
-        let k: u64 = 0
-        while k < NOTHING.len() && !nothing { nothing = n >= NOTHING[k] && n <= NOTHING[k + 1]; k += 2 }
-        if nothing { continue }
-        all += 1
-        if std.text.char_width(c) > 0 { wide += 1 }
-    }
-    (all, wide)
+fn draws_nothing(c: std.text.Char) -> bool {
+    let n: u32 = c
+    let k: u64 = 0
+    while k < NOTHING.len() { if n >= NOTHING[k] && n <= NOTHING[k + 1] { return true }; k += 2 }
+    std.text.is_whitespace(c)
+}
+
+/// Whether there is anything to see in a name.
+fn is_visible(s: str) -> bool {
+    for c in s.chars() { if !draws_nothing(c) { return true } }
+    false
 }
 
 /// The name a cell stands for.
@@ -27,7 +25,7 @@ fn name_in(c: spec.Cell) -> str {
     match c {
         .Missing => MISSING.clone(),
         .Text(s) => {
-            if visible(s).0 == 0 { EMPTY.clone() } else { s.clone() }
+            if !is_visible(s) { EMPTY.clone() } else { s.clone() }
         }
         .Flag(b) => if b { "true" } else { "false" },
         .Number(n) => {

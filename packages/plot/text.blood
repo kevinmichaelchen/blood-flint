@@ -4,6 +4,42 @@ namespace plot
 /// Longer labels are cut before measuring, which keeps the time bounded.
 priv const MAX_LABEL: u64 = 600
 
+/// A name as it can be drawn. Characters that draw nothing go, or become spaces if they have a width. An accent at the
+/// start of a word gets a circle to stand on, as it has no width of its own. Joiners inside a word stay, for emoji.
+fn drawable(name: str) -> str {
+    if name.len() > MAX_LABEL {
+        // Only as many spaces as can be seen, as a long name made of them would be cut without losing anything.
+        let out = ""
+        let apart = false
+        for c in cleaned(name).chars() {
+            let n: u32 = c
+            if n < 32 || n == 127 || std.text.is_whitespace(c) { apart = true; continue }
+            if apart { out.push(" "); apart = false }
+            std.text.push_char(mut out, c)
+        }
+        return out
+    }
+    cleaned(name)
+}
+
+priv fn cleaned(name: str) -> str {
+    let plain = for i in 0..name.len() { if name.byte(i) >= 127 { break false } } else { true }
+    if plain { return name.clone() }
+    let out = ""
+    let inside = false
+    for c in name.chars() {
+        let n: u32 = c
+        if data.is_seen(c) {
+            if !inside && std.text.char_width(c) == 0 { out.push("\u{25CC}") }
+            inside = true
+        } else if n == 127 || (n != 0xAD && std.text.char_width(c) > 0) || std.text.is_whitespace(c) { inside = false; if n > 127 && !std.text.is_whitespace(c) { out.push(" "); continue } }
+        else if n >= 32 && !(inside && (n is 0x200C | 0x200D || (n >= 0xFE00 && n <= 0xFE0F))) { continue }
+        else if n < 32 { inside = false }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
 /// Text from the data, written so that `scene` shows it exactly. `scene.layout` reads HTML tags,
 /// entities and `\n`, which are only characters here.
 pub fn literal(raw: str) -> str { literal_to(raw, MAX_LABEL) }
@@ -30,14 +66,13 @@ priv fn literal_to(raw: str, most: u64) -> str {
 
 /// A label with at most `lines` lines no wider than `room`. The second result says whether
 /// some of the text had to go.
-pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(raw, "", font, room, lines, m) }
+pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(drawable(raw), "", font, room, lines, m) }
 
 /// The same, with the number that keeps this name apart from others.
-pub fn fit_numbered<M: scene.Measure>(raw: str, number: u64, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(raw, " ($number)", font, room, lines, m) }
+pub fn fit_numbered<M: scene.Measure>(raw: str, number: u64, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(drawable(raw), " ($number)", font, room, lines, m) }
 
 /// The same, with `suffix` always kept.
-priv fn fit_with<M: scene.Measure>(name: str, suffix: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
-    let raw = if data.is_bare(name) { "\u{25CC}$name" } else { name.clone() }
+priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
     let all = scene.layout("${literal(raw)}$suffix", font, .Some(room), false, m)
     let cut = raw.len() > MAX_LABEL
     if !cut && all.lines.len() <= lines && all.width <= room { return (all, false) }
@@ -59,21 +94,21 @@ priv fn fit_with<M: scene.Measure>(name: str, suffix: str, font: scene.Font, roo
     (out, cut)
 }
 
-/// Whether a label has all of `raw` but for its spaces. One that ends in "…" can be cut there and lose nothing.
+/// Whether a label has all of `raw` that can be seen. One that ends in "…" can be cut there and lose nothing.
 priv fn shows_all(l: scene.Label, raw: str) -> bool {
-    let left = ""
-    for line in l.lines { for part in line.text.split_whitespace() { left.push(part) } }
-    let (at, k): (u64, u64) = (0, 0)
-    while at < raw.len() {
-        let end = at + 1
-        while !raw.is_char_boundary(end) { end += 1 }
-        let b = raw.byte(at)
-        if b > 32 && b != 127 && !(b >= 128 && raw[at..end].trim().is_empty()) {
-            for i in at..end { if k >= left.len() || left.byte(k) != raw.byte(i) { return false }; k += 1 }
-        }
-        at = end
+    let shown = ""
+    for line in l.lines { shown.push(line.text) }
+    let k: u64 = 0
+    for c in raw.chars() {
+        if !data.is_seen(c) { continue }
+        while k < shown.len() { let d = std.text.decode_char(shown, k); if data.is_seen(d.c) { break }; k += d.len }
+        if k >= shown.len() { return false }
+        let d = std.text.decode_char(shown, k)
+        if d.c != c { return false }
+        k += d.len
     }
-    k == left.len()
+    while k < shown.len() { let d = std.text.decode_char(shown, k); if data.is_seen(d.c) { return false }; k += d.len }
+    true
 }
 
 /// As much of `text` as `room` allows, then "…" and `suffix`.
@@ -88,10 +123,19 @@ priv fn squeeze<M: scene.Measure>(text: str, suffix: str, font: scene.Font, room
     "${text[0..at].trim_end()}…$suffix"
 }
 
-priv fn joined(l: scene.Label) -> str {
+/// What can be seen of a label. Browsers draw a run of spaces as one.
+pub fn joined(l: scene.Label) -> str {
     let out = ""
-    // Browsers draw a run of spaces as one.
-    for line in l.lines { for word in line.text.split_whitespace() { out.push(word); out.push(" ") } }
+    for line in l.lines {
+        let apart = !out.is_empty()
+        for c in line.text.chars() {
+            if std.text.is_whitespace(c) { apart = true; continue }
+            if !data.is_seen(c) { continue }
+            if apart && !out.is_empty() { out.push(" ") }
+            apart = false
+            std.text.push_char(mut out, c)
+        }
+    }
     out
 }
 
@@ -142,10 +186,10 @@ priv fn fit_from<M: scene.Measure>(raw: str, from: u64, font: scene.Font, room: 
         if head >= from { continue }
         let text = "${raw[0..raw.floor_char_boundary(head)].trim_end()}…$rest"
         if scene.widest_word(literal(text), font, false, m) > room { continue }
-        let (l, cut) = fit(text, font, room, lines, m)
+        let (l, cut) = fit_with(text, "", font, room, lines, m)
         if !cut { return l }
     }
-    let (l, _) = fit("…$rest", font, room, lines, m)
+    let (l, _) = fit_with("…$rest", "", font, room, lines, m)
     l
 }
 
@@ -180,11 +224,13 @@ pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, l
 }
 
 /// The same, with its own limit of lines for each name.
-priv fn fit_each<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, lines: Vec<u64>, m: M) -> Fitted {
+priv fn fit_each<M: scene.Measure>(all: Vec<str>, font: scene.Font, room: f64, lines: Vec<u64>, m: M) -> Fitted {
+    let names: Vec<str> = []
+    for name in all { names.push(drawable(name)) }
     let out = Fitted {}
     let short: Vec<bool> = []
     for i in 0..names.len() {
-        let (l, cut) = fit(names[i], font, room, lines[i], m)
+        let (l, cut) = fit_with(names[i], "", font, room, lines[i], m)
         out.labels.push(move l)
         short.push(cut)
     }
@@ -192,7 +238,10 @@ priv fn fit_each<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64,
         if !short[group[0]] { continue }
         let from = parting(names, group)
         if from == 0 { continue }
-        for i in group { if from < names[i].len() { out.labels[i] = fit_from(names[i], from, font, room, lines[i], m) } }
+        for i in group { if from < names[i].len() {
+            out.labels[i] = fit_from(names[i], from, font, room, lines[i], m)
+            short[i] = !shows_all(out.labels[i], names[i])
+        } }
     }
     // No number is used twice, as two groups can be cut to the same text.
     let numbered = Vec.filled<bool>(names.len(), false)

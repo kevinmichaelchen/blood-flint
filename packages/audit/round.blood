@@ -127,6 +127,11 @@ priv fn settle(mut a: Auditor, notes: Vec<str>) {
 
 priv fn need(mut a: Auditor, notes: Vec<str>, text: str) { need_as(mut a, .Round, notes, text) }
 
+/// Just at the limit, the note can be there or not.
+priv fn need_room(mut a: Auditor, notes: Vec<str>, share: f64) {
+    if share < 0.25 - 1.0e-9 || (share < 0.25 + 1.0e-9 && said(notes, LITTLE_ROOM)) { need_as(mut a, .Readable, notes, LITTLE_ROOM) }
+}
+
 priv fn plural_note(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
 
 /// Parts under a pixel, or zero. Those within a hair of a pixel may be counted or not, so `least` and `most` can differ.
@@ -490,7 +495,7 @@ priv fn check_legend(mut a: Auditor, names: Vec<str>, seen: Seen, notes: Vec<str
 priv fn check_legend_title(mut a: Auditor, name: str, seen: Seen, notes: Vec<str>) {
     let shown: Option<str> = .None
     for (class, w) in seen.others { if class == "legend-title" { shown = .Some(w.text.clone()) } }
-    if visible(name).0 == 0 && visible(shown ?? "").0 == 0 { return }
+    if !is_visible(name) && !is_visible(shown ?? "") { return }
     if shown is .Some(text) {
         let c = compare(text, clean_name(name))
         if c.wrong { a.add(.Names, "the legend title says \"$text\"") }
@@ -510,7 +515,7 @@ priv fn same_colour(a: scene.Paint, b: scene.Paint) -> bool {
 priv fn check_chart_title(mut a: Auditor, c: spec.Chart, seen: Seen, notes: Vec<str>) {
     let shown: Option<str> = .None
     for (class, w) in seen.others { if class == "title" { shown = .Some(w.text.clone()) } }
-    if visible(c.title).0 == 0 && visible(shown ?? "").0 == 0 { return }
+    if !is_visible(c.title) && !is_visible(shown ?? "") { return }
     if shown is .Some(text) {
         let cmp = compare(text, clean_name(c.title))
         if cmp.wrong { a.add(.Names, "the title says \"$text\"") }
@@ -581,9 +586,7 @@ priv fn check_pie(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, not
         let r = std.f64.hypot(act.outer_start.0 - cx, act.outer_start.1 - cy)
         if std.f64.abs(r - rad) > TOL { a.add(.Round, "a slice has a different outer radius"); return }
     }
-    if 2.0 * rad / s.height < 0.25 {
-        need_as(mut a, .Readable, notes, LITTLE_ROOM)
-    }
+    need_room(mut a, notes, 2.0 * rad / s.height)
     let asked = match c.inner_radius { .Some(v) => v, .None => if c.form == .Donut { 50.0 } else { 0.0 } }
     let cap = rad * 0.9
     let clamped = std.f64.min(asked, cap)
@@ -709,9 +712,7 @@ priv fn check_rose(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, no
     let rad = 0.0
     for act in acts { rad = std.f64.max(rad, std.f64.hypot(act.outer_start.0 - cx, act.outer_start.1 - cy)) }
     if rad <= 0.0 { a.add(.Round, "the circle has no radius"); return }
-    if 2.0 * rad / s.height < 0.25 {
-        need_as(mut a, .Readable, notes, LITTLE_ROOM)
-    }
+    need_room(mut a, notes, 2.0 * rad / s.height)
     check_outside(mut a, seen, cx, cy, rad)
     let slots = std.Map.new<str, u64>()
     for i in 0..raw.names.len() { slots.insert(raw.names[i].clone(), i) }
@@ -1059,9 +1060,7 @@ priv fn check_radar(mut a: Auditor, c: spec.Chart, s: scene.Scene, seen: Seen, n
             let (ex, ey) = polar(cx, cy, rad, -std.f64.PI / 2.0 + i.to_f64() * TAU / n.to_f64())
             if !near(pts[1].0, pts[1].1, ex, ey) { a.add(.Round, "spoke $i is not on its spoke"); return }
         }
-        if 2.0 * rad / s.height < 0.25 {
-            need_as(mut a, .Readable, notes, LITTLE_ROOM)
-        }
+        need_room(mut a, notes, 2.0 * rad / s.height)
     }
     if n > 0 { check_outside(mut a, seen, cx, cy, rad) }
     if rs.lines.len() != count { a.add(.Round, "$count series with values but ${rs.lines.len()} lines"); return }

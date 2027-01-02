@@ -82,28 +82,24 @@ fn claimed(notes: Vec<str>, rest: str) -> Option<u64> {
     .None
 }
 
-/// Characters that have no shape are drawn as spaces.
-priv fn seen_as(s: str) -> str {
+/// What can be seen of a text, with `gap` between the words. Without one, lines can break anywhere in a long word.
+priv fn words_of(s: str, gap: str) -> str {
     let out = ""
-    let from: u64 = 0
-    for i in 0..s.len() { let b = s.byte(i); if b < 32 || b == 127 { out.push(s[from..i]); out.push(" "); from = i + 1 } }
-    out.push(s[from..s.len()])
+    let apart = false
+    for c in s.chars() {
+        let n: u32 = c
+        if n <= 32 || n == 127 || std.text.is_whitespace(c) { apart = true; continue }
+        if n > 126 && draws_nothing(c) { continue }
+        if apart && !out.is_empty() { out.push(gap) }
+        apart = false
+        std.text.push_char(mut out, c)
+    }
     out
 }
 
-/// Without the spaces, as lines can break anywhere in a long word.
-priv fn solid(s: str) -> str {
-    let out = ""
-    for part in seen_as(s).split_whitespace() { out.push(part) }
-    out
-}
+priv fn solid(s: str) -> str { words_of(s, "") }
 
-/// With single spaces between the words.
-priv fn spaced(s: str) -> str {
-    let out = ""
-    for part in seen_as(s).split_whitespace() { if !out.is_empty() { out.push(" ") }; out.push(part) }
-    out
-}
+priv fn spaced(s: str) -> str { words_of(s, " ") }
 
 priv fn is_word(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
 
@@ -133,16 +129,31 @@ priv fn plain(s: str) -> bool {
 priv struct Shown { wrong: bool = false, cut: bool = false, numbered: bool = false }
 
 priv fn compare(shown: str, name: str) -> Shown {
-    // Accents that stand alone have a dotted circle to stand on.
-    let (all, wide) = visible(name)
-    let (a, b) = (solid(shown), if all > 0 && wide == 0 { "\u{25CC}${solid(name)}" } else { solid(name) })
-    if a == b { return Shown {} }
-    let numbered = false
+    let (a, b) = (solid(shown), solid(on_circles(name)))
+    // A name can end in a number as well, so a label has one of its own only if it does not fit without.
+    let whole = compare_part(a, b, false)
     let open = a.rfind("(") ?? 0
-    if open > 0 && a.ends_with(")") {
-        let digits = a[open + 1..a.len() - 1].clone()
-        if (std.num.parse_f64(digits) ?? 0.0f64) >= 1.0 { numbered = true; a = a[0..open].clone() }
+    if !whole.wrong || open == 0 || !a.ends_with(")") || (std.num.parse_f64(a[open + 1..a.len() - 1]) ?? 0.0f64) < 1.0 { return whole }
+    compare_part(a[0..open], b, true)
+}
+
+/// A name with a circle under each accent that starts a word, as it would have no width otherwise.
+priv fn on_circles(name: str) -> str {
+    let out = ""
+    let start = true
+    for c in name.chars() {
+        let n: u32 = c
+        let gap = n < 33 || n == 127 || std.text.is_whitespace(c) || (draws_nothing(c) && n != 173 && std.text.char_width(c) > 0)
+        if gap { start = true } else if !draws_nothing(c) {
+            if start && std.text.char_width(c) == 0 { out.push("\u{25CC}") }
+            start = false
+        }
+        std.text.push_char(mut out, c)
     }
+    out
+}
+
+priv fn compare_part(a: str, b: str, numbered: bool) -> Shown {
     if a == b { return Shown { numbered } }
     // What is left of the name has to come in the same order, and end where the name does
     // unless the label ends with a cut.
@@ -519,7 +530,7 @@ priv fn check_title(mut a: Auditor, seen: Seen, class: str, name: str, notes: Ve
     let shown: Option<str> = .None
     for (k, w) in seen.others { if k == class { shown = .Some(w.text.clone()) } }
     // A title without anything to see may be there or not.
-    if visible(name).0 == 0 && visible(shown ?? "").0 == 0 { return }
+    if !is_visible(name) && !is_visible(shown ?? "") { return }
     if shown is .Some(s) {
         let c = compare(s, name)
         if c.wrong { a.add(.Names, "the $class says \"$s\"") }
