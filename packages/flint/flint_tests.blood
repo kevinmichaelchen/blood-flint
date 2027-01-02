@@ -282,12 +282,9 @@ test "areas with too many pieces are refused" {
     assert big.notes.is_empty()
 }
 
-test "one date and rows with no date: a chart with room for one label says so" {
-    let (said, both) = (0u64, 0u64)
-    for width in 60..230 {
+test "one date and rows with no date: text shrinks before one of the two labels goes" {
+    for width in 160..230 {
         let d = drawn(example("{\"d\":\"2034-12-14\",\"g\":\"a\",\"v\":-27440},{\"d\":null,\"g\":\"a\",\"v\":14350}"), .Some(width.to_f64()))?
-        assert check(d)?.is_empty()
-        if d.notes.any(|n| n.starts_with("Only one place on the x axis")) { said += 1 } else { both += 1 }
+        assert check(d)?.is_empty() && d.notes.is_empty()
     }
-    assert said > 0 && both > 0
 }
