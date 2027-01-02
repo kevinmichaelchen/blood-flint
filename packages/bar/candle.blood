@@ -1,0 +1,143 @@
+/// Candlestick charts: a body from the open to the close of each place on x, on a wick from its low to its high.
+namespace bar
+
+/// A candle at the end of an axis reaches past it by half of this, which is the room that the frame leaves there.
+priv const CANDLE: f64 = 16.0
+/// How much of the way to the next candle a body takes.
+priv const SHARE: f64 = 0.7
+/// The least width of the drawing for each candle, if it may grow.
+priv const ROOM: f64 = 5.0
+/// A hollow body needs an edge on both sides and a pixel between them.
+priv const HOLLOW: f64 = 3.0
+
+/// What the close is, next to the open. Each is a series of the legend.
+priv const ROSE: u64 = 0
+priv const FELL: u64 = 1
+priv const SAME: u64 = 2
+
+@derive(Copy)
+priv struct Candle { place: u64, row: u64, open: f64, high: f64, low: f64, close: f64 }
+
+priv fn Candle.kind(c: Candle) -> u64 { if c.close > c.open { ROSE } else if c.close < c.open { FELL } else { SAME } }
+
+/// The place of each row along x, in the order of the axis. Rows without one are left out.
+priv fn places_of(c: spec.Chart) -> (Vec<(u64, u64)>, data.Labels) fails { spec.Error } {
+    let (any, numbers) = (false, true)
+    for cell in c.x.cells { if cell != .Missing { any = true; if !(cell is .Number(_)) { numbers = false } } }
+    if c.x.kind == .Some(.Measure) || (c.x.kind is .None && any && numbers) { fail .Invalid { message: "${c.x.field} holds numbers. Give it a semantic type such as Year or Category to use it as a category." } }
+    // `data` has the order of names and dates. A dot for each row keeps the rows apart.
+    let find = spec.Chart { form: .Scatter, x: c.x.clone(), y: spec.Encoding { field: "row", kind: .Some(.Measure) }, rows: c.rows }
+    for i in 0..c.rows { find.y.cells.push(.Number(i.to_f64())) }
+    let t = data.group(find)?
+    if c.x.cells.contains(.Missing) {
+        find.x.cells.clear()
+        find.y.cells.clear()
+        for i in 0..c.rows { if c.x.cells[i] != .Missing { find.x.cells.push(c.x.cells[i].clone()); find.y.cells.push(.Number(i.to_f64())) } }
+        find.rows = find.x.cells.len()
+        t = data.group(find)?
+    }
+    let out: Vec<(u64, u64)> = []
+    for v in t.values { out.push((v.category, v.value.to_u64())) }
+    (out, t.categories.clone())
+}
+
+priv fn rows_out(n: u64, one: str, many: str) -> str { if n == 1 { "1 row $one, so it is left out." } else { "$n rows $many, so they are left out." } }
+
+/// The candles in the order of the axis, and a table with what the frame has to know.
+priv fn candles(c: spec.Chart) -> (Vec<Candle>, data.Table) fails { spec.Error } {
+    let names = ["open", "high", "low", "close"]
+    for k in 0..4 { if c.prices[k].kind is .Some(.Name) | .Some(.Date) { fail .Unsupported { names: ["a category or date on ${names[k]} (chart_spec.encodings.${names[k]} must be a measure)"] } } }
+    for i in 0..c.rows { for e in c.prices { if e.cells[i] is .Text(_) | .Flag(_) { fail .Invalid { message: "Row ${i + 1}: ${e.field} is not a number." } } } }
+    let (rows, categories) = places_of(c)?
+    let out: Vec<Candle> = []
+    let (bare, odd): (u64, u64) = (0, 0)
+    for (place, i) in rows {
+        let (.Number(open), .Number(high), .Number(low), .Number(close)) = (c.prices[0].cells[i].clone(), c.prices[1].cells[i].clone(), c.prices[2].cells[i].clone(), c.prices[3].cells[i].clone()) else { bare += 1; continue }
+        if low > std.f64.min(open, close) || high < std.f64.max(open, close) || low > high { odd += 1; continue }
+        if !out.is_empty() && out[out.len() - 1].place == place {
+            fail .Invalid { message: "Rows ${out[out.len() - 1].row + 1} and ${i + 1} have the same ${c.x.field}. A Candlestick Chart has one row for each place on x." }
+        }
+        out.push(Candle { place, row: i, open: open + 0.0, high: high + 0.0, low: low + 0.0, close: close + 0.0 })
+    }
+    let notes: Vec<str> = []
+    let lost = c.rows - rows.len()
+    if lost > 0 { notes.push(rows_out(lost, "has no place on x", "have no place on x")) }
+    if bare > 0 { notes.push(rows_out(bare, "is without an open, a high, a low or a close", "are without an open, a high, a low or a close")) }
+    if odd > 0 { notes.push(rows_out(odd, "has a low above or a high below another of its prices", "have a low above or a high below another of their prices")) }
+    let (open, close) = (if c.prices[0].title.trim().is_empty() { "open" } else { c.prices[0].title.clone() }, if c.prices[3].title.trim().is_empty() { "close" } else { c.prices[3].title.clone() })
+    let series: Vec<str> = ["$close above $open", "$close below $open"]
+    for k in out { if k.kind() == SAME { series.push("$close equals $open"); break } }
+    (out, data.Table { categories, series, values: [], gaps: [], notes })
+}
+
+/// Makes the squares of the legend look like the bodies they stand for, which differ in more than their colour.
+priv fn shape_key(mut s: scene.Scene, count: u64) {
+    let k: u64 = 0
+    let inside = false
+    for i in 0..s.items.len() {
+        if s.items[i] is .Open(g) && g.class == "legend" { inside = true }
+        if !inside || k == count { continue }
+        let .Shape(shape) = s.items[i] else { continue }
+        let .Box { rect, radius } = shape.geom else { continue }
+        if k == ROSE { s.items[i] = .Shape(scene.Shape { geom: .Box { rect: rect.grow(-0.5), radius }, fill: .Background, stroke: .Series(ROSE.to_u32()) }) }
+        if k == SAME { s.items[i] = .Shape(scene.Shape { geom: .Box { rect: scene.Rect { x: rect.x, y: rect.y + (rect.h - LEAST) / 2.0, w: rect.w, h: LEAST }, radius: 0.0 }, fill: .Series(SAME.to_u32()) }) }
+        k += 1
+    }
+}
+
+/// How wide the drawing should be for its candles, which `plot` only knows for names.
+priv fn roomy(c: spec.Chart, all: Vec<Candle>, l: data.Labels) -> f64 {
+    if l is .Names(_) || all.len() < 2 { return c.width }
+    let least = std.f64.INFINITY
+    for i in 1..all.len() { least = std.f64.min(least, l.position(all[i].place) - l.position(all[i - 1].place)) }
+    let steps = (l.position(all[all.len() - 1].place) - l.position(all[0].place)) / least + 1.0
+    std.f64.clamp(steps * ROOM, c.width, c.width * 1.5)
+}
+
+fn draw_candles<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let (all, t) = candles(c)?
+    plot.check_limits(t, "candles", MAX_BARS)?
+    if all.len() > MAX_BARS { fail .Limit { what: "candles", max: MAX_BARS } }
+    let (low, high) = if all.is_empty() { (0.0f64, 0.0f64) } else { (all[0].low, all[0].high) }
+    for k in all { low = std.f64.min(low, k.low); high = std.f64.max(high, k.high) }
+    let (from, to) = scale.range(low, high)
+    let r = plot.request(c, t, "candlestick-chart", from, to)
+    r.spaced = true
+    r.width = roomy(c, all, t.categories)
+    let p = plot.frame(r, m)
+    shape_key(mut p.scene, t.series.len())
+    p.scene.descr = .Some(if all.is_empty() { "Candlestick chart with no values." } else { "Candlestick chart. Candles: ${all.len()}. Values from ${scale.short_number(low)} to ${scale.short_number(high)}." })
+    plot.baseline(mut p)
+
+    let x: Vec<f64> = []
+    let gap = if p.along is .Some(_) { std.f64.INFINITY } else { p.band.part() }
+    for i in 0..all.len() {
+        x.push(p.x_at(t.categories, all[i].place))
+        if i > 0 { gap = std.f64.min(gap, x[i] - x[i - 1]) }
+    }
+    let width = std.f64.clamp(gap * SHARE, LEAST, CANDLE)
+    let (small, near): (u64, u64) = (0, 0)
+    p.scene.open(scene.Group { class: "candles" })
+    for i in 0..all.len() {
+        let k = all[i]
+        let paint = scene.Paint.Series(k.kind().to_u32())
+        p.scene.open(scene.Group { class: "candle", id: "${k.place + 1}" })
+        if k.high > k.low { p.scene.shape(scene.Shape { geom: .Path { segs: [.Move { x: x[i], y: p.y_at(k.high) }, .Line { x: x[i], y: p.y_at(k.low) }] }, stroke: paint }) }
+        let (top, bottom) = (p.y_at(std.f64.max(k.open, k.close)), p.y_at(std.f64.min(k.open, k.close)))
+        let h = std.f64.max(bottom - top, LEAST)
+        let body = scene.Rect { x: x[i] - width / 2.0, y: if bottom - top < LEAST { (top + bottom - LEAST) / 2.0 } else { top }, w: width, h }
+        let clear = width >= HOLLOW && h >= HOLLOW
+        if !clear && k.kind() != SAME { small += 1 }
+        // The edge is inside the body, so that its outside is at the two prices.
+        p.scene.shape(if clear && k.kind() == ROSE { scene.Shape { geom: .Box { rect: body.grow(-0.5), radius: 0.0 }, fill: .Background, stroke: paint } } else { scene.Shape { geom: .Box { rect: body, radius: 0.0 }, fill: paint } })
+        p.scene.close()
+        if (i > 0 && x[i] - x[i - 1] < PIXEL) || (i + 1 < all.len() && p.x_at(t.categories, all[i + 1].place) - x[i] < PIXEL) { near += 1 }
+    }
+    p.scene.close()
+    if all.is_empty() { plot.no_data(mut p, m) }
+
+    let notes = plot.all_notes(t, p)
+    if small > 0 { notes.push("$small of the candles ${if small == 1 { "is" } else { "are" }} too small to be hollow or filled, so only the colour shows which way ${if small == 1 { "it" } else { "they" }} went.") }
+    if near > 0 { notes.push("$near of the candles are less than a pixel from another, and can hide it.") }
+    (p.scene, notes)
+}

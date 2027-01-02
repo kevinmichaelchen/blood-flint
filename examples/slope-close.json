@@ -1,0 +1,142 @@
+{
+ "data": {
+  "values": [
+   {
+    "year": 2019,
+    "country": "Team 0",
+    "share": 0
+   },
+   {
+    "year": 2024,
+    "country": "Team 0",
+    "share": 50.0
+   },
+   {
+    "year": 2019,
+    "country": "Team 1",
+    "share": 9
+   },
+   {
+    "year": 2024,
+    "country": "Team 1",
+    "share": 50.01
+   },
+   {
+    "year": 2019,
+    "country": "Team 2",
+    "share": 18
+   },
+   {
+    "year": 2024,
+    "country": "Team 2",
+    "share": 50.02
+   },
+   {
+    "year": 2019,
+    "country": "Team 3",
+    "share": 27
+   },
+   {
+    "year": 2024,
+    "country": "Team 3",
+    "share": 50.03
+   },
+   {
+    "year": 2019,
+    "country": "Team 4",
+    "share": 36
+   },
+   {
+    "year": 2024,
+    "country": "Team 4",
+    "share": 50.04
+   },
+   {
+    "year": 2019,
+    "country": "Team 5",
+    "share": 45
+   },
+   {
+    "year": 2024,
+    "country": "Team 5",
+    "share": 50.05
+   },
+   {
+    "year": 2019,
+    "country": "Team 6",
+    "share": 54
+   },
+   {
+    "year": 2024,
+    "country": "Team 6",
+    "share": 50.06
+   },
+   {
+    "year": 2019,
+    "country": "Team 7",
+    "share": 63
+   },
+   {
+    "year": 2024,
+    "country": "Team 7",
+    "share": 50.07
+   },
+   {
+    "year": 2019,
+    "country": "Team 8",
+    "share": 72
+   },
+   {
+    "year": 2024,
+    "country": "Team 8",
+    "share": 50.08
+   },
+   {
+    "year": 2019,
+    "country": "Team 9",
+    "share": 81
+   },
+   {
+    "year": 2024,
+    "country": "Team 9",
+    "share": 50.09
+   },
+   {
+    "year": 2019,
+    "country": "Team 10",
+    "share": 90
+   },
+   {
+    "year": 2024,
+    "country": "Team 10",
+    "share": 50.1
+   },
+   {
+    "year": 2019,
+    "country": "Team 11",
+    "share": 99
+   },
+   {
+    "year": 2024,
+    "country": "Team 11",
+    "share": 50.11
+   }
+  ]
+ },
+ "semantic_types": {
+  "country": "Name"
+ },
+ "field_display_names": {
+  "year": "Year",
+  "country": "Country",
+  "share": "Share of electricity from wind and sun (%)"
+ },
+ "chart_spec": {
+  "chartType": "Slope Chart",
+  "encodings": {
+   "x": "year",
+   "y": "share",
+   "color": "country"
+  }
+ }
+}

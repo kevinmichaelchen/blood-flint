@@ -9,6 +9,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
         .Waterfall => draw_spans(c, waterfall, m)?,
         .Bullet => draw_spans(c, bullet, m)?,
         .Gantt => draw_gantt(c, m)?,
+        .Candlestick => draw_candles(c, m)?,
         .Pyramid => draw_spans(c, pyramid, m)?,
         .Lollipop => draw_spans(c, lollipop, m)?,
         // `flint` sends no other form here.

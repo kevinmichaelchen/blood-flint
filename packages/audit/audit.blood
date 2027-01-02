@@ -50,9 +50,16 @@ pub enum Promise {
     /// Every slice or spoke is at its share of the circle, in order and without gaps or overlaps,
     /// in its legend's colour; zero and too-thin slices are noted.
     Round
+    /// Every row of a candlestick chart is a candle at its own place: a wick from the low to the high, and a body from
+    /// the open to the close that is hollow if the close is higher, filled if it is lower, and a line if they are the
+    /// same. Notes count the rows left out, and the candles that are too small to show which they are.
+    Candles
+    /// Every name of a slope chart is a line from its value on the left to that on the right, or a dot if it has only
+    /// one. The values at the ends of the lines, and the names there or in a legend, are those of the rows.
+    Slopes
 }
 
-pub const PROMISES: [Promise; 16] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round]
+pub const PROMISES: [Promise; 18] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round, .Candles, .Slopes]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -243,6 +250,8 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
         check_round(mut a, c, s, read(s), all)
         return a.faults
     }
+    if c.form == .Candlestick { check_candles(mut a, c, s, notes); return a.faults }
+    if c.form == .Slope { check_slopes(mut a, c, s, notes); return a.faults }
     let t = table_of(c)?
     if is_curve(c.form) { check_rows(mut a, t, all) } else { check_missing(mut a, c, t, all) }
     check_paint(mut a, s)

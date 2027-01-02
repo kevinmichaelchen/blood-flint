@@ -1,0 +1,222 @@
+/// Checks for slope charts. Everything comes from the cells of the spec, and nothing from the code that groups rows.
+namespace audit
+
+/// What is beside one end of a line: the box under the text, the thin line to it, and the texts with their class.
+priv struct Tag { name: str, boxes: Vec<scene.Rect> = [], leads: Vec<((f64, f64), (f64, f64))> = [], paint: scene.Paint = .None, words: Vec<(str, Words)> = [], fault: str = "" }
+
+priv fn read_tags(s: scene.Scene, seen: Seen) -> Vec<Tag> {
+    let out: Vec<Tag> = []
+    let words: Vec<(str, Words)> = []
+    for (class, w) in seen.others { if class is "end-value" | "end-name" { words.push((class.clone(), w.clone())) } }
+    let open: Vec<str> = []
+    let next: u64 = 0
+    for item in s.items {
+        match item {
+            .Open(g) => {
+                if g.class == "end" { out.push(Tag { name: g.id.clone() }) }
+                if g.class is "end-value" | "end-name" && next < words.len() {
+                    if out.is_empty() || open.is_empty() || open[open.len() - 1] != "end" { return [Tag { name: "", fault: "has a text in no group" }] }
+                    out[out.len() - 1].words.push(words[next].clone())
+                    next += 1
+                }
+                open.push(g.class.clone())
+            }
+            .Close => { let _ = open.pop() ?? "" }
+            .Text(_) => {}
+            .Shape(shape) => {
+                if open.is_empty() || open[open.len() - 1] != "end" { continue }
+                let n = out.len() - 1
+                // The box would hide a text that came before it.
+                if shape.geom is .Box { rect, radius } && radius == 0.0 && shape.fill == .Background && shape.stroke == .None && out[n].words.is_empty() && out[n].leads.is_empty() { out[n].boxes.push(rect) }
+                else if shape.geom is .Path { segs } && segs.len() == 2 && segs[0] is .Move { x: x0, y: y0 } && segs[1] is .Line { x: x1, y: y1 } && shape.fill == .None && shape.width == 1.0 { out[n].leads.push(((x0, y0), (x1, y1))); out[n].paint = shape.stroke }
+                else { out[n].fault = "has a shape of another kind" }
+            }
+        }
+    }
+    out
+}
+
+/// A value at one end of a line.
+priv struct Tip { series: u64, right: bool, value: f64, y: f64, named: bool = false, middle: f64 = 0.0 }
+
+/// Whether `text` is close enough to `v` for four digits and for an axis this long, and whether it is rounded.
+priv fn is_value(text: str, v: f64, span: f64) -> (bool, bool) {
+    let .Some(n) = read_number(text) else { return (false, false) }
+    let size = std.f64.abs(v)
+    let off = std.f64.abs(n - v)
+    if size == 0.0 { return (n == 0.0, false) }
+    let digit = std.f64.pow(10.0, std.f64.floor(std.f64.log10(size)) - 3.0)
+    (off <= 0.5001 * digit && off <= 0.00051 * span, off > 1.0e-10 * size)
+}
+
+/// Checks the two places on x, which are names below the ends of the lines.
+priv fn check_places(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
+    if t.categories is .Names(_) { check_categories(mut a, t, seen, notes); return }
+    let .Dates { moments, .. } = t.categories else { return }
+    let far = ""
+    let found: u64 = 0
+    for w in seen.names {
+        let hit = false
+        for i in found..moments.len() {
+            let x = middle(seen, moments.len(), i)
+            if hit || x < w.at.x - SLACK || x > w.at.right() + SLACK { continue }
+            let before = far.clone()
+            hit = read_date(w.text, mut far) == .Some(moments[i].seconds)
+            if !hit { far = before } else { found = i + 1 }
+        }
+        if !hit { a.add(.Names, "\"${w.text}\" is not below what it names"); return }
+    }
+    if seen.names.len() < moments.len() && !noted(notes, if seen.names.is_empty() { "No place on the x axis has a label" } else { "Only one place" }) { a.add(.Names, "${moments.len()} dates but ${seen.names.len()} labels") }
+}
+
+/// The rows with a place on x. Two numbers there are names, with the smaller one first.
+priv fn slope_table(c: spec.Chart) -> data.Table {
+    let rows = rows_on_x(c)
+    let only = spec.Chart { form: .Slope, x: cells_at(c.x, rows), y: cells_at(c.y, rows), group: if c.group is .Some(g) { .Some(cells_at(g, rows)) } else { .None }, rows: rows.len() }
+    let t = raw_table(only)
+    if t.categories is .Numbers { values, .. } {
+        let names: Vec<str> = []
+        for v in values { names.push(name_in(.Number(v))) }
+        t.categories = .Names(names)
+    }
+    t
+}
+
+fn check_slopes(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
+    let seen = read(s)
+    check_size(mut a, c, s, seen, notes)
+    check_paint(mut a, without_shapes(s, ["end"]))
+    let t = slope_table(c)
+    let count = t.categories.len()
+    if count != 2 && count != 0 { a.add(.Slopes, "there are $count places on x"); return }
+    let (lost, due): (u64, Vec<str>) = (c.rows - rows_on_x(c).len(), [])
+    if lost > 0 { due.push(if lost == 1 { "1 row has no place on x, so it is left out." } else { "$lost rows have no place on x, so they are left out." }) }
+    for n in without_fields(t.notes) { due.push(n.clone()) }
+    check_row_notes(mut a, .Slopes, due, notes)
+
+    let reach: Vec<Ends> = []
+    for v in t.values { reach.push(Ends { from: v.value, to: v.value, part: false }) }
+    if seen.grid.is_empty() || seen.grid.len() != seen.ticks.len() { a.add(.Axis, "there are ${seen.grid.len()} grid lines but ${seen.ticks.len()} tick labels"); return }
+    let .Some(axis) = check_axis(mut a, .Scatter, reach, seen) else { return }
+    check_zero(mut a, seen, axis)
+    if count > 0 { check_places(mut a, t, seen, notes) }
+    check_readable(mut a, .Bump, t, s, seen, notes)
+
+    // The lines with both ends come first, so that none covers a dot.
+    let ends: Vec<Vec<Tip>> = []
+    for _ in 0..std.num.max(t.series.len(), 1) { ends.push([]) }
+    for v in t.values { ends[v.series].push(Tip { series: v.series, right: v.category == 1, value: v.value, y: axis.y_of(v.value) }) }
+    let (next, lone): (u64, u64) = (0, 0)
+    let paints = Vec.filled<scene.Paint>(ends.len(), .None)
+    for both in [true, false] { for k in 0..ends.len() {
+        if ends[k].is_empty() || (ends[k].len() == 2) != both { continue }
+        if !both { lone += 1 }
+        let name = if t.series.is_empty() { "" } else { t.series[k].clone() }
+        if next >= seen.lines.len() || seen.lines[next].name != name { a.add(.Slopes, "\"$name\" has no line in its place"); return }
+        let corners: Vec<(Option<f64>, f64)> = []
+        for e in ends[k] { corners.push((.Some(middle(seen, 2, if e.right { 1 } else { 0 })), e.y)) }
+        compare_line(mut a, name, [move corners], seen.lines[next])
+        paints[k] = seen.lines[next].paint
+        // Colours start again after eight, which a note says.
+        if paints[k] != .Series(k.to_u32()) { a.add(.Colour, "the line \"$name\" has the colour ${paints[k]}") }
+        next += 1
+    } }
+    if next != seen.lines.len() { a.add(.Slopes, "$next names but ${seen.lines.len()} lines") }
+    if t.series.len() > 8 && !noted(notes, "share one") { a.add(.Colour, "series share colours, with no note") }
+    check_count(mut a, .Slopes, lone, " line has a value at only one of the two places, so it is a dot.", " lines have a value at only one of the two places, so they are dots.", notes)
+    check_hidden(mut a, seen.lines, notes)
+    for (class, name) in [("title", c.title.clone()), ("x-title", c.x.title.clone()), ("y-title", c.y.title.clone())] { check_title(mut a, seen, class, name, notes) }
+
+    let tags = read_tags(s, seen)
+    let keyed = !seen.keys.is_empty()
+    if keyed {
+        check_keys(mut a, t, seen, notes)
+        check_title(mut a, seen, "legend-title", if c.group is .Some(g) { g.title.clone() } else { "" }, notes)
+    } else if seen.swatches.len() > 0 || for (class, _) in seen.others { if class == "legend-title" { break true } } else { false } { a.add(.Names, "there is a part of a legend") }
+    let bare = claimed_whole(notes, "There is no room for the values at the ends of the lines, so only the axis shows them.")
+    if tags.is_empty() && !t.values.is_empty() {
+        if !bare { a.add(.Slopes, "the lines have no values at their ends, with no note") }
+        if !keyed && !t.series.is_empty() { a.add(.Names, "nothing says which line is which") }
+        check_room(mut a, ends, seen)
+        check_rounded(mut a, 0, notes)
+        return
+    }
+    if bare { a.add(.Slopes, "a note says that the values are not at the ends of the lines") }
+    check_tags(mut a, t, mut ends, tags, seen, axis, keyed, notes)
+}
+
+priv fn claimed_whole(notes: Vec<str>, all: str) -> bool { for n in notes { if n == all { return true } }; false }
+
+priv fn check_rounded(mut a: Auditor, n: u64, notes: Vec<str>) { check_count(mut a, .Slopes, n, " value at the end of a line is rounded.", " values at the ends of the lines are rounded.", notes) }
+
+/// No number here is wider than this in the smallest text.
+priv const WIDEST: f64 = 90.0
+
+/// Without values at the lines, there has to be too little room for them.
+priv fn check_room(mut a: Auditor, ends: Vec<Vec<Tip>>, seen: Seen) {
+    let plot = plot_area(seen)
+    for right in [false, true] {
+        let n: u64 = 0
+        for list in ends { for e in list { if e.right == right { n += 1 } } }
+        if plot.w / 4.0 - 18.0 < WIDEST || n.to_f64() * 12.0 > plot.h - SLACK { return }
+    }
+    a.add(.Slopes, "there is room for the values at the ends of the lines, but they are left out")
+}
+
+/// Checks each label at the end of a line: its value, its name, and the thin line between the two.
+priv fn check_tags(mut a: Auditor, t: data.Table, mut ends: Vec<Vec<Tip>>, tags: Vec<Tag>, seen: Seen, axis: Axis, keyed: bool, notes: Vec<str>) {
+    let plot = plot_area(seen)
+    let known = std.BTreeMap.new<str, u64>()
+    for k in 0..t.series.len() { let _ = known.insert(t.series[k].clone(), k) }
+    let round: u64 = 0
+    let found: Vec<(str, u64)> = []
+    for tag in tags {
+        if !tag.fault.is_empty() || tag.boxes.len() != 1 || tag.leads.len() != 1 { a.add(.Slopes, "the label of \"${tag.name}\" ${if tag.fault.is_empty() { "has ${tag.boxes.len()} boxes and ${tag.leads.len()} lines" } else { tag.fault }}"); return }
+        let k = if t.series.is_empty() { 0 } else if known.get_cloned(tag.name) is .Some(k) { k } else { a.add(.Slopes, "there is a label for \"${tag.name}\", which the data does not have"); return }
+        let (box, ((x0, y0), (x1, y1))) = (tag.boxes[0], tag.leads[0])
+        let right = x0 > plot.x + plot.w / 2.0
+        let i = for i in 0..ends[k].len() { if ends[k][i].right == right { break i } } else { a.add(.Slopes, "\"${tag.name}\" has a label where it has no value"); return }
+        let e = ends[k][i]
+        if e.middle != 0.0 { a.add(.Slopes, "\"${tag.name}\" has two labels at one end"); return }
+        ends[k][i].middle = box.y + box.h / 2.0
+        // From just beside the end of the line to just beside the middle of the text.
+        let post = middle(seen, 2, if right { 1 } else { 0 })
+        let (off, left) = if right { (x0 - post, box.x - x1) } else { (post - x0, x1 - box.right()) }
+        if off < 3.0 || off > 6.0 || left < 1.0 || left > 5.0 || std.f64.abs(y0 - e.y) > SLACK || std.f64.abs(y1 - box.y - box.h / 2.0) > SLACK { a.add(.Slopes, "the line from \"${tag.name}\" to its label goes from $x0, $y0 to $x1, $y1"); return }
+        if tag.paint != .Series(k.to_u32()) { a.add(.Colour, "the line from \"${tag.name}\" to its label has the colour ${tag.paint}") }
+        if !plot.grow(SLACK).contains(box.x, box.y) || !plot.grow(SLACK).contains(box.right(), box.bottom()) || (if right { box.x < post } else { box.right() > post }) { a.add(.Slopes, "the label of \"${tag.name}\" leaves its room"); return }
+        let (values, names): (u64, u64) = (0, 0)
+        for (class, w) in tag.words {
+            if !box.grow(SLACK).contains(w.at.x, w.at.y) || !box.grow(SLACK).contains(w.at.right(), w.at.bottom()) { a.add(.Slopes, "\"${w.text}\" is not on its box"); return }
+            if class == "end-value" {
+                values += 1
+                let (fits, less) = is_value(w.text, e.value, axis.span)
+                if !fits { a.add(.Slopes, "the end of \"${tag.name}\" says ${w.text}, not ${e.value}"); return }
+                if less { round += 1 }
+            } else {
+                names += 1
+                let shown = if t.series.is_empty() { Shown { wrong: true } } else { compare(w.text, t.series[k]) }
+                if shown.wrong || shown.cut || shown.numbered { a.add(.Names, "the label of \"${tag.name}\" says \"${w.text}\""); return }
+                found.push((look_of(w.text), k))
+            }
+        }
+        if values != 1 || names > 1 { a.add(.Slopes, "the label of \"${tag.name}\" has $values values and $names names"); return }
+        ends[k][i].named = names == 1
+    }
+    let sides: Vec<Tip> = []
+    for list in ends {
+        for e in list {
+            if e.middle == 0.0 { a.add(.Slopes, "a value of line ${e.series} is not at its end"); return }
+            sides.push(e.clone())
+        }
+        if list.is_empty() || t.series.is_empty() { continue }
+        if keyed { for e in list { if e.named { a.add(.Names, "line ${e.series} is named in the legend and at its end"); return } } }
+        else if !list[list.len() - 1].named { a.add(.Names, "line ${list[0].series} has no name"); return }
+    }
+    // One name can stand at both ends of its line.
+    found.sort_by { (p: (str, u64), q: (str, u64)) -> Ordering => if p.0 != q.0 { p.0.cmp(q.0) } else { p.1.cmp(q.1) } }
+    for i in 1..std.num.max(found.len(), 1) { if found[i].0 == found[i - 1].0 && found[i].1 != found[i - 1].1 { a.add(.Distinct, "\"${found[i].0}\" stands for two names"); return } }
+    sides.sort_by { (p: Tip, q: Tip) -> Ordering => if p.right != q.right { if q.right { .Less } else { .Greater } } else if p.y != q.y { by_size(p.y, q.y) } else { by_size(p.middle, q.middle) } }
+    for i in 1..std.num.max(sides.len(), 1) { if sides[i].right == sides[i - 1].right && sides[i].y > sides[i - 1].y + SLACK && sides[i].middle <= sides[i - 1].middle { a.add(.Order, "the label of ${sides[i].value} is above that of ${sides[i - 1].value}"); return } }
+    check_rounded(mut a, round, notes)
+}

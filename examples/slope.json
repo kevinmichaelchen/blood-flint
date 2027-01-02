@@ -1,0 +1,109 @@
+{
+ "data": {
+  "values": [
+   {
+    "year": "2019",
+    "country": "Denmark",
+    "share": 55
+   },
+   {
+    "year": "2024",
+    "country": "Denmark",
+    "share": 66.5
+   },
+   {
+    "year": "2019",
+    "country": "Germany",
+    "share": 33
+   },
+   {
+    "year": "2024",
+    "country": "Germany",
+    "share": 43
+   },
+   {
+    "year": "2019",
+    "country": "Spain",
+    "share": 29
+   },
+   {
+    "year": "2024",
+    "country": "Spain",
+    "share": 42.5
+   },
+   {
+    "year": "2019",
+    "country": "Portugal",
+    "share": 28
+   },
+   {
+    "year": "2024",
+    "country": "Portugal",
+    "share": 37.4
+   },
+   {
+    "year": "2019",
+    "country": "Ireland",
+    "share": 33
+   },
+   {
+    "year": "2024",
+    "country": "Ireland",
+    "share": 35
+   },
+   {
+    "year": "2019",
+    "country": "France",
+    "share": 8
+   },
+   {
+    "year": "2024",
+    "country": "France",
+    "share": 14.5
+   },
+   {
+    "year": "2019",
+    "country": "Poland",
+    "share": 10
+   },
+   {
+    "year": "2024",
+    "country": "Poland",
+    "share": 21
+   },
+   {
+    "year": "2019",
+    "country": "Sweden",
+    "share": 16
+   },
+   {
+    "year": "2024",
+    "country": "Sweden",
+    "share": 25
+   }
+  ]
+ },
+ "semantic_types": {
+  "year": "Year",
+  "country": "Country",
+  "share": "Number"
+ },
+ "field_display_names": {
+  "year": "Year",
+  "country": "Country",
+  "share": "Share of electricity from wind and sun (%)"
+ },
+ "chart_spec": {
+  "chartType": "Slope Chart",
+  "encodings": {
+   "x": "year",
+   "y": "share",
+   "color": "country"
+  },
+  "title": "Wind and sun in eight countries",
+  "baseSize": {
+   "width": 480,
+   "height": 380
+  }
+ }
+}
