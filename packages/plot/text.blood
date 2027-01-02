@@ -4,8 +4,8 @@ namespace plot
 /// Longer labels are cut before measuring, which keeps the time bounded.
 priv const MAX_LABEL: u64 = 600
 
-/// A name as it can be drawn. Characters that draw nothing go, or become spaces if they have a width. An accent at the
-/// start of a word gets a circle to stand on, as it has no width of its own. Joiners, selectors and tags inside a word
+/// A name as it can be drawn. Characters that draw nothing go, or become spaces if they have a width. An accent or
+/// other sign at the start of a word gets a circle to stand on, or it would become a part of the space before it. Joiners, selectors and tags inside a word
 /// stay, as they choose how the character before them looks: a flag, a picture, or another form of a letter.
 fn drawable(name: str) -> str {
     if name.len() > MAX_LABEL {
@@ -23,6 +23,13 @@ fn drawable(name: str) -> str {
     cleaned(name)
 }
 
+/// Whether a character needs one before it to stand on.
+priv fn leans(c: std.text.Char) -> bool {
+    let pair = " "
+    std.text.push_char(mut pair, c)
+    std.text.char_width(c) == 0 || std.text.cluster_at(pair, 0).end > 1
+}
+
 priv fn cleaned(name: str) -> str {
     let plain = for i in 0..name.len() { if name.byte(i) >= 127 { break false } } else { true }
     if plain { return name.clone() }
@@ -31,7 +38,7 @@ priv fn cleaned(name: str) -> str {
     for c in name.chars() {
         let n: u32 = c
         if data.is_seen(c) {
-            if !inside && std.text.char_width(c) == 0 { out.push("\u{25CC}") }
+            if !inside && leans(c) { out.push("\u{25CC}") }
             inside = true
         } else if n == 127 || (n != 0xAD && std.text.char_width(c) > 0) || std.text.is_whitespace(c) { inside = false; if n > 127 && !std.text.is_whitespace(c) { out.push(" "); continue } }
         else if n >= 32 && !(inside && (n is 0x200C | 0x200D || data.is_selector(c))) { continue }
@@ -125,7 +132,7 @@ priv fn squeeze<M: scene.Measure>(text: str, suffix: str, font: scene.Font, room
 }
 
 /// What can be seen of a label, the same for all that look the same. Browsers draw a run of spaces as one. Selectors do
-/// not count, as not every font follows them.
+/// not count, as not every font follows them. Nor does a dotted circle, as fonts put one under a sign without a letter.
 pub fn joined(l: scene.Label) -> str { one_spelling(seen_of(l)) }
 
 /// Takes characters apart, and puts the marks on each letter in order: "é" can be one character or two.
@@ -166,7 +173,8 @@ priv fn seen_of(l: scene.Label) -> str {
         let apart = !out.is_empty()
         for c in line.text.chars() {
             if std.text.is_whitespace(c) { apart = true; continue }
-            if !data.is_seen(c) { continue }
+            let n: u32 = c
+            if !data.is_seen(c) || n == 0x25CC { continue }
             if apart && !out.is_empty() { out.push(" ") }
             apart = false
             std.text.push_char(mut out, c)

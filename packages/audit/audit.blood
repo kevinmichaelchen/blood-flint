@@ -117,10 +117,11 @@ priv fn solid(s: str) -> str { words_of(s, "") }
 priv fn spaced(s: str) -> str { words_of(s, " ") }
 
 /// A text that is the same for all that look the same. Unicode writes some letters in several ways, so each is taken
-/// apart as far as it goes, and the marks of a letter are put in order.
+/// apart as far as it goes, and the marks of a letter are put in order. A dotted circle says nothing, as fonts draw one
+/// under a sign that stands alone.
 fn look_of(s: str) -> str {
     let letters: Vec<u32> = []
-    for c in spaced(s).chars() { if !picks_form(c) { take_apart(mut letters, c) } }
+    for c in spaced(s.replace("\u{25CC}", "")).chars() { if !picks_form(c) { take_apart(mut letters, c) } }
     let out = ""
     let at: u64 = 0
     while at < letters.len() {
@@ -179,7 +180,7 @@ priv fn compare(shown: str, name: str) -> Shown {
     compare_part(a[0..open], b, true)
 }
 
-/// A name with a circle under each accent that starts a word, as it would have no width otherwise.
+/// A name with a circle under each accent or other sign that starts a word.
 priv fn on_circles(name: str) -> str {
     let out = ""
     let start = true
@@ -187,7 +188,12 @@ priv fn on_circles(name: str) -> str {
         let n: u32 = c
         let gap = n < 33 || n == 127 || std.text.is_whitespace(c) || (draws_nothing(c) && n != 173 && std.text.char_width(c) > 0)
         if gap { start = true } else if !draws_nothing(c) {
-            if start && std.text.char_width(c) == 0 { out.push("\u{25CC}") }
+            if start && n > 127 {
+                // A sign that stands alone joins a space before it into one cluster, and would go with it.
+                let after = " "
+                std.text.push_char(mut after, c)
+                if std.text.char_width(c) == 0 || std.text.cluster_at(after, 0).end == after.len() { out.push("\u{25CC}") }
+            }
             start = false
         }
         std.text.push_char(mut out, c)
