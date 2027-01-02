@@ -261,7 +261,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
         return a.faults
     }
     let along = is_along(c.form, t)
-    if c.form is .Gantt | .Streamgraph | .RangeArea | .Bump | .RangedDot && !seen.plain.is_empty() { a.add(.Axis, "there is a line for zero, which has no meaning here") }
+    if c.form is .Gantt | .Streamgraph | .RangeArea | .Bump && !seen.plain.is_empty() { a.add(.Axis, "there is a line for zero, which has no meaning here") }
     if c.form == .Gantt {}
     else if c.form == .Streamgraph {
         let .Some(axis) = read_bar(mut a, t, s, seen) else { return a.faults }

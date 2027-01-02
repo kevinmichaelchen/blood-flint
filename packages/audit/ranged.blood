@@ -196,6 +196,7 @@ struct WantLine { cat: u64, low: f64, high: f64, series: u64 }
 
 priv fn check_ranged(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
     let raw = raw_ranged_all(c)
+    if !seen.plain.is_empty() { a.add(.Axis, "there is a line for zero, which has no meaning here") }
     let count_cats = t.categories.len()
     let dots: Vec<Mark> = []
     let lines: Vec<RangeLine> = []
