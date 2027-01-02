@@ -63,10 +63,10 @@ pub struct Encoding {
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, RangedDot, Pyramid, Gantt, Bullet, RangeArea, Ecdf, Density, Streamgraph, Bump, Pie, Donut, Rose, Radar }
 
 /// Whether the values can run along x instead of y.
-pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet }
+pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .RangedDot | .Pyramid | .Bullet }
 
 /// The form with this name, and the channels Flint gives it.
 priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
@@ -83,6 +83,7 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Bullet Chart" => .Some((.Bullet, ["x", "y", "goal"])),
         "Pyramid Chart" => .Some((.Pyramid, ["x", "y", "color"])),
         "Lollipop Chart" => .Some((.Lollipop, ["x", "y", "color"])),
+        "Ranged Dot Plot" => .Some((.RangedDot, ["x", "y", "color"])),
         "Pie Chart" => .Some((.Pie, ["size", "color"])),
         "Donut Chart" => .Some((.Donut, ["size", "color"])),
         "Rose Chart" => .Some((.Rose, ["x", "y", "color"])),

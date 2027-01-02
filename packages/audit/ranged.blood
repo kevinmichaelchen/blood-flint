@@ -1,0 +1,292 @@
+/// Reads the raw cells of a ranged dot plot again, and checks every dot, line and note against the drawing.
+namespace audit
+
+struct RawRanged {
+    table: data.Table
+    repeated: u64 = 0
+    plain: bool = true
+}
+
+@derive(Copy)
+struct RangeLine { a: (f64, f64), b: (f64, f64), paint: scene.Paint, thick: f64 }
+
+priv fn by_f64(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+priv fn any_number_cells(cells: Vec<spec.Cell>) -> bool {
+    for c in cells { if c is .Number(_) { return true } }
+    false
+}
+
+priv fn all_number_cells(cells: Vec<spec.Cell>) -> bool {
+    let any = false
+    for c in cells {
+        match c {
+            .Number(_) => any = true,
+            .Missing => {}
+            .Text(_) | .Flag(_) => return false,
+        }
+    }
+    any
+}
+
+priv fn cell_text(c: spec.Cell) -> Option<str> {
+    match c {
+        .Missing => .None,
+        .Text(s) => .Some(s.clone()),
+        .Flag(b) => .Some(if b { "true" } else { "false" }),
+        .Number(_) => .Some(name_in(c)),
+    }
+}
+
+priv fn all_dates_cells(cells: Vec<spec.Cell>) -> bool {
+    let any = false
+    for c in cells {
+        match c {
+            .Text(s) => {
+                if s.len() < 7 || seconds_of(s) is .None { return false }
+                any = true
+            }
+            .Number(_) | .Flag(_) => return false,
+            .Missing => {}
+        }
+    }
+    any
+}
+
+priv fn held_dates(e: spec.Encoding) -> bool { e.kind == .Some(.Date) || (e.kind is .None && all_dates_cells(e.cells)) }
+
+priv fn unit_of(text: str) -> data.Unit {
+    let s = if text.ends_with("Z") { text[0..text.len() - 1].clone() } else { text.clone() }
+    if s.len() > 10 {
+        if s.len() >= 19 && s.byte(16) == ':' && digits_in(s, 17, 19) > 0 { return .Second }
+        return .Minute
+    }
+    if s.len() == 10 { return .Day }
+    if s.len() == 7 { if s.byte(5) == 'Q' { return .Quarter } else { return .Month } }
+    .Year
+}
+
+priv fn raw_categories(e: spec.Encoding) -> (Vec<u64>, data.Labels) {
+    if e.kind == .Some(.Measure) || (e.kind is .None && all_number_cells(e.cells)) {
+        let found: Vec<(f64, u64)> = []
+        let ids = Vec.filled<u64>(e.cells.len(), 0)
+        for i in 0..e.cells.len() {
+            match e.cells[i] {
+                .Number(n) => found.push((n + 0.0, i)),
+                .Missing => {}
+                .Text(_) | .Flag(_) => {}
+            }
+        }
+        found.sort_by { (p: (f64, u64), q: (f64, u64)) -> Ordering => by_f64(p.0, q.0) }
+        let values: Vec<f64> = []
+        for (n, row) in found {
+            if values.is_empty() || values[values.len() - 1] != n { values.push(n) }
+            ids[row] = values.len() - 1
+        }
+        let missing = false
+        for i in 0..e.cells.len() { if e.cells[i] == .Missing { ids[i] = values.len(); missing = true } }
+        return (ids, .Numbers { values, missing })
+    }
+    if held_dates(e) {
+        let found: Vec<(i64, u64)> = []
+        let ids = Vec.filled<u64>(e.cells.len(), 0)
+        let unit = data.Unit.Year
+        for i in 0..e.cells.len() {
+            if e.cells[i] == .Missing { continue }
+            let .Some(text) = cell_text(e.cells[i]) else { continue }
+            let .Some(sec) = seconds_of(text) else { continue }
+            let u = unit_of(text)
+            if u > unit { unit = u }
+            found.push((sec, i))
+        }
+        found.sort_by { (p: (i64, u64), q: (i64, u64)) -> Ordering => p.0.cmp(q.0) }
+        let moments: Vec<data.Moment> = []
+        for (sec, row) in found {
+            if moments.is_empty() || moments[moments.len() - 1].seconds != sec { moments.push(data.Moment { seconds: sec, unit }) }
+            ids[row] = moments.len() - 1
+        }
+        let undated = false
+        for i in 0..e.cells.len() { if e.cells[i] == .Missing { ids[i] = moments.len(); undated = true } }
+        return (ids, .Dates { moments, undated })
+    }
+    let (ids, names) = by_name(e.cells)
+    (ids, .Names(names))
+}
+
+priv fn raw_series(c: spec.Chart) -> (Vec<u64>, Vec<str>) {
+    if c.group is .Some(g) { by_name(g.cells) } else { (Vec.filled<u64>(c.rows, 0), []) }
+}
+
+priv fn is_measure_enc(e: spec.Encoding) -> bool { e.aggregate != .None || e.kind == .Some(.Measure) }
+
+priv fn sideways_ranged(c: spec.Chart) -> bool {
+    if is_measure_enc(c.y) { return false }
+    is_measure_enc(c.x) || (c.x.kind is .None && any_number_cells(c.x.cells) && !(c.y.kind is .None && any_number_cells(c.y.cells)))
+}
+
+priv fn rows_are_count(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
+
+priv fn build_ranged(c: spec.Chart, across: spec.Encoding, up: spec.Encoding, sideways: bool) -> RawRanged {
+    let (at, categories) = raw_categories(across)
+    let (of, series) = raw_series(c)
+    let width = std.num.max(series.len(), 1)
+    let counting = up.aggregate == .Some(.Count)
+    let found: Vec<(u64, f64)> = []
+    let holes: Vec<u64> = []
+    for i in 0..c.rows {
+        if i >= at.len() || i >= of.len() { continue }
+        let value = 1.0
+        if !counting {
+            if i >= up.cells.len() { continue }
+            match up.cells[i] {
+                .Number(n) => value = n,
+                .Missing => { holes.push(at[i] * width + of[i]); continue }
+                .Text(_) | .Flag(_) => { continue }
+            }
+        }
+        found.push((at[i] * width + of[i], value))
+    }
+    found.sort_by { (p: (u64, f64), q: (u64, f64)) -> Ordering => p.0.cmp(q.0) }
+    let values: Vec<data.Value> = []
+    let repeated: u64 = 0
+    let i: u64 = 0
+    while i < found.len() {
+        let code = found[i].0
+        let sum = Exact {}
+        let n: u64 = 0
+        while i < found.len() && found[i].0 == code {
+            sum.add(found[i].1)
+            n += 1
+            i += 1
+        }
+        if n > 1 { repeated += 1 }
+        let total = if n == 1 { found[i - 1].1 + 0.0 } else { sum.value() }
+        if up.aggregate == .Some(.Mean) { total = total / n.to_f64() }
+        values.push(data.Value { category: code / width, series: code % width, value: total })
+    }
+    let notes: Vec<str> = []
+    let missing = holes.len()
+    if missing > 0 {
+        notes.push("${rows_are_count(missing)} without a value for ${up.field} ${if missing == 1 { "is" } else { "are" }} left out.")
+    }
+    if repeated > 0 && up.aggregate is .None {
+        notes.push("$repeated of the bars ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
+    }
+    let table = data.Table { categories, series, values, gaps: [], notes, sideways }
+    RawRanged { table, repeated, plain: up.aggregate is .None }
+}
+
+fn raw_ranged_all(c: spec.Chart) -> RawRanged {
+    if sideways_ranged(c) { build_ranged(c, c.y, c.x, true) } else { build_ranged(c, c.x, c.y, false) }
+}
+
+fn raw_ranged(c: spec.Chart) -> data.Table {
+    let raw = raw_ranged_all(c)
+    let RawRanged { table, .. } = raw
+    table
+}
+
+priv fn expected_paint(t: data.Table, seen: Seen, series: u64) -> scene.Paint {
+    if !t.series.is_empty() && series < seen.swatches.len() { seen.swatches[series].paint } else { scene.Paint.Series(series.to_u32()) }
+}
+
+/// One range line expected of a category.
+@derive(Copy)
+struct WantLine { cat: u64, low: f64, high: f64, series: u64 }
+
+priv fn check_ranged(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, axis: Axis, notes: Vec<str>) {
+    let raw = raw_ranged_all(c)
+    let count_cats = t.categories.len()
+    let dots: Vec<Mark> = []
+    let lines: Vec<RangeLine> = []
+    for st in seen.sticks {
+        let has_dot = st.dot is .Some(_)
+        let has_line = st.from is .Some(_) || st.to is .Some(_)
+        if has_dot && !has_line {
+            let .Some(d) = st.dot else { continue }
+            dots.push(d)
+        } else if has_line && !has_dot {
+            let (.Some(f), .Some(to)) = (st.from, st.to) else { a.add(.Ranged, "a range line has only one end"); continue }
+            lines.push(RangeLine { a: f, b: to, paint: st.line, thick: st.thick })
+        } else {
+            a.add(.Ranged, "a mark has both or neither of a dot and a line")
+        }
+    }
+    let plot = plot_area(seen)
+    let count = t.values.len()
+    if dots.len() != count { a.add(.Ranged, "$count values but ${dots.len()} dots"); return }
+    if !dots.is_empty() { keep_out(mut a, seen, plot.grow(written(dots[0].at.w) / 2.0)) }
+    let first_size = if dots.is_empty() { 0.0 } else { written(dots[0].at.w) }
+    if !dots.is_empty() && first_size < 1.0 { a.add(.Ranged, "the dots are smaller than a pixel wide") }
+    for i in 0..count {
+        let v = t.values[i]
+        let d = dots[i]
+        let (x, y) = (d.at.x + d.at.w / 2.0, d.at.y + d.at.h / 2.0)
+        let size = written(d.at.w)
+        if size != written(d.at.h) { a.add(.Ranged, "dot $i is not round"); return }
+        if size != first_size { a.add(.Ranged, "dot $i is not the size of the others"); return }
+        if t.categories.len() == 0 || v.category >= t.categories.len() { a.add(.Ranged, "dot $i has no category"); return }
+        let cx = middle(seen, count_cats, v.category)
+        if std.f64.abs(x - cx) > 0.05 { a.add(.Ranged, "dot $i is at $x, not $cx"); return }
+        if std.f64.abs(y - axis.y_of(v.value)) > SLACK { a.add(.Ranged, "dot $i is at $y, not ${axis.y_of(v.value)}"); return }
+        if !plot.grow(SLACK).contains(x, y) { a.add(.Ranged, "dot $i leaves the plot"); return }
+        if d.paint != expected_paint(t, seen, v.series) { a.add(.Colour, "dot $i has the wrong colour"); return }
+    }
+
+    let want: Vec<WantLine> = []
+    let i: u64 = 0
+    while i < t.values.len() {
+        let cat = t.values[i].category
+        let (low, high) = (t.values[i].value, t.values[i].value)
+        let first = t.values[i].series
+        let n: u64 = 0
+        while i < t.values.len() && t.values[i].category == cat {
+            let v = t.values[i]
+            if v.value < low { low = v.value; first = v.series }
+            if v.value > high { high = v.value }
+            n += 1
+            i += 1
+        }
+        if n >= 2 { want.push(WantLine { cat, low, high, series: first }) }
+    }
+    if lines.len() != want.len() { a.add(.Ranged, "${want.len()} ranges but ${lines.len()} lines"); return }
+    let first_thick = if lines.is_empty() { 0.0 } else { written(lines[0].thick) }
+    if !lines.is_empty() && first_thick < 1.0 { a.add(.Ranged, "the line of a range is thinner than a pixel") }
+    for i in 0..want.len() {
+        let w = want[i]
+        let l = lines[i]
+        if written(l.thick) != first_thick { a.add(.Ranged, "line $i is not as thick as the others"); return }
+        let cx = middle(seen, count_cats, w.cat)
+        let y0 = axis.y_of(w.low)
+        let y1 = axis.y_of(w.high)
+        let near_a = std.f64.abs(l.a.0 - cx) <= 0.05 && std.f64.abs(l.a.1 - y0) <= SLACK
+        let near_b = std.f64.abs(l.b.0 - cx) <= 0.05 && std.f64.abs(l.b.1 - y1) <= SLACK
+        let back_a = std.f64.abs(l.a.0 - cx) <= 0.05 && std.f64.abs(l.a.1 - y1) <= SLACK
+        let back_b = std.f64.abs(l.b.0 - cx) <= 0.05 && std.f64.abs(l.b.1 - y0) <= SLACK
+        if !((near_a && near_b) || (back_a && back_b)) { a.add(.Ranged, "line $i does not join the lowest and highest dot of its name"); return }
+        for (x, y) in [l.a, l.b] { if !plot.grow(SLACK).contains(x, y) { a.add(.Ranged, "line $i leaves the plot"); return } }
+        if l.paint != expected_paint(t, seen, w.series) { a.add(.Colour, "line $i has the wrong colour"); return }
+    }
+
+    let diameter = first_size
+    let covered: u64 = 0
+    let i: u64 = 0
+    while i < count {
+        let cat = t.values[i].category
+        let spots: Vec<f64> = []
+        while i < count && t.values[i].category == cat {
+            let d = dots[i]
+            spots.push(written(d.at.y + d.at.h / 2.0))
+            i += 1
+        }
+        if spots.len() >= 2 {
+            spots.sort_by { (p: f64, q: f64) -> Ordering => by_f64(p, q) }
+            for k in 0..spots.len() {
+                if (k > 0 && spots[k] - spots[k - 1] < diameter) || (k + 1 < spots.len() && spots[k + 1] - spots[k] < diameter) { covered += 1 }
+            }
+        }
+    }
+    check_count(mut a, .Ranged, covered, " dot covers another with the same name.", " dots cover each other with the same name.", notes)
+    let shown = if raw.plain { raw.repeated } else { 0 }
+    check_count(mut a, .Ranged, shown, " of the bars adds up several rows with the same category and series. Set aggregate to choose how rows combine.", " of the bars add up several rows with the same category and series. Set aggregate to choose how rows combine.", notes)
+}
