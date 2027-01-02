@@ -1,0 +1,170 @@
+/// Labels for the columns and rows of a heatmap.
+namespace heat
+
+/// The least space between two labels on one line, and the longest that one may be.
+priv const SPACE: f64 = 6.0
+priv const LONGEST: f64 = 200.0
+
+/// Labels along one side: each with the place it names and, below the cells, its middle. `deep` is the room they take away
+/// from the cells.
+struct Strip { labels: Vec<(scene.Label, u64, f64)> = [], deep: f64 = 0.0, upright: bool = false, notes: Vec<str> = [], cost: f64 = 0.0 }
+
+priv fn plural(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// The width of the widest word of any name.
+priv fn widest_word<M: scene.Measure>(names: Vec<str>, k: Look, m: M) -> f64 {
+    let most = 0.0
+    // What is drawn can differ from the name, as by a circle under a lone accent.
+    for n in names { most = std.f64.max(most, scene.widest_word(joined_lines(plot.fit(n, k.label, 1.0e9, 1, m).0), k.label, m)) }
+    most
+}
+
+priv fn joined_lines(l: scene.Label) -> str { if l.lines.is_empty() { "" } else { l.lines[0].text.clone() } }
+
+/// Every `every`th name, in at most `lines` lines, and what was lost.
+priv fn strip_of<M: scene.Measure>(names: Vec<str>, every: u64, room: f64, lines: u64, side: str, k: Look, m: M) -> (Strip, u64) {
+    let shown: Vec<str> = []
+    let i: u64 = 0
+    while i < names.len() { shown.push(names[i].clone()); i += every }
+    let all = plot.fit_all(shown, k.label, room, lines, m)
+    let out = Strip {}
+    for i in 0..all.labels.len() {
+        let l = all.labels[i].clone()
+        k.tighten(mut l)
+        out.labels.push((move l, i * every, 0.0))
+    }
+    let hidden = names.len() - shown.len()
+    if all.numbered > 0 { out.notes.push("${plural(all.numbered, "label", "labels")} $side ${if all.numbered == 1 { "is" } else { "are" }} numbered, as the names would look the same.") }
+    if all.cut > 0 { out.notes.push("${plural(all.cut, "label", "labels")} $side ${if all.cut == 1 { "was" } else { "were" }} shortened to fit.") }
+    if hidden > 0 { out.notes.push("${plural(hidden, "place", "places")} $side ${if hidden == 1 { "has" } else { "have" }} no label, as there is no room. All the data is drawn.") }
+    out.cost = loss(all.cut, shown.len()) + loss(all.numbered, shown.len()) / 2.0 + loss(hidden, names.len())
+    (out, all.cut)
+}
+
+priv fn every_of(part: f64, line: f64) -> u64 { if part >= line { 1 } else { std.f64.ceil(line / part).to_u64() } }
+
+/// Labels to the left of rows that are `part` high.
+fn beside<M: scene.Measure>(l: data.Labels, room: f64, part: f64, k: Look, m: M) -> Strip {
+    let out = Strip {}
+    match l {
+        .Names(names) => {
+            let lines = std.num.clamp(std.f64.floor((part + 0.001) / k.line()).to_u64(), 1, 3)
+            // A word split over two lines is harder to read than a name cut short.
+            if lines > 1 && widest_word(names, k, m) > room { lines = 1 }
+            out = strip_of(names, every_of(part, k.line()), room, lines, "on the left", k, m).0
+        }
+        .Dates { moments, undated } => {
+            let choices = with_last(scale.date_choices(moments), moments.len(), undated)
+            for n in 0..choices.len() {
+                let c = choices[n]
+                let close = for i in 1..std.num.max(c.len(), 1) { if (c[i] - c[i - 1]).to_f64() * part < k.line() { break true } } else { false }
+                if close && n + 1 < choices.len() { continue }
+                let far = ""
+                let last: Option<u64> = .None
+                for i in c {
+                    if last is .Some(j) && (i - j).to_f64() * part < k.line() { continue }
+                    last = .Some(i)
+                    let d = date_at(moments, i)
+                    let text = if d.far == far || d.far.is_empty() { d.near.clone() } else { "${d.near}, ${d.far}" }
+                    far = d.far.clone()
+                    out.labels.push((k.fit(text, k.label, LONGEST, 1, m).0, i, 0.0))
+                }
+                break
+            }
+            few(mut out, l.len(), "on the left")
+        }
+        .Numbers { .. } => {}
+    }
+    for (label, _, _) in out.labels { out.deep = std.f64.max(out.deep, label.width) }
+    out
+}
+
+/// Each choice of dates, with the place for rows that have none.
+priv fn with_last(move choices: Vec<Vec<u64>>, n: u64, undated: bool) -> Vec<Vec<u64>> {
+    if !undated { return choices }
+    if choices.is_empty() { choices.push([]) }
+    for c in mut choices { c.push(n) }
+    choices
+}
+
+priv fn date_at(moments: Vec<data.Moment>, i: u64) -> scale.DateLabel { if i < moments.len() { scale.date_label(moments[i]) } else { scale.DateLabel { near: data.MISSING.clone(), far: "" } } }
+
+/// Dates follow from two, and not from one.
+priv fn few(mut out: Strip, all: u64, side: str) {
+    if out.labels.len() >= std.num.min(all, 2) { return }
+    out.notes.push("Only ${plural(out.labels.len(), "place", "places")} $side ${if out.labels.len() == 1 { "has" } else { "have" }} a label, as there is no room for more. All the data is drawn.")
+    out.cost = CUT
+}
+
+/// Every way to label the columns worth trying, of which there is at least one. The first column starts at `start`, each is
+/// `part` wide, and a label stays between `left` and `right`.
+fn below<M: scene.Measure>(l: data.Labels, start: f64, part: f64, left: f64, right: f64, k: Look, m: M) -> Vec<Strip> {
+    if l is .Dates { moments, undated } { return [dates_below(moments, undated, start, part, left, right, k, m)] }
+    let .Names(names) = l else { return [Strip {}] }
+    let out: Vec<Strip> = []
+    let word = widest_word(names, k, m)
+    let room = part - 4.0
+    if room > 8.0 && word <= room {
+        let (flat, cut) = strip_of(names, 1, room, 3, "below", k, m)
+        if cut == 0 {
+            for p in mut flat.labels { p.2 = start + (p.1.to_f64() + 0.5) * part; flat.deep = std.f64.max(flat.deep, p.0.height) }
+            return [flat]
+        }
+    }
+    for longest in [LONGEST, 140.0, 100.0, 70.0] {
+        // Nothing changes until the limit is shorter than the labels already are.
+        if !out.is_empty() && out[out.len() - 1].deep <= longest { continue }
+        let lines = std.num.clamp(std.f64.floor(part / k.line()).to_u64(), 1, 3)
+        let (up, _) = strip_of(names, every_of(part, k.line()), std.f64.min(std.f64.max(longest, word + 0.5), LONGEST), lines, "below", k, m)
+        up.upright = true
+        up.cost += TURNED
+        for p in mut up.labels { p.2 = std.f64.max(std.f64.min(start + (p.1.to_f64() + 0.5) * part, right - p.0.height / 2.0), left + p.0.height / 2.0); up.deep = std.f64.max(up.deep, p.0.width) }
+        out.push(move up)
+    }
+    out
+}
+
+/// Dates are never turned or cut. Fewer of them still say where the others are. The year gets a line of its own if it changes.
+priv fn dates_below<M: scene.Measure>(moments: Vec<data.Moment>, undated: bool, start: f64, part: f64, left: f64, right: f64, k: Look, m: M) -> Strip {
+    let out = Strip {}
+    let choices = with_last(scale.date_choices(moments), moments.len(), undated)
+    for tall in [false, true] { for n in 0..choices.len() {
+        let last = n + 1 == choices.len()
+        if last && !tall && n > 0 { continue }
+        out.labels.clear()
+        let edge = std.f64.NEG_INFINITY
+        let far = ""
+        let fits = for i in choices[n] {
+            let d = date_at(moments, i)
+            let text = d.near.clone()
+            let changed = d.far != far && !d.far.is_empty()
+            if changed { text = "$text\n${if tall { d.far.replace(", ", ",\n") } else { d.far.clone() }}" }
+            let label = scene.layout(text, k.label, .None, m)
+            k.tighten(mut label)
+            let w = label.width
+            let x = std.f64.max(std.f64.min(start + (i.to_f64() + 0.5) * part, right - w / 2.0), left + w / 2.0)
+            if x - w / 2.0 < edge + SPACE || w > right - left {
+                // The last choice keeps whatever does not collide.
+                if last && tall { continue }
+                break false
+            }
+            edge = x + w / 2.0
+            out.labels.push((move label, i, x))
+            if changed { far = d.far.clone() }
+        } else { true }
+        if fits {
+            few(mut out, moments.len() + if undated { 1 } else { 0 }, "below")
+            for (l, _, _) in out.labels { out.deep = std.f64.max(out.deep, l.height) }
+            return out
+        }
+    } }
+    out
+}
+
+/// Draws a label that reads upwards and ends at `top`.
+fn put_upright(mut s: scene.Scene, l: scene.Label, x: f64, top: f64, class: str) {
+    if l.lines.is_empty() { return }
+    s.open(scene.Group { role: .Label, class: class.clone(), bounds: .Some(scene.Rect { x: x - l.height / 2.0, y: top, w: l.height, h: l.width }) })
+    scene.put_up(mut s, l, x, top, .End, .Ink)
+    s.close()
+}

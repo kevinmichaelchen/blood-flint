@@ -61,9 +61,12 @@ pub enum Promise {
     /// Every name of a slope chart is a line from its value on the left to that on the right, or a dot if it has only
     /// one. The values at the ends of the lines, and the names there or in a legend, are those of the rows.
     Slopes
+    /// Every value of a heatmap is in the cell of its own place, and nowhere else, in a colour that the legend gives for it.
+    /// All cells are the same size. Empty ones are white, and counted by a note.
+    Cells
 }
 
-pub const PROMISES: [Promise; 19] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round, .Spread, .Candles, .Slopes]
+pub const PROMISES: [Promise; 20] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Paint, .Colour, .Readable, .Round, .Spread, .Candles, .Slopes, .Cells]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -257,6 +260,11 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
     if is_spread(c.form) { check_spread(mut a, c, s, all); return a.faults }
     if c.form == .Candlestick { check_candles(mut a, c, s, all); return a.faults }
     if c.form == .Slope { check_slopes(mut a, c, s, all); return a.faults }
+    if c.form is .Heatmap | .CalendarHeatmap {
+        check_size(mut a, c, s, read(s), notes)
+        check_heat(mut a, c, s, all)
+        return a.faults
+    }
     let t = table_of(c)?
     if is_curve(c.form) { check_rows(mut a, t, all) } else { check_missing(mut a, c, t, all) }
     check_paint(mut a, s)

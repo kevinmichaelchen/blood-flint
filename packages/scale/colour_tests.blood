@@ -1,0 +1,20 @@
+namespace scale
+
+priv fn light(n: u32) -> f64 {
+    let sum = 0.0
+    for (unit, weight) in [(16_777_216u32, 0.2126f64), (65_536, 0.7152), (256, 0.0722)] { let v = (n / unit % 256).to_f64() / 255.0; sum += weight * if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) } }
+    116.0 * std.f64.pow(sum, 1.0 / 3.0) - 16.0
+}
+
+test "heat: colours get darker in even steps, and stand out from a white page" {
+    for (low, high, far) in [(0.0f64, 100.0f64, 100.0f64), (-100.0, 0.0, -100.0), (-100.0, 100.0, 100.0), (-100.0, 100.0, -100.0), (-50.0, 100.0, 100.0)] {
+        let c = colours(low, high, false)
+        assert c.axis.low == low && c.axis.high == high
+        for i in 0..=100 { assert std.f64.abs(light(c.at(far * i.to_f64() / 100.0)) - 86.0 + 0.64 * i.to_f64()) < 0.8 }
+    }
+    // The same distance from zero is as dark on either side, though one side goes further.
+    let c = colours(-20.0, 100.0, false)
+    assert std.f64.abs(light(c.at(-20.0)) - light(c.at(20.0))) < 0.8 && c.at(-20.0) != c.at(20.0)
+    // Past the ends the colour stays the last, and is always a colour.
+    assert c.at(1.0e200) == c.at(100.0) && c.at(-1.0e200) % 256 == 255
+}

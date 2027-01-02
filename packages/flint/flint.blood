@@ -22,6 +22,7 @@ pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fa
         .Density => line.draw_density(c, m)?,
         .Boxplot | .Strip | .Violin => spread.draw(c, m)?,
         .Slope => line.draw_slope(c, m)?,
+        .Heatmap | .CalendarHeatmap => heat.draw(c, m)?,
     }
 }
 

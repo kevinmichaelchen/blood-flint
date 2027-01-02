@@ -13,7 +13,7 @@ pub fn date_label(m: data.Moment) -> DateLabel {
     let m8: u8 = month
     let d8: u8 = c.date.day
     let name = std.time.month_short(month)
-    let year = "${c.date.year}"
+    let year = year_text(c.date.year.to_i64())
     let hour: u8 = c.time.hour
     let minute: u8 = c.time.minute
     let second: u8 = c.time.second
@@ -25,6 +25,12 @@ pub fn date_label(m: data.Moment) -> DateLabel {
         .Minute => DateLabel { near: "${two(hour)}:${two(minute)}", far: "$name $d8, $year" },
         .Second => DateLabel { near: "${two(hour)}:${two(minute)}:${two(second)}", far: "$name $d8, $year" },
     }
+}
+
+/// Four digits, as "Jan 1, 1" does not read as a year.
+pub fn year_text(year: i64) -> str {
+    let digits = "$year"
+    "${"0".repeat(4 - std.num.min(digits.len(), 4))}$digits"
 }
 
 /// Which dates to label, from all of them to fewer and rounder ones. The caller takes the first

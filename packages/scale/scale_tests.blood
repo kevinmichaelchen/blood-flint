@@ -72,6 +72,7 @@ test "date labels name only the part that matters" {
     assert date_label(at("2026-01-31")) == DateLabel { near: "Jan 31", far: "2026" }
     assert date_label(at("2026-05")) == DateLabel { near: "May", far: "2026" }
     assert date_label(at("2026-Q3")) == DateLabel { near: "Q3", far: "2026" }
+    assert date_label(at("0001-01-31")) == DateLabel { near: "Jan 31", far: "0001" } && date_label(at("0987")).near == "0987"
     assert date_label(at("2026")) == DateLabel { near: "2026", far: "" }
     assert date_label(at("2026-01-31T09:05")) == DateLabel { near: "09:05", far: "Jan 31, 2026" }
 }

@@ -1,0 +1,219 @@
+/// Calendar heatmaps: a cell for each day, with a column for each week and a block for each year.
+namespace heat
+
+/// More years than this would make the days too small, or the drawing too high.
+pub const MAX_YEARS: u64 = 50
+priv const DAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+/// The side of a day is no more than this, and at least the second if the limits allow. It is never less than the third.
+priv const LARGE: f64 = 24.0
+priv const FAIR: f64 = 10.0
+priv const SMALL: f64 = 2.0
+/// Many years are worth a higher drawing than usual for days of this size, which have room for a line between months.
+priv const CLEAR: f64 = 5.0
+
+/// The days of one year that are shown, which are whole months, as days since 1970.
+@derive(Copy)
+priv struct Block { year: i64, first: i64, last: i64, from: i64 }
+
+/// The week of its year that a day is in, from 0, and its place in the week, from Monday.
+priv fn spot(b: Block, day: i64) -> (i64, i64) {
+    let w: i64 = match std.time.weekday(std.time.civil_from_days(b.first)) { .Mon => 0, .Tue => 1, .Wed => 2, .Thu => 3, .Fri => 4, .Sat => 5, .Sun => 6 }
+    ((day - b.first + w) / 7, (day - b.first + w) % 7)
+}
+
+/// The day of each row.
+priv fn days_of(c: spec.Chart) -> Vec<Option<i64>> fails { spec.Error } {
+    let e = c.x
+    if e.kind is .Some(k) && k != .Date { fail .Unsupported { names: ["${if k == .Measure { "numbers" } else { "names" }} on x of a calendar heatmap (${e.field} must hold dates)"] } }
+    let out: Vec<Option<i64>> = []
+    for i in 0..e.cells.len() {
+        let text = match e.cells[i] { .Missing => { out.push(.None); continue }, .Text(s) => s.clone(), .Number(n) => "$n", .Flag(b) => "$b" }
+        let shown = text[0..text.floor_char_boundary(std.num.min(text.len(), 40))]
+        let .Some(m) = data.parse_date(text) else { fail .Invalid { message: "Row ${i + 1}: ${e.field} \"$shown\" is not a date this tool reads. Use a form such as 2026-01-31 or 2026-01-31T14:30:00Z." } }
+        if m.unit < .Day || e.cells[i] is .Number(_) { fail .Invalid { message: "Row ${i + 1}: ${e.field} \"$shown\" does not name a day, and a calendar heatmap has a cell for each day. Use a form such as 2026-01-31." } }
+        out.push(.Some(std.time.days_from_civil(m.civil().date)))
+    }
+    out
+}
+
+priv fn month_of(day: i64) -> i64 { let d = std.time.civil_from_days(day); let m: u8 = d.month; d.year.to_i64() * 12 + m.to_i64() - 1 }
+
+/// A block for each year that has a row, from the first month with one to the last. Also how many years between have none.
+priv fn blocks_of(days: Vec<Option<i64>>) -> (Vec<Block>, u64) {
+    let sorted: Vec<i64> = []
+    for d in days { if d is .Some(day) { sorted.push(day) } }
+    sorted.sort()
+    let out: Vec<Block> = []
+    if sorted.is_empty() { return (out, 0) }
+    let (first, last) = (month_start(month_of(sorted[0])) / DAY, month_start(month_of(sorted[sorted.len() - 1]) + 1) / DAY - 1)
+    for d in sorted {
+        let year = month_of(d) / 12
+        if !out.is_empty() && out[out.len() - 1].year == year { continue }
+        let start = month_start(year * 12) / DAY
+        out.push(Block { year, first: start, from: std.num.max(first, start), last: std.num.min(last, month_start(year * 12 + 12) / DAY - 1) })
+    }
+    let skipped = (out[out.len() - 1].year - out[0].year).to_u64() + 1 - out.len()
+    (out, skipped)
+}
+
+/// The first week that each block shows. Years start at the same week, so that they can be compared, unless they are two
+/// that share no month.
+priv fn origins_of(blocks: Vec<Block>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for b in blocks { out.push(spot(b, b.from).0) }
+    if blocks.len() == 2 && month_of(blocks[0].from) % 12 > month_of(blocks[1].last) % 12 { return out }
+    let least: i64 = 54
+    for n in out { least = std.num.min(least, n) }
+    Vec.filled<i64>(blocks.len(), least)
+}
+
+priv struct Sheet { look: Look, head: Head, left: f64, side: f64, gap: f64, width: f64, height: f64, above: f64, between: f64, cost: f64, cramped: bool }
+
+/// With a label for Monday alone, the week could run either way. The smallest text always has room for two.
+priv const ONE_DAY: f64 = 500.0
+
+priv fn sheet<M: scene.Measure>(c: spec.Chart, years: u64, weeks: u64, colours: Option<scale.Colours>, empty: bool, k: Look, m: M) -> Sheet {
+    let left = 0.0
+    if years > 0 { for d in DAYS { left = std.f64.max(left, m.width(d, k.label)) }; left = std.f64.max(left, m.width("2000", k.label)) }
+    left = std.f64.ceil(k.pad + left + k.gap)
+    let width = std.f64.floor(std.f64.min(c.width, c.max_width ?? c.width))
+    let most = std.f64.max(width, widest_of(c))
+    let n = std.num.max(weeks, 1).to_f64()
+    let wide = size_in(width - left - k.pad, std.num.max(weeks, 1), LARGE)
+    if wide < FAIR { wide = std.f64.max(wide, size_in(most - left - k.pad, std.num.max(weeks, 1), FAIR)) }
+    width = std.f64.max(width, left + wide * n + k.pad)
+    let titled = c.x.title_given || c.x.title != c.x.field
+    let head = head_of(c, colours, empty, "", if titled { c.x.title.clone() } else { "" }, k, width, m)
+    let count = std.num.max(years, 1).to_f64()
+    let rest = head.top + k.pad + if head.x_title.height > 0.0 { head.x_title.height + k.gap } else { 0.0 }
+    // Above each block are the year and the months, and below it is room for the last label.
+    let extra = k.line() + 2.0 + k.gap
+    let side = SMALL
+    for (limit, most) in [(goal(c), LARGE), (cap(c), FAIR), (c.max_height ?? spec.MAX_SIDE, CLEAR)] {
+        side = std.f64.max(side, std.f64.min(std.f64.floor(((limit - rest) / count - extra) / 7.0), most))
+    }
+    side = std.f64.min(side, std.f64.max(wide, SMALL))
+    // The label of a first day that is lower than a line reaches above it, and that of the last reaches below.
+    let above = std.f64.ceil(std.f64.max(k.line() + 2.0, 1.5 * k.line() - side / 2.0 + 1.0))
+    let between = above + std.f64.max(k.gap, std.f64.ceil((k.line() - side) / 2.0) + 1.0)
+    let height = std.f64.ceil(rest + count * (7.0 * side + between))
+    let cramped = years > 0 && 7.0 * side * count < height * 0.25
+    let cost = head.cost + cost_of_height(c, height) + 3.0 * (FAIR - std.f64.min(side, FAIR)) + if cramped { CRAMPED } else { 0.0 } + if every_of(side, k.line()) > 6 { ONE_DAY } else { 0.0 }
+    Sheet { look: k, head, left, side, gap: gap_of(side, side), width, height, above, between, cost, cramped }
+}
+
+/// Where the line before row or column `n` is, and the one after it.
+priv fn start_of(side: f64, n: i64) -> f64 { n.to_f64() * side - 0.5 }
+priv fn end_of(side: f64, gap: f64, n: i64) -> f64 { (n + 1).to_f64() * side - gap + 0.5 }
+
+/// The outline of the days from `a` to `b`, which are more than a week apart, if the weeks start at `left` and the days at `top`.
+priv fn round_days(b: Block, from: i64, to: i64, left: f64, top: f64, side: f64, gap: f64) -> Vec<(f64, f64)> {
+    let ((c0, r0), (c1, r1)) = (spot(b, from), spot(b, to))
+    let out = [(left + start_of(side, c0), top + start_of(side, r0)), (left + start_of(side, c0), top + end_of(side, gap, 6))]
+    if r1 == 6 { out.push((left + end_of(side, gap, c1), top + end_of(side, gap, 6))) } else { for p in [(left + end_of(side, gap, c1 - 1), top + end_of(side, gap, 6)), (left + end_of(side, gap, c1 - 1), top + end_of(side, gap, r1)), (left + end_of(side, gap, c1), top + end_of(side, gap, r1))] { out.push(p) } }
+    out.push((left + end_of(side, gap, c1), top + start_of(side, 0)))
+    if r0 == 0 { out.push((left + start_of(side, c0), top + start_of(side, 0))) } else { out.push((left + start_of(side, c0 + 1), top + start_of(side, 0))); out.push((left + start_of(side, c0 + 1), top + start_of(side, r0))) }
+    out
+}
+
+priv fn draw_calendar<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let days = days_of(c)?
+    let (blocks, skipped) = blocks_of(days)
+    if blocks.len() > MAX_YEARS { fail .Limit { what: "years with a row", max: MAX_YEARS } }
+    let base = if blocks.is_empty() { 0 } else { blocks[0].from }
+    let of: Vec<Option<u64>> = []
+    for d in days { of.push(d.map { move day => (day - base).to_u64() }) }
+    let t = cells_of(c, of, "day", "a date")?
+    let (all, weeks): (i64, i64) = (0, 0)
+    for b in blocks { all += b.last - b.from + 1 }
+    let origins = origins_of(blocks)
+    for i in 0..blocks.len() { weeks = std.num.max(weeks, spot(blocks[i], blocks[i].last).0 - origins[i] + 1) }
+    let notes = t.notes.clone()
+    let empty = all.to_u64() - t.found.len()
+    note_empty(mut notes, empty, all.to_u64(), "days")
+    if skipped > 0 { notes.push("$skipped ${if skipped == 1 { "year" } else { "years" }} without a row ${if skipped == 1 { "is" } else { "are" }} left out.") }
+
+    let colours: Option<scale.Colours> = if t.found.is_empty() { .None } else { .Some(scale.colours(t.low, t.high, if c.other is .Some(e) { e.aggregate == .Some(.Count) } else { false })) }
+    let p = sheet(c, blocks.len(), weeks.to_u64(), colours, empty > 0, LOOKS[0], m)
+    for k in LOOKS {
+        if k.cost >= p.cost { break }
+        let next = sheet(c, blocks.len(), weeks.to_u64(), colours, empty > 0, k, m)
+        if next.cost < p.cost { p = move next }
+    }
+    let k = p.look
+    for n in p.head.notes { notes.push(n.clone()) }
+    if p.cramped { notes.push("The text leaves little room for the data. A larger baseSize or canvasSize would help.") }
+    note_height(mut notes, c, p.height)
+
+    let s = draw_head(c, p.head, colours, "calendar-heatmap", k, p.width, p.height)
+    describe(mut s, "Calendar heatmap", "Years: ${blocks.len()}. Days: $all.", t)
+    let every = every_month(blocks, origins, p, m)
+    let at: u64 = 0
+    for i in 0..blocks.len() {
+        let b = blocks[i]
+        let above = p.head.top + i.to_f64() * (7.0 * p.side + p.between)
+        let top = above + p.above
+        // Where the first week of the year would be.
+        let left = p.left - origins[i].to_f64() * p.side
+        if colours is .Some(scale) {
+            s.open(scene.Group { class: "cells" })
+            while at < t.found.len() && base + t.found[at].0.to_i64() <= b.last {
+                let (week, day) = spot(b, base + t.found[at].0.to_i64())
+                cell(mut s, left + week.to_f64() * p.side, top + day.to_f64() * p.side, p.side - p.gap, p.side - p.gap, scale.at(t.found[at].1))
+                at += 1
+            }
+            s.close()
+        }
+        // The lines go between the days, so without a gap there is only one around them all.
+        s.open(scene.Group { class: "frame" })
+        if p.gap > 0.0 { for n in month_of(b.from)..=month_of(b.last) { outline(mut s, round_days(b, month_start(n) / DAY, month_start(n + 1) / DAY - 1, left, top, p.side, p.gap)) } }
+        else { outline(mut s, round_days(b, b.from, b.last, left, top, p.side, p.gap)) }
+        s.close()
+        // Above the months, and above the label of the first weekday, which can reach over the top of its row.
+        let middle = std.f64.min(top - 2.0 - k.line() / 2.0, top + p.side / 2.0 - k.line() - 1.0)
+        plot.put(mut s, k.fit(scale.year_text(b.year), k.label, 100.0, 1, m).0, p.left - k.gap, middle, .End, .Ink, "year")
+        let n = month_of(b.from)
+        while n <= month_of(b.last) {
+            let label = k.fit(name_of(n), k.label, 100.0, 1, m).0
+            plot.put(mut s, label, left + month_edge(b, n).to_f64() * p.side, middle, .Start, .Ink, "month")
+            n += every
+        }
+        let day: u64 = 0
+        while day < 7 {
+            plot.put(mut s, k.fit(DAYS[day], k.label, 100.0, 1, m).0, p.left - k.gap, top + (day.to_f64() + 0.5) * p.side, .End, .Ink, "y-label")
+            day += every_of(p.side, k.line())
+        }
+    }
+    let half = p.head.x_title.width / 2.0
+    let below = p.height - k.pad - p.head.x_title.height / 2.0
+    plot.put(mut s, p.head.x_title, std.f64.max(std.f64.min(p.left + weeks.to_f64() * p.side / 2.0, p.width - k.pad - half), k.pad + half), below, .Middle, .Muted, "x-title")
+    if t.found.is_empty() { no_data(mut s, (p.left + p.width - k.pad) / 2.0, p.head.top + p.above + 3.5 * p.side, k, m) }
+    (s, notes)
+}
+
+priv fn name_of(month: i64) -> str { std.time.month_short(std.time.Month((month % 12 + 1).to_u8())) }
+
+/// The first week in which month `n` has the top row, where its label starts.
+priv fn month_edge(b: Block, n: i64) -> i64 { let (week, day) = spot(b, month_start(n) / DAY); if day > 0 { week + 1 } else { week } }
+
+/// How many months apart labels are so that none runs into the next or off the page. The first month always has one.
+priv fn every_month<M: scene.Measure>(blocks: Vec<Block>, origins: Vec<i64>, p: Sheet, m: M) -> i64 {
+    for every in [1i64, 2, 3, 4, 6] {
+        let fits = for i in 0..blocks.len() {
+            let b = blocks[i]
+            let edge = std.f64.NEG_INFINITY
+            let n = month_of(b.from)
+            let ok = true
+            while ok && n <= month_of(b.last) {
+                let x = p.left + (month_edge(b, n) - origins[i]).to_f64() * p.side
+                ok = x >= edge + 3.0
+                edge = x + m.width(name_of(n), p.look.label)
+                ok = ok && edge <= p.width - 2.0
+                n += every
+            }
+            if !ok { break false }
+        } else { true }
+        if fits { return every }
+    }
+    12
+}

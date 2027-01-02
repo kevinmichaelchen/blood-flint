@@ -1,0 +1,134 @@
+/// The cells of a heatmap: one value for each place along x and y.
+namespace heat
+
+/// More cells than this cannot be told apart at any size this tool draws.
+pub const MAX_CELLS: u64 = 20_000
+/// Dates are given a place for each that is missing between them up to this many, or twice as many as there are.
+priv const FILLED: u64 = 366
+
+/// The places along one side, and the place of each row.
+struct Side { labels: data.Labels, of: Vec<u64>, uneven: bool = false }
+
+/// Puts rows that share a place together in the way all charts do, as `data` has no heatmaps of its own.
+priv fn side_of(e: spec.Encoding, channel: str) -> Side fails { spec.Error } {
+    let numbers = e.kind == .Some(.Measure) || (e.kind is .None && !e.cells.is_empty() && for c in e.cells { if c is .Text(_) | .Flag(_) { break false } } else { for c in e.cells { if c is .Number(_) { break true } } else { false } })
+    if numbers { fail .Unsupported { names: ["numbers on $channel of a heatmap (give ${e.field} a semantic type such as Category or Year to use each number as a name, or sort the numbers into named bins)"] } }
+    let x = spec.Encoding { field: e.field.clone(), kind: e.kind, cells: e.cells.clone() }
+    let y = spec.Encoding { kind: .Some(.Measure) }
+    for i in 0..e.cells.len() { y.cells.push(.Number(i.to_f64())) }
+    // Dots are never added up, so each row comes back with its own number.
+    let t = data.group(spec.Chart { form: .Scatter, x, y, rows: e.cells.len() })?
+    let of = Vec.filled<u64>(e.cells.len(), 0)
+    for v in t.values { of[v.value.to_u64()] = v.category }
+    let out = Side { labels: t.categories.clone(), of }
+    if t.categories is .Dates { moments, undated } {
+        let (all, moved) = even_dates(moments) ?? { out.uneven = true; return out }
+        for p in mut out.of { p = if p < moments.len() { moved[p] } else { all.len() } }
+        out.labels = .Dates { moments: all, undated }
+    }
+    out
+}
+
+priv const DAY: i64 = 86_400
+
+/// Months since the year 0, if each date is the start of a day, and all are on the same day of their months or all at the
+/// end of one.
+priv fn months_of(moments: Vec<data.Moment>) -> Option<(Vec<i64>, Option<std.time.Day>)> {
+    let (same, ends) = (true, true)
+    let first = moments[0].civil().date.day
+    let out: Vec<i64> = []
+    for m in moments {
+        if !m.is_midnight() { return .None }
+        let d = m.civil().date
+        let month: u8 = d.month
+        same = same && d.day == first
+        ends = ends && data.Moment { seconds: m.seconds + DAY, unit: .Day }.civil().date.day == std.time.Day(1)
+        out.push(d.year.to_i64() * 12 + month.to_i64() - 1)
+    }
+    if ends { .Some((out, .None)) } else if same { .Some((out, .Some(first))) } else { .None }
+}
+
+priv fn month_start(n: i64) -> i64 { std.time.days_from_civil(std.time.Date { year: (n / 12).to_i32(), month: std.time.Month((n % 12 + 1).to_u8()), day: std.time.Day(1) }) * DAY }
+
+/// The day in month `n`, or its last day if it has none or none is given.
+priv fn day_in(n: i64, day: Option<std.time.Day>) -> i64 {
+    let last = month_start(n + 1) - DAY
+    let d: u8 = day ?? std.time.Day(31)
+    std.num.min(month_start(n) + (d.to_i64() - 1) * DAY, last)
+}
+
+/// The dates with those missing between them, and where each went. None if the dates are not all whole steps apart, where a
+/// step is the shortest time between two of them, or if that would take far too many.
+priv fn even_dates(moments: Vec<data.Moment>) -> Option<(Vec<data.Moment>, Vec<u64>)> {
+    let n = moments.len()
+    let same: Vec<u64> = []
+    for i in 0..n { same.push(i) }
+    if n < 3 { return .Some((moments.clone(), same)) }
+    let months = months_of(moments)
+    let at: Vec<i64> = []
+    if months is .Some((m, _)) { at = m.clone() } else { for m in moments { at.push(m.seconds) } }
+    let step = at[1] - at[0]
+    for i in 1..n { step = std.num.min(step, at[i] - at[i - 1]) }
+    for i in 1..n { if (at[i] - at[0]) % step != 0 { return .None } }
+    let total = ((at[n - 1] - at[0]) / step).to_u64() + 1
+    if total > std.num.max(FILLED, 2 * n) { return .None }
+    let (out, moved): (Vec<data.Moment>, Vec<u64>) = ([], [])
+    for k in 0..total {
+        let here = at[0] + k.to_i64() * step
+        if at[moved.len()] == here { moved.push(k); out.push(moments[moved.len() - 1]); continue }
+        let seconds = if months is .Some((_, day)) { day_in(here, day) } else { here }
+        out.push(data.Moment { seconds, unit: moments[0].unit })
+    }
+    .Some((out, moved))
+}
+
+/// The values of some numbered cells, and what there is to say about the rows they come from.
+struct Cells { found: Vec<(u64, f64)> = [], low: f64 = 0.0, high: f64 = 0.0, notes: Vec<str> = [] }
+
+priv fn rows(n: u64) -> str { if n == 1 { "1 row" } else { "$n rows" } }
+
+/// Combines the rows of each cell. `of` has the cell of each row, or none if it has no place. `shared` says what rows of one
+/// cell have in common, and `lacks` what a row without a place has not got.
+priv fn cells_of(c: spec.Chart, of: Vec<Option<u64>>, shared: str, lacks: str) -> Cells fails { spec.Error } {
+    let .Some(e) = c.other else { fail .Invalid { message: "A heatmap needs the channel color." } }
+    if e.aggregate != .Some(.Count) && e.kind is .Some(k) && k != .Measure { fail .Unsupported { names: ["${if k == .Date { "dates" } else { "names" }} on color of a heatmap (${e.field} must hold numbers)"] } }
+    let counting = e.aggregate == .Some(.Count)
+    let x = spec.Encoding { kind: .Some(.Measure) }
+    let y = spec.Encoding { field: e.field.clone(), aggregate: e.aggregate, kind: .Some(.Measure) }
+    let (empty, lost): (u64, u64) = (0, 0)
+    let used: Vec<u64> = []
+    for i in 0..of.len() {
+        if !counting {
+            if e.cells[i] is .Text(_) | .Flag(_) { fail .Invalid { message: "Row ${i + 1}: ${e.field} is not a number." } }
+            if e.cells[i] == .Missing { empty += 1; continue }
+        }
+        let .Some(code) = of[i] else { lost += 1; continue }
+        used.push(code)
+        x.cells.push(.Number(code.to_f64()))
+        if !counting { y.cells.push(e.cells[i].clone()) }
+    }
+    let n = used.len()
+    let t = data.group(spec.Chart { form: .Line, x, y, rows: n })?
+    let out = Cells {}
+    for v in t.values {
+        if out.found.is_empty() { out.low = v.value; out.high = v.value }
+        out.low = std.f64.min(out.low, v.value)
+        out.high = std.f64.max(out.high, v.value)
+        out.found.push((t.categories.position(v.category).to_u64(), v.value))
+    }
+    if empty > 0 { out.notes.push("${rows(empty)} without a value for ${e.field} ${if empty == 1 { "is" } else { "are" }} left out.") }
+    if lost > 0 { out.notes.push("${rows(lost)} without $lacks ${if lost == 1 { "is" } else { "are" }} left out.") }
+    used.sort()
+    let (several, i): (u64, u64) = (0, 0)
+    while i < n {
+        let from = i
+        while i < n && used[i] == used[from] { i += 1 }
+        if i - from > 1 { several += 1 }
+    }
+    if several > 0 && e.aggregate is .None { out.notes.push("$several of the cells ${if several == 1 { "adds" } else { "add" }} up several rows with the same $shared. Set aggregate to choose how rows combine.") }
+    out
+}
+
+priv fn note_empty(mut notes: Vec<str>, empty: u64, all: u64, what: str) {
+    if empty > 0 { notes.push("$empty of the $all $what ${if empty == 1 { "has no value, and is" } else { "have no value, and are" }} left empty.") }
+}
