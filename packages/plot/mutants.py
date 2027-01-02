@@ -7,7 +7,7 @@ MUTANTS = [
     ("side.blood", "std.f64.max(left, half[0] + 4.0)", "left"),
     ("side.blood", "std.f64.max(k.pad, half[last] + 4.0)", "k.pad"),
     ("side.blood", "if turned { 1.0 } else { TICK_APART } > w / last.to_f64()", "-40.0 > w / last.to_f64()"),
-    ("side.blood", "if scene.widest_word(literal(names[i]), k.label, false, m) > room { 1 } else { lines }", "lines"),
+    ("side.blood", "if scene.widest_word(literal(drawable(names[i])), k.label, false, m) > room { 1 } else { lines }", "lines"),
     ("side.blood", "if part >= line { 1 } else {", "if part >= 0.5 * line { 1 } else {"),
     ("side.blood", "std.f64.max(k.gap, (k.line() - part) / 2.0 + 1.0)", "k.gap"),
     ("side.blood", "if close && n + 1 < choices.len() { continue }", ""),

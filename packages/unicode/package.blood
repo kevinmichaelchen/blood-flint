@@ -1,0 +1,8 @@
+/// Which characters Unicode says are the same as others. Facts only, so drawing and checking may both read it.
+Package {
+    name: "unicode"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: []
+}

@@ -1,0 +1,29 @@
+{
+  "data": {
+    "values": [
+      {"mode": "Rail", "trips": 412},
+      {"mode": "Bus", "trips": 388},
+      {"mode": "Cycle hire", "trips": 121},
+      {"mode": "Walking routes", "trips": 97},
+      {"mode": "Ferry", "trips": 64},
+      {"mode": "Park and ride", "trips": 143}
+    ]
+  },
+  "semantic_types": {
+    "mode": "Category",
+    "trips": "Quantity"
+  },
+  "chart_spec": {
+    "chartType": "Pie Chart",
+    "title": "Daily trips by way of travel",
+    "encodings": {
+      "size": {"field": "trips"},
+      "color": {"field": "mode"}
+    },
+    "baseSize": {"width": 480, "height": 360}
+  },
+  "field_display_names": {
+    "mode": "Way of travel",
+    "trips": "Trips (thousand)"
+  }
+}

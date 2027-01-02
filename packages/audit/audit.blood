@@ -45,9 +45,12 @@ pub enum Promise {
     /// The data fills a quarter of the height, or of the width in a sideways chart, and no text is under 10 px, or a
     /// note says so. In a Gantt chart whose tasks are all milestones, which have no length, the room for them does.
     Readable
+    /// Every slice or spoke is at its share of the circle, in order and without gaps or overlaps,
+    /// in its legend's colour; zero and too-thin slices are noted.
+    Round
 }
 
-pub const PROMISES: [Promise; 14] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Colour, .Readable]
+pub const PROMISES: [Promise; 15] = [.Clear, .Size, .Axis, .Bars, .Lines, .Areas, .Points, .Sticks, .Goals, .Order, .Names, .Distinct, .Colour, .Readable, .Round]
 
 @derive(Eq, Show)
 pub struct Fault { pub promise: Promise, pub what: str }
@@ -79,27 +82,66 @@ fn claimed(notes: Vec<str>, rest: str) -> Option<u64> {
     .None
 }
 
-/// Characters that have no shape are drawn as spaces.
-priv fn seen_as(s: str) -> str {
+/// Flag tags, and the selectors that pick a form of a letter or emoji, as first and last of each run.
+priv const PICKS: [u32; 10] = [0x180B, 0x180D, 0x180F, 0x180F, 0xFE00, 0xFE0F, 0xE0020, 0xE007F, 0xE0100, 0xE01EF]
+
+priv fn picks_form(n: u32) -> bool {
+    for k in 0..5 { if n >= PICKS[2 * k] && n <= PICKS[2 * k + 1] { return true } }
+    false
+}
+
+/// What can be seen of a text, with `gap` between the words. Without one, lines can break anywhere in a long word.
+/// A selector is a part of the character before it, and means nothing without one.
+priv fn words_of(s: str, gap: str) -> str {
     let out = ""
-    let from: u64 = 0
-    for i in 0..s.len() { let b = s.byte(i); if b < 32 || b == 127 { out.push(s[from..i]); out.push(" "); from = i + 1 } }
-    out.push(s[from..s.len()])
+    let apart = false
+    let on = false
+    for c in s.chars() {
+        let n: u32 = c
+        if n <= 32 || n == 127 || std.text.is_whitespace(c) { apart = true; on = false; continue }
+        if n > 126 && draws_nothing(c) {
+            if n != 173 && std.text.char_width(c) > 0 { on = false }
+            if on && picks_form(n) { std.text.push_char(mut out, c) }
+            continue
+        }
+        if apart && !out.is_empty() { out.push(gap) }
+        apart = false
+        on = true
+        std.text.push_char(mut out, c)
+    }
     out
 }
 
-/// Without the spaces, as lines can break anywhere in a long word.
-priv fn solid(s: str) -> str {
+priv fn solid(s: str) -> str { words_of(s, "") }
+
+priv fn spaced(s: str) -> str { words_of(s, " ") }
+
+/// A text that is the same for all that look the same. Unicode writes some letters in several ways, so each is taken
+/// apart as far as it goes, and the marks of a letter are put in order. A dotted circle says nothing, as fonts draw one
+/// under a sign that stands alone.
+fn look_of(s: str) -> str {
+    let letters: Vec<u32> = []
+    for c in spaced(s.replace("\u{25CC}", "")).chars() { if !picks_form(c) { take_apart(mut letters, c) } }
     let out = ""
-    for part in seen_as(s).split_whitespace() { out.push(part) }
+    let at: u64 = 0
+    while at < letters.len() {
+        let end = at
+        while end < letters.len() && unicode.is_mark(letters[end]) { end += 1 }
+        if end == at { end += 1 }
+        let run: Vec<u32> = []
+        for i in at..end { run.push(letters[i]) }
+        run.sort()
+        for n in run { std.text.push_char(mut out, std.text.Char(n)) }
+        at = end
+    }
     out
 }
 
-/// With single spaces between the words.
-priv fn spaced(s: str) -> str {
-    let out = ""
-    for part in seen_as(s).split_whitespace() { if !out.is_empty() { out.push(" ") }; out.push(part) }
-    out
+/// No character has more than four steps to its last parts.
+priv fn take_apart(mut out: Vec<u32>, n: u32) {
+    let .Some(p) = unicode.parts(n) else { out.push(n); return }
+    take_apart(mut out, p.0)
+    if p.1 > 0 { take_apart(mut out, p.1) }
 }
 
 priv fn is_word(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
@@ -130,14 +172,36 @@ priv fn plain(s: str) -> bool {
 priv struct Shown { wrong: bool = false, cut: bool = false, numbered: bool = false }
 
 priv fn compare(shown: str, name: str) -> Shown {
-    let (a, b) = (solid(shown), solid(name))
-    if a == b { return Shown {} }
-    let numbered = false
+    let (a, b) = (solid(shown), solid(on_circles(name)))
+    // A name can end in a number as well, so a label has one of its own only if it does not fit without.
+    let whole = compare_part(a, b, false)
     let open = a.rfind("(") ?? 0
-    if open > 0 && a.ends_with(")") {
-        let digits = a[open + 1..a.len() - 1].clone()
-        if (std.num.parse_f64(digits) ?? 0.0f64) >= 1.0 { numbered = true; a = a[0..open].clone() }
+    if !whole.wrong || open == 0 || !a.ends_with(")") || (std.num.parse_f64(a[open + 1..a.len() - 1]) ?? 0.0f64) < 1.0 { return whole }
+    compare_part(a[0..open], b, true)
+}
+
+/// A name with a circle under each accent or other sign that starts a word.
+priv fn on_circles(name: str) -> str {
+    let out = ""
+    let start = true
+    for c in name.chars() {
+        let n: u32 = c
+        let gap = n < 33 || n == 127 || std.text.is_whitespace(c) || (draws_nothing(c) && n != 173 && std.text.char_width(c) > 0)
+        if gap { start = true } else if !draws_nothing(c) {
+            if start && n > 127 {
+                // A sign that stands alone joins a space before it into one cluster, and would go with it.
+                let after = " "
+                std.text.push_char(mut after, c)
+                if std.text.char_width(c) == 0 || std.text.cluster_at(after, 0).end == after.len() { out.push("\u{25CC}") }
+            }
+            start = false
+        }
+        std.text.push_char(mut out, c)
     }
+    out
+}
+
+priv fn compare_part(a: str, b: str, numbered: bool) -> Shown {
     if a == b { return Shown { numbered } }
     // What is left of the name has to come in the same order, and end where the name does
     // unless the label ends with a cut.
@@ -158,7 +222,8 @@ priv fn compare(shown: str, name: str) -> Shown {
     Shown { wrong: !kept, cut: kept, numbered }
 }
 
-struct Auditor { faults: Vec<Fault> = [] }
+/// `due` are the notes that a round chart has to have.
+struct Auditor { faults: Vec<Fault> = [], due: Vec<(Promise, str)> = [] }
 
 fn Auditor.add(mut a: Auditor, promise: Promise, what: str) {
     // Names come from the spec, and a fault can come up once for every mark.
@@ -168,10 +233,15 @@ fn Auditor.add(mut a: Auditor, promise: Promise, what: str) {
 /// Every broken promise. An empty list means the drawing can be trusted.
 pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails { spec.Error } {
     let notes = without_fields(all)
-    let t = data.table(c)?
     let a = Auditor {}
     for f in plot.check(s) { a.add(.Clear, f) }
     check_size(mut a, c, s, notes)
+    if c.form is .Pie | .Donut | .Rose | .Radar {
+        // Its notes are compared word for word.
+        check_round(mut a, c, s, read(s), all)
+        return a.faults
+    }
+    let t = data.table(c)?
     let seen = see(t, s)
     if t.sideways { check_side(mut a, s, notes) }
     if c.form == .Pyramid { count_both_ways(mut seen) }
@@ -205,9 +275,19 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
     a.faults
 }
 
+/// What a drawing says that is higher than it may be.
+fn size_note(c: spec.Chart, s: scene.Scene) -> Option<str> {
+    let .Some(h) = c.max_height else { return .None }
+    if s.height > h { .Some("The drawing is ${s.height.to_u64()} px high, more than the ${h.to_u64()} px allowed, as its text needs the room.") } else { .None }
+}
+
 priv fn check_size(mut a: Auditor, c: spec.Chart, s: scene.Scene, notes: Vec<str>) {
     if c.max_width is .Some(w) && s.width > w { a.add(.Size, "${s.width} px wide, past the limit of $w") }
-    if c.max_height is .Some(h) && s.height > h && !noted(notes, "px allowed") { a.add(.Size, "${s.height} px high, past the limit of $h, with no note") }
+    let want = size_note(c, s)
+    let said = false
+    // Only the whole note counts, as a title can have any words in it.
+    for n in notes { if n.starts_with("The drawing is ") { if want == .Some(n.clone()) { said = true } else { a.add(.Size, "a note says \"$n\" of a drawing ${s.height} px high") } } }
+    if want is .Some(_) && !said { a.add(.Size, "${s.height} px high, past the limit of ${c.max_height ?? 0.0}, with no note") }
 }
 
 /// What the printed axis says: `span` is the distance between its ends in values, from `low` up. The value of one
@@ -444,7 +524,7 @@ priv fn check_categories(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<s
                     }
                 }
             }
-            if hit { found.push((spaced(w.text), i)) }
+            if hit { found.push((look_of(w.text), i)) }
         }
         if !hit { a.add(.Names, "\"${w.text}\" is not below what it names"); return }
     }
@@ -471,8 +551,9 @@ priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
         if c.wrong { a.add(.Names, "legend entry $i says \"${w.text}\"") }
         if c.cut && !noted(notes, "legend label") { a.add(.Names, "\"${w.text}\" is cut, with no note") }
         if c.numbered && !noted(notes, "numbered") { a.add(.Names, "\"${w.text}\" is numbered, with no note") }
-        found.push((spaced(w.text), i))
+        found.push((look_of(w.text), i))
         let sw = seen.swatches[i].at
+        if sw.w < 8.0 || sw.h < 8.0 { a.add(.Colour, "the colour of legend entry $i is ${sw.w} by ${sw.h} px") }
         if sw.right() > w.at.x || w.at.x - sw.right() > 12.0 || sw.y < w.at.y || sw.bottom() > w.at.bottom() { a.add(.Colour, "legend entry $i is not beside its colour") }
     }
     check_distinct(mut a, mut found)
@@ -496,11 +577,13 @@ priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
 priv fn check_title(mut a: Auditor, seen: Seen, class: str, name: str, notes: Vec<str>) {
     let shown: Option<str> = .None
     for (k, w) in seen.others { if k == class { shown = .Some(w.text.clone()) } }
+    // A title without anything to see may be there or not.
+    if !is_visible(name) && !is_visible(shown ?? "") { return }
     if shown is .Some(s) {
         let c = compare(s, name)
         if c.wrong { a.add(.Names, "the $class says \"$s\"") }
         if c.cut && !noted(notes, "title was shortened") { a.add(.Names, "the $class is cut, with no note") }
-    } else if !name.trim().is_empty() {
+    } else {
         a.add(.Names, "the $class is missing")
     }
 }

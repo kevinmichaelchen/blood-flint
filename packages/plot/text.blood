@@ -4,11 +4,57 @@ namespace plot
 /// Longer labels are cut before measuring, which keeps the time bounded.
 priv const MAX_LABEL: u64 = 600
 
+/// A name as it can be drawn. Characters that draw nothing go, or become spaces if they have a width. An accent or
+/// other sign at the start of a word gets a circle to stand on, or it would become a part of the space before it. Joiners, selectors and tags inside a word
+/// stay, as they choose how the character before them looks: a flag, a picture, or another form of a letter.
+fn drawable(name: str) -> str {
+    if name.len() > MAX_LABEL {
+        // Only as many spaces as can be seen, as a long name made of them would be cut without losing anything.
+        let out = ""
+        let apart = false
+        for c in cleaned(name).chars() {
+            let n: u32 = c
+            if n < 32 || n == 127 || std.text.is_whitespace(c) { apart = true; continue }
+            if apart { out.push(" "); apart = false }
+            std.text.push_char(mut out, c)
+        }
+        return out
+    }
+    cleaned(name)
+}
+
+/// Whether a character needs one before it to stand on.
+priv fn leans(c: std.text.Char) -> bool {
+    let pair = " "
+    std.text.push_char(mut pair, c)
+    std.text.char_width(c) == 0 || std.text.cluster_at(pair, 0).end > 1
+}
+
+priv fn cleaned(name: str) -> str {
+    let plain = for i in 0..name.len() { if name.byte(i) >= 127 { break false } } else { true }
+    if plain { return name.clone() }
+    let out = ""
+    let inside = false
+    for c in name.chars() {
+        let n: u32 = c
+        if data.is_seen(c) {
+            if !inside && leans(c) { out.push("\u{25CC}") }
+            inside = true
+        } else if n == 127 || (n != 0xAD && std.text.char_width(c) > 0) || std.text.is_whitespace(c) { inside = false; if n > 127 && !std.text.is_whitespace(c) { out.push(" "); continue } }
+        else if n >= 32 && !(inside && (n is 0x200C | 0x200D || data.is_selector(c))) { continue }
+        else if n < 32 { inside = false }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
 /// Text from the data, written so that `scene` shows it exactly. `scene.layout` reads HTML tags,
 /// entities and `\n`, which are only characters here.
-pub fn literal(raw: str) -> str {
+pub fn literal(raw: str) -> str { literal_to(raw, MAX_LABEL) }
+
+priv fn literal_to(raw: str, most: u64) -> str {
     let out = ""
-    let end = raw.floor_char_boundary(std.num.min(raw.len(), MAX_LABEL))
+    let end = raw.floor_char_boundary(std.num.min(raw.len(), most))
     let at: u64 = 0
     while at < end {
         let b = raw.byte(at)
@@ -28,11 +74,14 @@ pub fn literal(raw: str) -> str {
 
 /// A label with at most `lines` lines no wider than `room`. The second result says whether
 /// some of the text had to go.
-pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(raw, "", font, room, lines, m) }
+pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(drawable(raw), "", font, room, lines, m) }
+
+/// The same, with the number that keeps this name apart from others.
+pub fn fit_numbered<M: scene.Measure>(raw: str, number: u64, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(drawable(raw), " ($number)", font, room, lines, m) }
 
 /// The same, with `suffix` always kept.
 priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
-    let all = scene.layout(literal("$raw$suffix"), font, .Some(room), false, m)
+    let all = scene.layout("${literal(raw)}$suffix", font, .Some(room), false, m)
     let cut = raw.len() > MAX_LABEL
     if !cut && all.lines.len() <= lines && all.width <= room { return (all, false) }
     if !suffix.is_empty() { all = scene.layout(literal(raw), font, .Some(room), false, m) }
@@ -44,12 +93,30 @@ priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room
         out.lines.push(all.lines[i].clone())
     }
     if !rest.is_empty() || !suffix.is_empty() {
-        let last = scene.layout(literal(squeeze(rest.trim(), suffix, font, room, m)), font, .None, false, m)
+        let last = scene.layout(literal_to(squeeze(rest.trim(), suffix, font, room, m), MAX_LABEL + 64), font, .None, false, m)
         out.width = std.f64.max(out.width, last.width)
         for line in last.lines { out.lines.push(line.clone()) }
     }
     out.height = out.line_height * out.lines.len().to_f64()
-    (out, true)
+    let cut = !shows_all(out, "$raw$suffix")
+    (out, cut)
+}
+
+/// Whether a label has all of `raw` that can be seen. One that ends in "…" can be cut there and lose nothing.
+priv fn shows_all(l: scene.Label, raw: str) -> bool {
+    let shown = ""
+    for line in l.lines { shown.push(line.text) }
+    let k: u64 = 0
+    for c in raw.chars() {
+        if !data.is_seen(c) && !data.is_selector(c) { continue }
+        while k < shown.len() { let d = std.text.decode_char(shown, k); if data.is_seen(d.c) || data.is_selector(d.c) { break }; k += d.len }
+        if k >= shown.len() { return false }
+        let d = std.text.decode_char(shown, k)
+        if d.c != c { return false }
+        k += d.len
+    }
+    while k < shown.len() { let d = std.text.decode_char(shown, k); if data.is_seen(d.c) || data.is_selector(d.c) { return false }; k += d.len }
+    true
 }
 
 /// As much of `text` as `room` allows, then "…" and `suffix`.
@@ -64,10 +131,61 @@ priv fn squeeze<M: scene.Measure>(text: str, suffix: str, font: scene.Font, room
     "${text[0..at].trim_end()}…$suffix"
 }
 
-priv fn joined(l: scene.Label) -> str {
+/// What can be seen of a label, the same for all that look the same. Browsers draw a run of spaces as one. Selectors do
+/// not count, as not every font follows them. Nor does a dotted circle, as fonts put one under a sign without a letter.
+pub fn joined(l: scene.Label) -> str { one_spelling(seen_in(lines_of(l))) }
+
+priv fn lines_of(l: scene.Label) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in l.lines { out.push(line.text.clone()) }
+    out
+}
+
+/// Takes characters apart, and puts the marks on each letter in order: "é" can be one character or two.
+priv fn one_spelling(s: str) -> str {
+    let plain = for i in 0..s.len() { if s.byte(i) >= 128 { break false } } else { true }
+    if plain { return s.clone() }
     let out = ""
-    // Browsers draw a run of spaces as one.
-    for line in l.lines { for word in line.text.split_whitespace() { out.push(word); out.push(" ") } }
+    let marks: Vec<u32> = []
+    let todo: Vec<u32> = []
+    for c in s.chars() {
+        let first: u32 = c
+        todo.push(first)
+        while !todo.is_empty() {
+            let n = todo[todo.len() - 1]
+            todo.truncate(todo.len() - 1)
+            if unicode.parts(n) is .Some(p) {
+                if p.1 > 0 { todo.push(p.1) }
+                todo.push(p.0)
+            } else if unicode.is_mark(n) { marks.push(n) } else {
+                put_marks(mut out, mut marks)
+                std.text.push_char(mut out, std.text.Char(n))
+            }
+        }
+    }
+    put_marks(mut out, mut marks)
+    out
+}
+
+priv fn put_marks(mut out: str, mut marks: Vec<u32>) {
+    marks.sort()
+    for m in marks { std.text.push_char(mut out, std.text.Char(m)) }
+    marks.clear()
+}
+
+priv fn seen_in(lines: Vec<str>) -> str {
+    let out = ""
+    for line in lines {
+        let apart = !out.is_empty()
+        for c in line.chars() {
+            if std.text.is_whitespace(c) { apart = true; continue }
+            let n: u32 = c
+            if !data.is_seen(c) || n == 0x25CC { continue }
+            if apart && !out.is_empty() { out.push(" ") }
+            apart = false
+            std.text.push_char(mut out, c)
+        }
+    }
     out
 }
 
@@ -118,11 +236,34 @@ priv fn fit_from<M: scene.Measure>(raw: str, from: u64, font: scene.Font, room: 
         if head >= from { continue }
         let text = "${raw[0..raw.floor_char_boundary(head)].trim_end()}…$rest"
         if scene.widest_word(literal(text), font, false, m) > room { continue }
-        let (l, cut) = fit(text, font, room, lines, m)
+        let (l, cut) = fit_with(text, "", font, room, lines, m)
         if !cut { return l }
     }
-    let (l, _) = fit("…$rest", font, room, lines, m)
+    let (l, _) = fit_with("…$rest", "", font, room, lines, m)
     l
+}
+
+/// The numbers for names that look the same, from 1. A name can end in a number as well, such as "a (5)", so those
+/// are left out.
+pub struct Numbers { taken: Vec<u64> = [], at: u64 = 0, next: u64 = 1 }
+
+pub fn numbers_for(names: Vec<str>) -> Numbers {
+    let out = Numbers {}
+    for name in names {
+        // Spaces and characters that cannot be seen may be anywhere in it.
+        let end = seen_in([name[name.rfind("(") ?? name.len()..name.len()].clone()])
+        if !end.ends_with(")") { continue }
+        let open = (end.rfind("(") ?? end.len()) + 1
+        if open < end.len() { out.taken.push(std.num.parse_u64(end[open..end.len() - 1].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => continue }) }
+    }
+    out.taken.sort_by { (a: u64, b: u64) -> Ordering => a.cmp(b) }
+    out
+}
+
+pub fn Numbers.take(mut n: Numbers) -> u64 {
+    while n.at < n.taken.len() && n.taken[n.at] <= n.next { if n.taken[n.at] == n.next { n.next += 1 }; n.at += 1 }
+    n.next += 1
+    n.next - 1
 }
 
 /// Fits names that must stay apart. Those cut to the same text show the part where they differ,
@@ -132,11 +273,13 @@ pub fn fit_all<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, l
 }
 
 /// The same, with its own limit of lines for each name.
-priv fn fit_each<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64, lines: Vec<u64>, m: M) -> Fitted {
+priv fn fit_each<M: scene.Measure>(all: Vec<str>, font: scene.Font, room: f64, lines: Vec<u64>, m: M) -> Fitted {
+    let names: Vec<str> = []
+    for name in all { names.push(drawable(name)) }
     let out = Fitted {}
     let short: Vec<bool> = []
     for i in 0..names.len() {
-        let (l, cut) = fit(names[i], font, room, lines[i], m)
+        let (l, cut) = fit_with(names[i], "", font, room, lines[i], m)
         out.labels.push(move l)
         short.push(cut)
     }
@@ -144,23 +287,20 @@ priv fn fit_each<M: scene.Measure>(names: Vec<str>, font: scene.Font, room: f64,
         if !short[group[0]] { continue }
         let from = parting(names, group)
         if from == 0 { continue }
-        for i in group { if from < names[i].len() { out.labels[i] = fit_from(names[i], from, font, room, lines[i], m) } }
-    }
-    // No number is used twice, as two groups can be cut to the same text. A number can also match
-    // a name that ends in one, which then gets its own.
-    let numbered = Vec.filled<bool>(names.len(), false)
-    let next: u64 = 1
-    for _ in 0..3 {
-        let groups = clashes(out.labels)
-        if groups.is_empty() { break }
-        for group in groups { for i in group {
-            let (l, cut) = fit_with(names[i], " ($next)", font, room, lines[i], m)
-            out.labels[i] = move l
-            short[i] = cut
-            numbered[i] = true
-            next += 1
+        for i in group { if from < names[i].len() {
+            out.labels[i] = fit_from(names[i], from, font, room, lines[i], m)
+            short[i] = !shows_all(out.labels[i], names[i])
         } }
     }
+    // No number is used twice, as two groups can be cut to the same text.
+    let numbered = Vec.filled<bool>(names.len(), false)
+    let numbers = numbers_for(names)
+    for group in clashes(out.labels) { for i in group {
+        let (l, cut) = fit_with(names[i], " (${numbers.take()})", font, room, lines[i], m)
+        out.labels[i] = move l
+        short[i] = cut
+        numbered[i] = true
+    } }
     for n in numbered { if n { out.numbered += 1 } }
     for s in short { if s { out.cut += 1 } }
     out

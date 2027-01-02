@@ -1,0 +1,147 @@
+/// Charts drawn round a circle: pie, donut, rose and radar.
+namespace round
+
+pub const TAU: f64 = 2.0 * std.f64.PI
+
+/// The name of each category, when they are names.
+priv fn slice_names(t: data.Table, channel: str) -> Vec<str> fails { spec.Error } {
+    match t.categories {
+        .Names(names) => names.clone(),
+        _ => fail .Unsupported { names: ["a date or number on $channel"] },
+    }
+}
+
+/// A number for a reader: short scientific for large values and very small ones, fixed otherwise.
+fn number_text(v: f64) -> str {
+    if v == 0.0 { return "0" }
+    let a = std.f64.abs(v)
+    if !std.f64.is_finite(v) { return "0" }
+    if a >= 1.0e6 {
+        let exp = std.f64.floor(std.f64.log10(a)).to_i64()
+        let mant = v / std.f64.pow(10.0, exp.to_f64())
+        let ms = ""
+        std.text.push_f64_trimmed(mut ms, mant, 4)
+        if ms == "-0" { ms = "0" }
+        return "${ms}e$exp"
+    }
+    if a < 1.0e-4 {
+        let s = ""
+        std.text.push_f64_shortest(mut s, v)
+        return s
+    }
+    let s = ""
+    std.text.push_f64_trimmed(mut s, v, 6)
+    if s == "-0" { "0" } else { s }
+}
+
+/// A number as a reader would write it, for an error.
+priv fn shown(v: f64) -> str { number_text(v) }
+
+/// The description for readers who cannot see the chart.
+priv fn describe(mut s: scene.Scene, name: str, categories: u64, low: f64, high: f64) {
+    s.descr = .Some("$name. Categories: $categories. Values from ${number_text(low)} to ${number_text(high)}.")
+}
+
+/// A number as the SVG writer will print it: two decimals at most.
+priv fn svg_round(x: f64) -> f64 {
+    if !std.f64.is_finite(x) { return 0.0 }
+    let s = ""
+    std.text.push_f64_trimmed(mut s, x, 2)
+    if s == "-0" || s == "0" { return 0.0 }
+    std.num.parse_f64(s) ?? 0.0
+}
+
+priv fn point(cx: f64, cy: f64, r: f64, a: f64) -> (f64, f64) {
+    (cx + r * std.f64.cos(a), cy + r * std.f64.sin(a))
+}
+
+/// Adds arcs turning `span` radians from `a0`, never more than half a turn each. A single arc
+/// that covers almost a turn can start and end at the same rounded point, which draws nothing.
+priv fn push_arcs(mut segs: Vec<scene.Seg>, cx: f64, cy: f64, r: f64, a0: f64, span: f64, clockwise: bool) {
+    if span <= 0.0 || r <= 0.0 { return }
+    let ratio = span / std.f64.PI
+    let pieces = if ratio <= 1.0 { 1u64 } else { std.f64.ceil(ratio).to_u64() }
+    let direction = if clockwise { 1.0f64 } else { -1.0f64 }
+    for k in 0..pieces {
+        let a = a0 + direction * span * (k + 1).to_f64() / pieces.to_f64()
+        let (x, y) = point(cx, cy, r, a)
+        segs.push(.Arc { rx: r, ry: r, large: false, sweep: clockwise, x, y })
+    }
+}
+
+/// The closed outline of one slice, from `a0` clockwise through `span`.
+priv fn slice_path(cx: f64, cy: f64, r0: f64, r1: f64, a0: f64, span: f64) -> Vec<scene.Seg> {
+    let segs: Vec<scene.Seg> = []
+    let start = point(cx, cy, r1, a0)
+    if r0 <= 0.0 {
+        segs.push(.Move { x: cx, y: cy })
+        segs.push(.Line { x: start.0, y: start.1 })
+        push_arcs(mut segs, cx, cy, r1, a0, span, true)
+        segs.push(.Close)
+        return segs
+    }
+    let inner = point(cx, cy, r0, a0)
+    let end_a = a0 + span
+    let inner_end = point(cx, cy, r0, end_a)
+    segs.push(.Move { x: cx, y: cy })
+    segs.push(.Move { x: inner.0, y: inner.1 })
+    segs.push(.Line { x: start.0, y: start.1 })
+    push_arcs(mut segs, cx, cy, r1, a0, span, true)
+    segs.push(.Line { x: inner_end.0, y: inner_end.1 })
+    push_arcs(mut segs, cx, cy, r0, end_a, span, false)
+    segs.push(.Close)
+    segs
+}
+
+/// How thick a slice is at its thinnest, in px.
+pub fn slice_extent(r0: f64, r1: f64, span: f64) -> f64 {
+    let radial = if r0 > 0.0 { r1 - r0 } else { r1 }
+    std.f64.min(radial, span * r1)
+}
+
+/// A part thinner than a pixel gets a note.
+fn too_thin(extent: f64) -> bool { extent < 1.0 }
+/// A part this thin cannot be shown by the SVG at two decimal places.
+fn left_out(extent: f64) -> bool { extent < 0.02 }
+/// The least hole radius the SVG can show.
+fn hole_too_small(inner: f64) -> bool { inner > 0.0 && inner < 0.02 }
+
+/// A round outer scale: four equal steps, each a round number.
+priv fn nice_outer(max: f64) -> f64 {
+    if !(max > 0.0) || !std.f64.is_finite(max) { return 1.0 }
+    let base = std.f64.pow(10.0, std.f64.floor(std.f64.log10(max)))
+    if !(base > 0.0) || !std.f64.is_finite(base) { return 1.0 }
+    for m in [0.25f64, 0.5, 1.0, 2.0, 2.5, 5.0, 10.0] {
+        let outer = base * m * 4.0
+        if outer >= max * (1.0 - 1.0e-12) { return outer }
+    }
+    base * 40.0
+}
+
+/// Adds a note for a title that has no place on a round chart.
+priv fn note_title(mut notes: Vec<str>, channel: str, title: str, chart: str) {
+    if !title.is_empty() {
+        notes.push("chart_spec.encodings.$channel.title \"$title\" has no place on a $chart.")
+    }
+}
+
+/// How many pairs of touching kept slices share a colour, including the last and the first.
+priv fn touching_pairs(colours: Vec<u64>) -> u64 {
+    let n = colours.len()
+    if n < 2 { return 0 }
+    let count = 0u64
+    for i in 0..n {
+        let j = if i + 1 == n { 0 } else { i + 1 }
+        if colours[i] % 8 == colours[j] % 8 { count += 1 }
+    }
+    count
+}
+
+pub fn draw<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    match c.form {
+        .Pie | .Donut => draw_pie(c, m)?,
+        .Rose => draw_rose(c, m)?,
+        .Radar => draw_radar(c, m)?,
+        _ => fail .Unsupported { names: ["this round chart type"] },
+    }
+}

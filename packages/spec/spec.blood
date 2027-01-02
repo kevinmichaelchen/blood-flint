@@ -53,11 +53,15 @@ pub struct Encoding {
     pub kind: Option<Kind> = .None
     pub aggregate: Option<Aggregate> = .None
     pub cells: Vec<Cell> = []
+    /// The `type` written in the spec, when it had one.
+    pub type_given: Option<Kind> = .None
+    /// Whether a `title` was written in the spec, even if null.
+    pub title_given: bool = false
 }
 
 /// The chart types this tool draws.
 @derive(Copy, Eq, Show)
-pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet }
+pub enum Form { Bar, GroupedBar, StackedBar, Histogram, Waterfall, Line, Area, Scatter, Lollipop, Pyramid, Gantt, Bullet, Pie, Donut, Rose, Radar }
 
 /// Whether the values can run along x instead of y.
 pub fn Form.turns(f: Form) -> bool { f is .Bar | .GroupedBar | .StackedBar | .Waterfall | .Lollipop | .Pyramid | .Bullet }
@@ -77,6 +81,10 @@ priv fn form_of(name: str) -> Option<(Form, Vec<str>)> {
         "Bullet Chart" => .Some((.Bullet, ["x", "y", "goal"])),
         "Pyramid Chart" => .Some((.Pyramid, ["x", "y", "color"])),
         "Lollipop Chart" => .Some((.Lollipop, ["x", "y", "color"])),
+        "Pie Chart" => .Some((.Pie, ["size", "color"])),
+        "Donut Chart" => .Some((.Donut, ["size", "color"])),
+        "Rose Chart" => .Some((.Rose, ["x", "y", "color"])),
+        "Radar Chart" => .Some((.Radar, ["x", "y", "color"])),
         _ => .None,
     }
 }
@@ -96,6 +104,10 @@ pub struct Chart {
     /// The size never to exceed.
     pub max_width: Option<f64> = .None
     pub max_height: Option<f64> = .None
+    /// The hole in a pie or donut, in px, when the spec asks for one.
+    pub inner_radius: Option<f64> = .None
+    /// The title of a rose's colour channel, when one was given.
+    pub color_title: Option<str> = .None
 }
 
 /// The semantic types that need no more than this tool does. The others, such as Percentage and
@@ -158,12 +170,14 @@ priv fn encoding(
         e.field = text(node, "field", path)? ?? ""
         title = text(node, "title", path)?
         if text(node, "type", path)? is .Some(t) {
-            e.kind = match t {
-                "quantitative" => .Some(.Measure),
-                "temporal" => .Some(.Date),
-                "nominal" | "ordinal" => .Some(.Name),
+            let k: Kind = match t {
+                "quantitative" => .Measure,
+                "temporal" => .Date,
+                "nominal" | "ordinal" => .Name,
                 _ => fail invalid("${path}type \"$t\" is not a Flint encoding type."),
             }
+            e.kind = .Some(k)
+            e.type_given = .Some(k)
         }
         if text(node, "aggregate", path)? is .Some(a) {
             e.aggregate = match a {
@@ -174,7 +188,7 @@ priv fn encoding(
             }
         }
         // An explicit null asks for no title.
-        if node.get("title") is .Some(t) && t.is_null() { title = .Some("") }
+        if node.get("title") is .Some(t) { e.title_given = true; if t.is_null() { title = .Some("") } }
     } else {
         fail invalid("chart_spec.encodings.$channel must be a field name or an object.")
     }
@@ -245,6 +259,29 @@ priv fn read_cells(mut e: Encoding, rows: std.json.DocNode, channel: str) fails 
     if at > 0 && !found { fail invalid("No row has the field \"${e.field}\", named by chart_spec.encodings.$channel.") }
 }
 
+/// Names in a round chart are always categories, whatever the cells look like.
+priv fn round_names(channel: str, form: Form, e: Encoding) fails { Error } {
+    if e.type_given is .Some(.Measure) || e.type_given is .Some(.Date) {
+        fail invalid("chart_spec.encodings.$channel.type does not fit a round chart: its categories are names.")
+    }
+    let _ = form
+}
+
+priv fn round_values(channel: str, form: Form, e: Encoding) fails { Error } {
+    if e.type_given is .Some(.Name) || e.type_given is .Some(.Date) {
+        fail invalid("chart_spec.encodings.$channel.type does not fit a round chart: its values are numbers.")
+    }
+    let _ = form
+}
+
+/// Each name once, as two channels can show one field.
+priv fn once(names: Vec<str>) -> Vec<str> {
+    let seen = std.Map.new<str, bool>()
+    let out: Vec<str> = []
+    for n in names { if seen.lookup(n) is .None { seen.insert(n.clone(), true); out.push(n.clone()) } }
+    out
+}
+
 pub fn parse(source: str) -> Chart fails { Error } {
     if source.len() > MAX_INPUT { fail .Limit { what: "bytes", max: MAX_INPUT } }
     let doc = std.json.Doc.parse(source) catch {
@@ -263,32 +300,80 @@ pub fn parse(source: str) -> Chart fails { Error } {
     // The rest of the spec depends on the type, so there is no use in listing more.
     let .Some((form, channels)) = form_of(chart_type) else { fail .Unsupported { names: ["chart type \"$chart_type\""] } }
     note_unknown(cs, "chart_spec.", ["chartType", "title", "encodings", "baseSize", "canvasSize", "chartProperties"], mut unsupported)
-    if object(cs, "chartProperties")? is .Some(p) { note_unknown(p, "chart_spec.chartProperties.", [], mut unsupported) }
+    let inner_radius: Option<f64> = .None
+    if object(cs, "chartProperties")? is .Some(p) {
+        if form is .Pie | .Donut {
+            note_unknown(p, "chart_spec.chartProperties.", ["innerRadius"], mut unsupported)
+        } else {
+            note_unknown(p, "chart_spec.chartProperties.", [], mut unsupported)
+        }
+        if form is .Pie | .Donut && p.get("innerRadius") is .Some(n) && !n.is_null() {
+            let .Some(v) = n.as_f64() else { fail invalid("chart_spec.chartProperties.innerRadius must be a number.") }
+            if v < 0.0 || v > MAX_SIDE { fail invalid("chart_spec.chartProperties.innerRadius must be a number from 0 to 4000.") }
+            inner_radius = .Some(v)
+        }
+    }
 
     let .Some(enc) = object(cs, "encodings")? else { fail invalid("chart_spec.encodings is missing.") }
     note_unknown(enc, "chart_spec.encodings.", channels, mut unsupported)
-    let .Some(xn) = enc.get("x") else { fail invalid("A $chart_type needs the channel x.") }
-    let x = encoding(root, xn, "x", mut unsupported)?
-    // A histogram works out its own heights.
-    let y = Encoding { title: "Count", aggregate: .Some(.Count) }
-    if form != .Histogram {
-        let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
-        y = encoding(root, yn, "y", mut unsupported)?
-    }
+    let x = Encoding {}
+    // A histogram and a pie each work out one of their channels.
+    let y = Encoding { title: "Count", aggregate: .Some(.Count), kind: .Some(.Measure) }
     // Flint takes color as another name for group. Both together only make sense for one field.
     let group: Option<Encoding> = .None
-    if form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null() { group = .Some(encoding(root, g, "group", mut unsupported)?) }
-    let beside = group is .Some(_)
-    if enc.get("color") is .Some(c) && !c.is_null() {
-        let color = encoding(root, c, "color", mut unsupported)?
-        if group is .Some(g) {
-            if g.field != color.field { unsupported.push("chart_spec.encodings.color with a field other than group's") }
-            if color.aggregate != .None { unsupported.push("chart_spec.encodings.color.aggregate") }
-            // Group says both already, so these could only be dropped.
-            if c.get("title") is .Some(_) && color.title != g.title { unsupported.push("chart_spec.encodings.color.title other than group's") }
-            if c.get("type") is .Some(_) && color.kind != g.kind { unsupported.push("chart_spec.encodings.color.type other than group's") }
+    let beside = form == .GroupedBar && enc.get("group") is .Some(g) && !g.is_null()
+    let color_title: Option<str> = .None
+    if form is .Pie | .Donut {
+        let .Some(cn) = enc.get("color") else { fail invalid("A $chart_type needs the channel color to name its slices.") }
+        x = encoding(root, cn, "color", mut unsupported)?
+        if x.aggregate != .None { unsupported.push("chart_spec.encodings.color.aggregate") }
+        round_names("color", form, x)?
+        x.kind = .Some(.Name)
+        if enc.get("size") is .Some(sn) && !sn.is_null() {
+            y = encoding(root, sn, "size", mut unsupported)?
+            round_values("size", form, y)?
+            y.kind = .Some(.Measure)
+        }
+    } else {
+        let .Some(xn) = enc.get("x") else { fail invalid("A $chart_type needs the channel x.") }
+        x = encoding(root, xn, "x", mut unsupported)?
+        if form != .Histogram {
+            let .Some(yn) = enc.get("y") else { fail invalid("A $chart_type needs the channel y.") }
+            y = encoding(root, yn, "y", mut unsupported)?
+        }
+        if form is .Rose | .Radar {
+            round_names("x", form, x)?
+            x.kind = .Some(.Name)
+            round_values("y", form, y)?
+            y.kind = .Some(.Measure)
+        }
+        if form == .Rose {
+            // A rose colours each wedge by its category. Stacking series in one wedge is not drawn yet.
+            if enc.get("color") is .Some(c) && !c.is_null() {
+                let color = encoding(root, c, "color", mut unsupported)?
+                round_names("color", form, color)?
+                if color.field != x.field { unsupported.push("chart_spec.encodings.color with a field other than x's") }
+                if color.aggregate != .None { unsupported.push("chart_spec.encodings.color.aggregate") }
+                color_title = .Some(color.title.clone())
+            }
         } else {
-            group = .Some(move color)
+            if beside && enc.get("group") is .Some(g) { group = .Some(encoding(root, g, "group", mut unsupported)?) }
+            if enc.get("color") is .Some(c) && !c.is_null() {
+                let color = encoding(root, c, "color", mut unsupported)?
+                if form == .Radar {
+                    round_names("color", form, color)?
+                    color.kind = .Some(.Name)
+                    group = .Some(move color)
+                } else if group is .Some(g) {
+                    if g.field != color.field { unsupported.push("chart_spec.encodings.color with a field other than group's") }
+                    if color.aggregate != .None { unsupported.push("chart_spec.encodings.color.aggregate") }
+                    // Group says both already, so these could only be dropped.
+                    if c.get("title") is .Some(_) && color.title != g.title { unsupported.push("chart_spec.encodings.color.title other than group's") }
+                    if c.get("type") is .Some(_) && color.kind != g.kind { unsupported.push("chart_spec.encodings.color.type other than group's") }
+                } else {
+                    group = .Some(move color)
+                }
+            }
         }
     }
     let second: Option<str> = if form == .Gantt { .Some("x2") } else if form == .Bullet { .Some("goal") } else { .None }
@@ -302,14 +387,14 @@ pub fn parse(source: str) -> Chart fails { Error } {
         if form == .Bullet && x.aggregate != .None { unsupported.push("chart_spec.encodings.x.aggregate") }
         other = .Some(move e)
     }
-    if x.aggregate != .None && !form.turns() { unsupported.push("chart_spec.encodings.x.aggregate") }
+    if x.aggregate != .None && !form.turns() && !(form is .Pie | .Donut) { unsupported.push("chart_spec.encodings.x.aggregate") }
     if group is .Some(g) && g.aggregate != .None { unsupported.push("chart_spec.encodings.${if beside { "group" } else { "color" }}.aggregate") }
 
     let .Some(data) = object(root, "data")? else { fail invalid("data is missing.") }
     note_unknown(data, "data.", ["values"], mut unsupported)
-    if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
+    if !unsupported.is_empty() { fail .Unsupported { names: once(unsupported) } }
 
-    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group, other }
+    let chart = Chart { form, title: text(cs, "title", "chart_spec.")? ?? "", x, y, group, other, inner_radius, color_title }
     if object(cs, "baseSize")? is .Some(size) {
         note_unknown(size, "chart_spec.baseSize.", ["width", "height"], mut unsupported)
         chart.width = side(size, "width", "chart_spec.baseSize")? ?? chart.width
@@ -320,7 +405,7 @@ pub fn parse(source: str) -> Chart fails { Error } {
         chart.max_width = side(size, "width", "chart_spec.canvasSize")?
         chart.max_height = side(size, "height", "chart_spec.canvasSize")?
     }
-    if !unsupported.is_empty() { fail .Unsupported { names: move unsupported } }
+    if !unsupported.is_empty() { fail .Unsupported { names: once(unsupported) } }
 
     let .Some(rows) = data.get("values") else { fail invalid("data.values is missing.") }
     if !rows.is_array() { fail invalid("data.values must be a list of rows.") }
@@ -332,11 +417,11 @@ pub fn parse(source: str) -> Chart fails { Error } {
         at += 1
         if !row.is_object() { fail invalid("Row $at of data.values must be an object.") }
     }
-    read_cells(mut chart.x, rows, "x")?
-    read_cells(mut chart.y, rows, "y")?
+    read_cells(mut chart.x, rows, if form is .Pie | .Donut { "color" } else { "x" })?
+    read_cells(mut chart.y, rows, if form is .Pie | .Donut { "size" } else { "y" })?
     if chart.group is .Some(g) {
         let filled = Encoding { field: g.field.clone(), title: g.title.clone(), kind: g.kind }
-        read_cells(mut filled, rows, "group")?
+        read_cells(mut filled, rows, if form == .Radar { "color" } else { "group" })?
         chart.group = .Some(move filled)
     }
     if chart.other is .Some(e) && second is .Some(channel) {

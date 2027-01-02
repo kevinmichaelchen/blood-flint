@@ -49,7 +49,7 @@ test "names cut to the same text show where they differ" {
 test "names that differ only in spaces are numbered" {
     let all = fit_all(["a b", "a  b", " a b "], LABEL, 110.0, 1, scene.TableMeasure {})
     assert all.numbered == 3 && all.labels[1].lines[0].text == "a  b (2)"
-    // A name that already ends in a number still gets a label of its own.
+    // A name that already ends in a number keeps it, and no other name gets that one.
     let more = fit_all(["a", "a ", "a (1)"], LABEL, 110.0, 1, scene.TableMeasure {})
-    assert clashes(more.labels).is_empty() && more.numbered == 3
+    assert clashes(more.labels).is_empty() && more.numbered == 2 && more.labels[0].lines[0].text == "a (2)"
 }

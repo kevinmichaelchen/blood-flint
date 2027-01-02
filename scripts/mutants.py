@@ -3,7 +3,7 @@
 
   scripts/turn.py heavy python3 scripts/mutants.py NAME...
 
-Each `packages/NAME/mutants.py` lists `TESTS`, a part of the names of the tests to run, and `MUTANTS`: a file in
+Each `packages/NAME/mutants.py` lists `TESTS`, a part of the names of the tests to run or a list of them, and `MUTANTS`: a file in
 that package, text that occurs in it once, and what to put in its place.
 """
 import concurrent.futures, os, pathlib, runpy, shutil, subprocess, sys, tempfile
@@ -31,7 +31,7 @@ def judge(job) -> str | None:
         if check.returncode:
             return f"{name}/{file}: does not compile: {old}\n{(check.stdout + check.stderr)[:600]}"
         try:
-            run = subprocess.run(["blood", "test", "--engine", "native", "--release", "-k", tests], cwd=copy, env=ENV, capture_output=True, text=True, timeout=300)
+            run = subprocess.run(["blood", "test", "--engine", "native", "--release", *(part for text in ([tests] if isinstance(tests, str) else tests) for part in ("-k", text))], cwd=copy, env=ENV, capture_output=True, text=True, timeout=300)
         except subprocess.TimeoutExpired:
             return None
         said = run.stdout + run.stderr

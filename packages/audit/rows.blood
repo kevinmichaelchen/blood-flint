@@ -1,11 +1,32 @@
 /// Reads the rows of a chart again, so that a fault in its table cannot hide behind the table.
 namespace audit
 
+/// The characters that Unicode calls ignorable, and the others that draw nothing, as the first and last of each run.
+priv const NOTHING: [u32; 40] = [
+    0, 32, 127, 160, 173, 173, 847, 847, 1564, 1564, 4447, 4448, 6068, 6069, 6155, 6159, 8203, 8207, 8232, 8238, 8288, 8303, 10240, 10240, 12644, 12644,
+    65024, 65039, 65279, 65279, 65440, 65440, 65520, 65528, 113824, 113827, 119155, 119162, 917504, 921599,
+]
+
+fn draws_nothing(c: std.text.Char) -> bool {
+    let n: u32 = c
+    let k: u64 = 0
+    while k < NOTHING.len() { if n >= NOTHING[k] && n <= NOTHING[k + 1] { return true }; k += 2 }
+    std.text.is_whitespace(c)
+}
+
+/// Whether there is anything to see in a name.
+fn is_visible(s: str) -> bool {
+    for c in s.chars() { if !draws_nothing(c) { return true } }
+    false
+}
+
 /// The name a cell stands for.
 fn name_in(c: spec.Cell) -> str {
     match c {
-        .Missing => data.MISSING.clone(),
-        .Text(s) => if s.trim().is_empty() { data.EMPTY.clone() } else { s.clone() },
+        .Missing => MISSING.clone(),
+        .Text(s) => {
+            if !is_visible(s) { EMPTY.clone() } else { s.clone() }
+        }
         .Flag(b) => if b { "true" } else { "false" },
         .Number(n) => {
             let s = ""

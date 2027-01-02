@@ -1,0 +1,98 @@
+/// Pie and donut charts: one slice for each category, its angle its share of the whole.
+namespace round
+
+/// The colours in `scene` start again after this many.
+priv const COLOURS: u64 = 8
+/// The default hole of a donut, in px, as in Flint.
+priv const HOLE: f64 = 50.0
+
+pub fn draw_pie<M: scene.Measure>(c: spec.Chart, m: M) -> (scene.Scene, Vec<str>) fails { spec.Error } {
+    let donut = c.form == .Donut
+    let name = if donut { "Donut Chart" } else { "Pie Chart" }
+    let t = data.group(c)?
+    plot.check_limits(t, "slices", spec.MAX_ROWS)?
+    let names = slice_names(t, "color")?
+    for v in t.values {
+        if v.category >= names.len() { fail .Unsupported { names: ["a slice without a name"] } }
+        if v.value < 0.0 {
+            fail .Invalid { message: "$name cannot draw the negative value ${shown(v.value)} for \"${names[v.category]}\"." }
+        }
+    }
+    let notes = t.notes.clone()
+    if c.y.title_given { note_title(mut notes, "size", c.y.title, name) }
+    let r = plot.RoundRequest {
+        kind: if donut { "donut-chart" } else { "pie-chart" },
+        title: c.title.clone(), key_title: c.x.title.clone(), keys: names.clone(),
+        width: c.width, height: c.height, max_width: c.max_width, max_height: c.max_height,
+    }
+    let p = plot.round_frame(r, m)
+    for n in p.notes { notes.push(n.clone()) }
+    if 2.0 * p.radius < 0.25 * p.scene.height {
+        notes.push("The circle leaves little room for the data. A larger baseSize or canvasSize would help.")
+    }
+
+    let asked = match c.inner_radius {
+        .Some(v) => v,
+        .None => if donut { HOLE } else { 0.0 },
+    }
+    let cap = p.radius * 0.9
+    let inner = std.f64.min(asked, cap)
+    // Without a slice there is no hole.
+    let any = for v in t.values { if v.value > 0.0 { break true } } else { false }
+    if any && asked > cap {
+        notes.push("The hole is kept at 90% of the radius, smaller than the innerRadius asked for.")
+    }
+    let hole = if hole_too_small(inner) { false } else { inner > 0.0 }
+    if any && hole_too_small(inner) {
+        notes.push("The hole is too small to see, so the slices meet at the centre.")
+    }
+    let r0 = if hole { inner } else { 0.0 }
+
+    let total = 0.0
+    let (zeros, max) = (0u64, 0.0f64)
+    for v in t.values {
+        if v.value == 0.0 { zeros += 1 }
+        else { total += v.value; max = std.f64.max(max, v.value) }
+    }
+    let hidden = zeros
+    let kept: Vec<u64> = []
+    p.scene.open(scene.Group { class: "slices" })
+    if total > 0.0 {
+        let start = -std.f64.HALF_PI
+        let done = 0.0
+        for v in t.values {
+            if v.value <= 0.0 { continue }
+            let a0 = start + done / total * TAU
+            let a1 = start + (done + v.value) / total * TAU
+            let span = a1 - a0
+            let extent = slice_extent(r0, p.radius, span)
+            if too_thin(extent) { hidden += 1 }
+            if left_out(extent) {
+                done += v.value
+                continue
+            }
+            let segs = slice_path(p.cx, p.cy, r0, p.radius, a0, span)
+            let k = v.category
+            p.scene.open(scene.Group { class: "slice", id: names[k].clone() })
+            p.scene.shape(scene.Shape { geom: .Path { segs }, fill: .Series(k.to_u32()) })
+            p.scene.close()
+            kept.push(k)
+            done += v.value
+        }
+    }
+    p.scene.close()
+    if t.values.is_empty() {
+        let l = scene.layout("No data", plot.LABEL, .None, false, m)
+        plot.put(mut p.scene, l, p.cx, p.cy, .Middle, .Muted, "empty")
+    }
+    if names.len() > COLOURS {
+        notes.push("There are ${names.len()} slices but $COLOURS colours, so some slices share one.")
+    }
+    let pairs = touching_pairs(kept)
+    if pairs > 0 { notes.push("$pairs neighbouring slices share a colour.") }
+    if hidden > 0 {
+        notes.push("$hidden ${if hidden == 1 { "slice is" } else { "slices are" }} zero or too thin to see.")
+    }
+    describe(mut p.scene, if donut { "Donut chart" } else { "Pie chart" }, names.len(), 0.0, max)
+    (p.scene, notes)
+}

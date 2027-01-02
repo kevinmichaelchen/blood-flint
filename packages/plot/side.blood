@@ -106,7 +106,7 @@ priv fn beside_names<M: scene.Measure>(names: Vec<str>, room: f64, part: f64, k:
     let i: u64 = 0
     while i < names.len() {
         // A word split over two lines is harder to read than a name cut short.
-        most.push(if scene.widest_word(literal(names[i]), k.label, false, m) > room { 1 } else { lines })
+        most.push(if scene.widest_word(literal(drawable(names[i])), k.label, false, m) > room { 1 } else { lines })
         shown.push(names[i].clone())
         i += every
     }
@@ -204,7 +204,7 @@ priv fn side_plan<M: scene.Measure>(r: Request, k: Look, width: f64, beat: f64, 
         if before <= room { continue }
         let tall = k.line()
         if r.categories is .Names(names) && names.len().to_f64() * k.line() * 2.0 <= cap(r) {
-            for n in names { tall = std.f64.max(tall, k.line() * std.num.min(scene.layout(literal(n), k.label, .Some(room), false, m).lines.len(), 3).to_f64()) }
+            for n in names { tall = std.f64.max(tall, k.line() * std.num.min(scene.layout(literal(drawable(n)), k.label, .Some(room), false, m).lines.len(), 3).to_f64()) }
         }
         let foot_guess = if r.timeline is .Some(_) { 2.0 * k.line() } else { k.line() }
         let each = std.f64.max(tall + APART, lanes)

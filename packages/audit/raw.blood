@@ -1,0 +1,157 @@
+/// Reads the totals, means and counts of a chart straight from the cells of its spec, without
+/// asking the grouping code. Slow and simple on purpose, so it can catch a wrong grouping.
+namespace audit
+
+priv const MISSING: str = "(missing)"
+priv const EMPTY: str = "(empty)"
+
+/// One category of a round chart, after combining its rows.
+pub struct Single {
+    pub names: Vec<str> = [],
+    pub values: Vec<f64> = [],
+    pub present: Vec<bool> = [],
+    pub missing_rows: u64 = 0,
+    /// Groups of more than one row that were added together.
+    pub repeated: u64 = 0,
+}
+
+/// The spokes of a radar: one row for each axis and one column for each series.
+pub struct Matrix {
+    pub names: Vec<str> = [],
+    pub series: Vec<str> = [],
+    pub values: Vec<f64> = [],
+    pub present: Vec<bool> = [],
+    /// Spokes with no value at all, including those without a row.
+    pub missing: u64 = 0,
+    pub missing_rows: u64 = 0,
+    /// Groups of more than one row that were added together.
+    pub repeated: u64 = 0,
+}
+
+priv fn word(c: spec.Cell) -> Option<str> { if c is .Missing { .None } else { .Some(name_in(c)) } }
+
+/// The name number of every row, and the names in order of first use, missing last.
+priv fn names_of(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
+    let map = std.Map.new<str, u64>()
+    let names: Vec<str> = []
+    let ids = Vec.filled<u64>(cells.len(), 0)
+    let missing = false
+    for i in 0..cells.len() {
+        match word(cells[i]) {
+            .Some(s) => {
+                match map.lookup(s) {
+                    .Some(id) => ids[i] = id,
+                    .None => {
+                        let id = names.len()
+                        names.push(s.clone())
+                        map.insert(move s, id)
+                        ids[i] = id
+                    }
+                }
+            }
+            .None => missing = true,
+        }
+    }
+    if missing {
+        let k: u64 = match map.lookup(MISSING) {
+            .Some(id) => id,
+            .None => {
+                let id = names.len()
+                names.push(MISSING.clone())
+                map.insert(MISSING.clone(), id)
+                id
+            }
+        }
+        for i in 0..cells.len() { if cells[i] is .Missing { ids[i] = k } }
+    }
+    (ids, names)
+}
+
+/// Totals, means or counts for one category channel, such as a pie's colours or a rose's spokes.
+pub fn single(c: spec.Chart) -> Single {
+    let (ids, names) = names_of(c.x.cells)
+    let n = names.len()
+    let sums: Vec<Exact> = []
+    for _ in 0..n { sums.push(Exact {}) }
+    let counts = Vec.filled<u64>(n, 0)
+    let present = Vec.filled<bool>(n, false)
+    let counting = c.y.aggregate == .Some(.Count)
+    let missing_rows = 0u64
+    let rows = c.x.cells.len()
+    for i in 0..rows {
+        let at = ids[i]
+        let value: Option<f64> = if counting {
+            .Some(1.0)
+        } else if i < c.y.cells.len() {
+            match c.y.cells[i] {
+                .Number(v) => .Some(v),
+                .Missing => { missing_rows += 1; .None }
+                _ => .None
+            }
+        } else { .None }
+        if value is .Some(v) {
+            sums[at].add(v)
+            counts[at] += 1
+            present[at] = true
+        }
+    }
+    let values = Vec.filled<f64>(n, 0.0)
+    let repeated = 0u64
+    for i in 0..n {
+        if present[i] {
+            values[i] = if c.y.aggregate == .Some(.Mean) { sums[i].value() / counts[i].to_f64() } else { sums[i].value() }
+            if counts[i] > 1 { repeated += 1 }
+        }
+    }
+    Single { names, values, present, missing_rows, repeated }
+}
+
+/// Totals, means or counts for every axis and series of a radar, with missing spokes empty.
+pub fn radar(c: spec.Chart) -> Matrix {
+    let (xids, names) = names_of(c.x.cells)
+    let n = names.len()
+    let series: Vec<str> = []
+    let gids: Vec<u64> = Vec.filled<u64>(c.x.cells.len(), 0)
+    if c.group is .Some(g) {
+        let (ids, names) = names_of(g.cells)
+        gids = ids
+        series = names
+    }
+    let m = std.num.max(series.len(), 1)
+    let sums: Vec<Exact> = []
+    for _ in 0..m * n { sums.push(Exact {}) }
+    let counts = Vec.filled<u64>(m * n, 0)
+    let present = Vec.filled<bool>(m * n, false)
+    let counting = c.y.aggregate == .Some(.Count)
+    let missing_rows = 0u64
+    let rows = c.x.cells.len()
+    for i in 0..rows {
+        if i >= gids.len() { continue }
+        let idx = gids[i] * n + xids[i]
+        let value: Option<f64> = if counting {
+            .Some(1.0)
+        } else if i < c.y.cells.len() {
+            match c.y.cells[i] {
+                .Number(v) => .Some(v),
+                .Missing => { missing_rows += 1; .None }
+                _ => .None
+            }
+        } else { .None }
+        if value is .Some(v) {
+            sums[idx].add(v)
+            counts[idx] += 1
+            present[idx] = true
+        }
+    }
+    let values = Vec.filled<f64>(m * n, 0.0)
+    let held = 0u64
+    let repeated = 0u64
+    for i in 0..m * n {
+        if present[i] {
+            held += 1
+            values[i] = if c.y.aggregate == .Some(.Mean) { sums[i].value() / counts[i].to_f64() } else { sums[i].value() }
+            if counts[i] > 1 { repeated += 1 }
+        }
+    }
+    Matrix { names, series, values, present, missing: m * n - held, missing_rows, repeated }
+}
