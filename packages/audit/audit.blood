@@ -133,7 +133,9 @@ priv fn plain(s: str) -> bool {
 priv struct Shown { wrong: bool = false, cut: bool = false, numbered: bool = false }
 
 priv fn compare(shown: str, name: str) -> Shown {
-    let (a, b) = (solid(shown), solid(name))
+    // Accents that stand alone have a dotted circle to stand on.
+    let (all, wide) = visible(name)
+    let (a, b) = (solid(shown), if all > 0 && wide == 0 { "\u{25CC}${solid(name)}" } else { solid(name) })
     if a == b { return Shown {} }
     let numbered = false
     let open = a.rfind("(") ?? 0
@@ -516,11 +518,13 @@ priv fn check_keys(mut a: Auditor, t: data.Table, seen: Seen, notes: Vec<str>) {
 priv fn check_title(mut a: Auditor, seen: Seen, class: str, name: str, notes: Vec<str>) {
     let shown: Option<str> = .None
     for (k, w) in seen.others { if k == class { shown = .Some(w.text.clone()) } }
+    // A title without anything to see may be there or not.
+    if visible(name).0 == 0 && visible(shown ?? "").0 == 0 { return }
     if shown is .Some(s) {
         let c = compare(s, name)
         if c.wrong { a.add(.Names, "the $class says \"$s\"") }
         if c.cut && !noted(notes, "title was shortened") { a.add(.Names, "the $class is cut, with no note") }
-    } else if !name.trim().is_empty() {
+    } else {
         a.add(.Names, "the $class is missing")
     }
 }

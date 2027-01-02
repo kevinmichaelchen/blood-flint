@@ -80,7 +80,7 @@ priv fn fit_axis_labels<M: scene.Measure>(
     for k in 0..n {
         if !((k > 0 && keyed[k - 1].0 == keyed[k].0) || (k + 1 < n && keyed[k + 1].0 == keyed[k].0)) { continue }
         let i = keyed[k].1
-        let (l, cut) = plot.fit("${names[i]} (${numbers.take()})", font, limits[i], 5, m)
+        let (l, cut) = plot.fit_numbered(names[i], numbers.take(), font, limits[i], 5, m)
         labels[i] = FitLabel { label: l, cut, numbered: true }
     }
     labels

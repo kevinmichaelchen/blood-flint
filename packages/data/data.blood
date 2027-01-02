@@ -89,12 +89,17 @@ pub fn is_seen(c: std.text.Char) -> bool {
     true
 }
 
-/// A name as it is shown. One without anything to see is empty, and accents without a letter are put on a dotted circle,
-/// as they have no width of their own.
-priv fn name_shown(move s: str) -> str {
+/// Whether all that can be seen of a name is accents without a letter, which have no width of their own. The label gets
+/// a circle to put them on. The name stays as it is, as another name can have that circle already.
+pub fn is_bare(s: str) -> bool {
     let accents = false
-    for c in s.chars() { if is_seen(c) { if std.text.char_width(c) > 0 { return s }; accents = true } }
-    if accents { "\u{25CC}$s" } else { EMPTY.clone() }
+    for c in s.chars() { if is_seen(c) { if std.text.char_width(c) > 0 { return false }; accents = true } }
+    accents
+}
+
+priv fn is_blank(s: str) -> bool {
+    for c in s.chars() { if is_seen(c) { return false } }
+    true
 }
 
 priv fn cell_text(c: spec.Cell) -> Option<str> {
@@ -118,7 +123,7 @@ priv fn number_names(cells: Vec<spec.Cell>) -> (Vec<u64>, Vec<str>) {
     let found: Vec<(str, u64)> = []
     let missing = false
     for i in 0..cells.len() {
-        if cell_text(cells[i]) is .Some(s) { found.push((name_shown(move s), i)) } else { missing = true }
+        if cell_text(cells[i]) is .Some(s) { found.push((if is_blank(s) { EMPTY.clone() } else { s }, i)) } else { missing = true }
     }
     found.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => a.0.cmp(b.0) }
     // The sort is stable, so each run of equal names starts with the first row to use it.

@@ -6,9 +6,11 @@ priv const MAX_LABEL: u64 = 600
 
 /// Text from the data, written so that `scene` shows it exactly. `scene.layout` reads HTML tags,
 /// entities and `\n`, which are only characters here.
-pub fn literal(raw: str) -> str {
+pub fn literal(raw: str) -> str { literal_to(raw, MAX_LABEL) }
+
+priv fn literal_to(raw: str, most: u64) -> str {
     let out = ""
-    let end = raw.floor_char_boundary(std.num.min(raw.len(), MAX_LABEL))
+    let end = raw.floor_char_boundary(std.num.min(raw.len(), most))
     let at: u64 = 0
     while at < end {
         let b = raw.byte(at)
@@ -30,9 +32,13 @@ pub fn literal(raw: str) -> str {
 /// some of the text had to go.
 pub fn fit<M: scene.Measure>(raw: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(raw, "", font, room, lines, m) }
 
+/// The same, with the number that keeps this name apart from others.
+pub fn fit_numbered<M: scene.Measure>(raw: str, number: u64, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) { fit_with(raw, " ($number)", font, room, lines, m) }
+
 /// The same, with `suffix` always kept.
-priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
-    let all = scene.layout(literal("$raw$suffix"), font, .Some(room), false, m)
+priv fn fit_with<M: scene.Measure>(name: str, suffix: str, font: scene.Font, room: f64, lines: u64, m: M) -> (scene.Label, bool) {
+    let raw = if data.is_bare(name) { "\u{25CC}$name" } else { name.clone() }
+    let all = scene.layout("${literal(raw)}$suffix", font, .Some(room), false, m)
     let cut = raw.len() > MAX_LABEL
     if !cut && all.lines.len() <= lines && all.width <= room { return (all, false) }
     if !suffix.is_empty() { all = scene.layout(literal(raw), font, .Some(room), false, m) }
@@ -44,7 +50,7 @@ priv fn fit_with<M: scene.Measure>(raw: str, suffix: str, font: scene.Font, room
         out.lines.push(all.lines[i].clone())
     }
     if !rest.is_empty() || !suffix.is_empty() {
-        let last = scene.layout(literal(squeeze(rest.trim(), suffix, font, room, m)), font, .None, false, m)
+        let last = scene.layout(literal_to(squeeze(rest.trim(), suffix, font, room, m), MAX_LABEL + 64), font, .None, false, m)
         out.width = std.f64.max(out.width, last.width)
         for line in last.lines { out.lines.push(line.clone()) }
     }

@@ -72,5 +72,5 @@ MUTANTS = [
     ("radar.blood", 'if lay.hidden <= half_lo.hidden { lo = mid }', 'if lay.hidden == 0 { lo = mid }'),
     ("pie.blood", 'let notes = t.notes.clone()', 'let notes = t.notes.clone()\n    notes.push("3 slices are zero or too thin to see.")'),
     ("../plot/text.blood", 'if n.taken[n.at] == n.next { n.next += 1 }; ', ''),
-    ("../data/data.blood", 'if accents { "\\u{25CC}$s" } else { EMPTY.clone() }', 's'),
+    ("../data/data.blood", 'if is_blank(s) { EMPTY.clone()', 'if s.trim().is_empty() { EMPTY.clone()'),
 ]

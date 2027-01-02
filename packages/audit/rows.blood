@@ -8,7 +8,7 @@ priv const NOTHING: [u32; 40] = [
 ]
 
 /// What can be seen of a name: how many characters, and how many of those take room.
-priv fn visible(s: str) -> (u64, u64) {
+fn visible(s: str) -> (u64, u64) {
     let (all, wide): (u64, u64) = (0, 0)
     for c in s.chars() {
         let n: u32 = c
@@ -27,9 +27,7 @@ fn name_in(c: spec.Cell) -> str {
     match c {
         .Missing => MISSING.clone(),
         .Text(s) => {
-            let (all, wide) = visible(s)
-            // Accents that stand alone have a dotted circle to stand on.
-            if all == 0 { EMPTY.clone() } else if wide == 0 { "\u{25CC}$s" } else { s.clone() }
+            if visible(s).0 == 0 { EMPTY.clone() } else { s.clone() }
         }
         .Flag(b) => if b { "true" } else { "false" },
         .Number(n) => {

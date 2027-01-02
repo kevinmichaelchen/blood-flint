@@ -490,11 +490,12 @@ priv fn check_legend(mut a: Auditor, names: Vec<str>, seen: Seen, notes: Vec<str
 priv fn check_legend_title(mut a: Auditor, name: str, seen: Seen, notes: Vec<str>) {
     let shown: Option<str> = .None
     for (class, w) in seen.others { if class == "legend-title" { shown = .Some(w.text.clone()) } }
+    if visible(name).0 == 0 && visible(shown ?? "").0 == 0 { return }
     if shown is .Some(text) {
         let c = compare(text, clean_name(name))
         if c.wrong { a.add(.Names, "the legend title says \"$text\"") }
         if c.cut { need_as(mut a, .Names, notes, "The legend title was shortened to fit.") }
-    } else if !name.trim().is_empty() {
+    } else {
         a.add(.Names, "the legend title is missing")
     }
 }
@@ -509,11 +510,12 @@ priv fn same_colour(a: scene.Paint, b: scene.Paint) -> bool {
 priv fn check_chart_title(mut a: Auditor, c: spec.Chart, seen: Seen, notes: Vec<str>) {
     let shown: Option<str> = .None
     for (class, w) in seen.others { if class == "title" { shown = .Some(w.text.clone()) } }
+    if visible(c.title).0 == 0 && visible(shown ?? "").0 == 0 { return }
     if shown is .Some(text) {
         let cmp = compare(text, clean_name(c.title))
         if cmp.wrong { a.add(.Names, "the title says \"$text\"") }
         if cmp.cut { need_as(mut a, .Names, notes, "The title was shortened to fit.") }
-    } else if !c.title.trim().is_empty() {
+    } else {
         a.add(.Names, "the title is missing")
     }
 }

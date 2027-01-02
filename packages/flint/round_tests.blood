@@ -1566,7 +1566,7 @@ test "names that draw nothing are called empty, in every form" {
             let d = drawn(round_spec(kind, "{\"k\":\"$blank\",\"v\":1},{\"k\":\"b\",\"v\":2}"))?
             assert std.text.join(check(d)?, "; ") == "" && to_svg(d).contains("(empty)")
         }
-        let _ = drawn(round_spec("Pie Chart", "{\"k\":\"b\",\"v\":2}", ",\"title\":\"$blank\""))?
+        for kind in ["Pie Chart", "Radar Chart", "Bar Chart"] { assert std.text.join(check(drawn(round_spec(kind, "{\"k\":\"b\",\"v\":2}", ",\"title\":\"$blank\""))?)?, "; ") == "" }
     }
 }
 
@@ -1648,4 +1648,26 @@ test "round: holes without slices, numbers with odd ends, and a last ellipsis" {
         for item in d.scene.items { if item is .Text(t) && t.text == "No data" { s.items.push(.Text(scene.Text { text: text.clone(), ..t.clone() })) } else { s.items.push(item.clone()) } }
         assert audit.check(d.chart, s, d.notes)?.is_empty() == fine
     }
+}
+
+test "accents without a letter stand on a circle, and stay apart from a name that has one" {
+    let rows = "{\"k\":\"A\",\"v\":1,\"g\":\"\\u0301\"},{\"k\":\"B\",\"v\":2,\"g\":\"\\u25cc\\u0301\"}"
+    let d = drawn(round_spec("Radar Chart", rows))?
+    assert check(d)?.is_empty() && scene_count(d.scene, "radar-line") == 2
+    for kind in ["Pie Chart", "Radar Chart", "Bar Chart"] {
+        let e = drawn(round_spec(kind, rows.replace("\"k\"", "\"q\"").replace("\"g\"", "\"k\""), ",\"title\":\"\\u0301\\u0302\"").replace(",\"color\":\"g\"", ""))?
+        assert std.text.join(check(e)?, "; ") == "" && to_svg(e).contains("(1)") && to_svg(e).contains("(2)") && to_svg(e).contains("\u{25CC}\u{301}\u{302}")
+    }
+}
+
+test "a number for a long name is never cut" {
+    for length in [590u64, 594, 596, 597, 599, 600, 601, 603, 700] { for kind in ["Pie Chart", "Radar Chart", "Bar Chart"] { for width in [300u64, 4000] {
+        // Accents have no width, so all of it fits in a little room.
+        let long = "e${"\\u0301".repeat(length / 2)}${if length % 2 == 0 { "b" } else { "" }}"
+        let d = drawn(round_spec(kind, "{\"k\":\"$long\",\"v\":1},{\"k\":\"$long \",\"v\":2}", ",\"baseSize\":{\"width\":$width,\"height\":400}"))?
+        assert std.text.join(check(d)?, "; ") == ""
+        let plain = "${"a".repeat(length)}"
+        let e = drawn(round_spec(kind, "{\"k\":\"$plain\",\"v\":1},{\"k\":\"$plain \",\"v\":2}", ",\"baseSize\":{\"width\":$width,\"height\":400}"))?
+        assert std.text.join(check(e)?, "; ") == ""
+    } } }
 }
