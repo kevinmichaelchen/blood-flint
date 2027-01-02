@@ -227,10 +227,10 @@ priv fn bits_of(d: Drawing) -> Vec<Vec<Bit>> {
     if d.chart.form == .RangeArea { for l in seen.areas {
         let bits: Vec<Bit> = []
         for part in l.parts {
-            let (there, back): (Vec<(f64, f64)>, Vec<(f64, f64)>) = ([], [])
-            for i in 0..part.len() { if i < part.len() / 2 { there.push(part[i]) } else { back.push(part[i]) } }
-            add_bits(mut bits, there)
-            add_bits(mut bits, back)
+            // The stroke goes all round.
+            let round = part.clone()
+            round.push(part[0])
+            add_bits(mut bits, round)
         }
         for b in l.boxes { let x = hundredth(b.x); bits.push(Bit { x0: x, y0: hundredth(b.y), x1: x, y1: hundredth(b.bottom()), solid: true }) }
         out.push(move bits)
