@@ -1,4 +1,4 @@
-TESTS = ["round", "names that draw", "a number for a name", "how Unicode", "stay as they are", "unicode."]
+TESTS = ["round", "names that draw", "a number for a name", "how Unicode", "stay as they are", "after a space", "however it", "unicode."]
 MUTANTS = [
     ("pie.blood", 'if v.value < 0.0 {', 'if v.value < -1.0e300 {'),
     ("pie.blood", 'let a1 = start + (done + v.value) / total * TAU', 'let a1 = start + (done + v.value) / (total + 1.0) * TAU'),
@@ -73,7 +73,7 @@ MUTANTS = [
     ("pie.blood", 'let notes = t.notes.clone()', 'let notes = t.notes.clone()\n    notes.push("3 slices are zero or too thin to see.")'),
     ("../plot/text.blood", 'if n.taken[n.at] == n.next { n.next += 1 }; ', ''),
     ("../data/data.blood", 'if is_blank(s) { EMPTY.clone()', 'if s.trim().is_empty() { EMPTY.clone()'),
-    ("../plot/text.blood", '{ one_spelling(seen_of(l)) }', '{ seen_of(l) }'),
+    ("../plot/text.blood", '{ one_spelling(seen_in(lines_of(l))) }', '{ seen_in(lines_of(l)) }'),
     ("../plot/text.blood", '    marks.sort()\n', ''),
     ("../plot/text.blood", 'n is 0x200C | 0x200D || data.is_selector(c)', 'n is 0x200C | 0x200D'),
     ("../plot/text.blood", ' || std.text.cluster_at(pair, 0).end > 1', ''),

@@ -133,7 +133,13 @@ priv fn squeeze<M: scene.Measure>(text: str, suffix: str, font: scene.Font, room
 
 /// What can be seen of a label, the same for all that look the same. Browsers draw a run of spaces as one. Selectors do
 /// not count, as not every font follows them. Nor does a dotted circle, as fonts put one under a sign without a letter.
-pub fn joined(l: scene.Label) -> str { one_spelling(seen_of(l)) }
+pub fn joined(l: scene.Label) -> str { one_spelling(seen_in(lines_of(l))) }
+
+priv fn lines_of(l: scene.Label) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in l.lines { out.push(line.text.clone()) }
+    out
+}
 
 /// Takes characters apart, and puts the marks on each letter in order: "é" can be one character or two.
 priv fn one_spelling(s: str) -> str {
@@ -167,11 +173,11 @@ priv fn put_marks(mut out: str, mut marks: Vec<u32>) {
     marks.clear()
 }
 
-priv fn seen_of(l: scene.Label) -> str {
+priv fn seen_in(lines: Vec<str>) -> str {
     let out = ""
-    for line in l.lines {
+    for line in lines {
         let apart = !out.is_empty()
-        for c in line.text.chars() {
+        for c in line.chars() {
             if std.text.is_whitespace(c) { apart = true; continue }
             let n: u32 = c
             if !data.is_seen(c) || n == 0x25CC { continue }
@@ -245,8 +251,7 @@ pub fn numbers_for(names: Vec<str>) -> Numbers {
     let out = Numbers {}
     for name in names {
         // Spaces and characters that cannot be seen may be anywhere in it.
-        let end = ""
-        for c in name[name.rfind("(") ?? name.len()..name.len()].chars() { if data.is_seen(c) { std.text.push_char(mut end, c) } }
+        let end = seen_in([name[name.rfind("(") ?? name.len()..name.len()].clone()])
         if !end.ends_with(")") { continue }
         let open = (end.rfind("(") ?? end.len()) + 1
         if open < end.len() { out.taken.push(std.num.parse_u64(end[open..end.len() - 1].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => continue }) }

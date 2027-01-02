@@ -1682,6 +1682,13 @@ test "a sign after a space is not lost in names that draw it alone" {
     } }
 }
 
+test "a number already in a name is not used again, however it is written" {
+    for tail in ["(1)", "(1)\\u25cc", "\\u25cc(\\u25cc1)", "(1\\u200b)", "(1)\\ufe0f", " ( 1 )", "(01)"] { for kind in ["Pie Chart", "Rose Chart", "Radar Chart", "Bar Chart", "Lollipop Chart"] {
+        let d = drawn(round_spec(kind, "{\"k\":\"a\",\"v\":1},{\"k\":\"a \",\"v\":2},{\"k\":\"a $tail\",\"v\":3}"))?
+        assert std.text.join(check(d)?, "; ") == "" && to_svg(d).contains("a (2)") && to_svg(d).contains("a  (3)")
+    } }
+}
+
 test "flags and forms of letters stay as they are" {
     for (name, shown) in [
         ("\\ud83c\\udff4\\udb40\\udc67\\udb40\\udc62\\udb40\\udc65\\udb40\\udc6e\\udb40\\udc67\\udb40\\udc7f", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"),
