@@ -43,6 +43,7 @@ MUTANTS = [
     ("spread.blood", "if s.r > 2.0 { .Background } else { .None }", ".None"),
     ("spread.blood", "    plot.baseline(mut p)\n", ""),
     ("spread.blood", "said.low = std.f64.min(said.low, c.bandwidth)", "said.low = c.bandwidth"),
+    ("spread.blood", "        said.flat += 1\n", "        said.flat += 1\n        if curve is .Some(c) { said.curves += 1; said.low = std.f64.min(said.low, c.bandwidth); said.high = std.f64.max(said.high, c.bandwidth) }\n"),
     ("spread.blood", "if said.boxes > 0 && width < NARROW - ROUNDING {", "if false {"),
     ("spread.blood", "&& 2.0 * s.r < 1.0 - ROUNDING {", "&& false {"),
     ("../spec/spec.blood", "if on != .None { unsupported.push(", "if on == .Some(.Mean) { unsupported.push("),

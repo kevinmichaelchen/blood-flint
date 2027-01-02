@@ -19,7 +19,7 @@ priv struct Heap { category: u64, series: u64, values: Vec<f64> }
 
 /// What the marks have shown, for the notes. A box that is 4 px long to the last digits is `unsure`, as it looks the
 /// same whether it was made longer or not.
-priv struct Counted { boxes: u64 = 0, few: u64 = 0, short: u64 = 0, unsure: u64 = 0, widths: Vec<f64> = [], near: bool = false, violins: u64 = 0 }
+priv struct Counted { boxes: u64 = 0, few: u64 = 0, short: u64 = 0, unsure: u64 = 0, widths: Vec<f64> = [], near: bool = false }
 
 /// The dots of a group: the middle of its place, how high each should be, its series, and the top and bottom of its box.
 priv struct Row { middle: f64, heights: Vec<f64>, series: u64, top: f64 = std.f64.INFINITY, bottom: f64 = std.f64.NEG_INFINITY }
@@ -205,9 +205,7 @@ priv fn check_violin(mut a: Auditor, g: Glyph, h: Heap, axis: Axis, middle: f64,
     let (first, last) = (v[0], v[v.len() - 1])
     let (top, bottom) = (axis.y_of(last), axis.y_of(first))
     let (left, right) = (middle - width / 2.0, middle + width / 2.0)
-    said.violins += 1
     let (w, kind) = bell_width(v)
-    if first < last { said.widths.push(w); said.near = said.near || kind == .Near }
     if g.class != "violin" || g.shapes.len() != 1 { a.add(.Spread, "$name is not there"); return }
     let .Some((p, closed)) = corners_of(g.shapes[0]) else { a.add(.Spread, "$name is not in one piece"); return }
     let tall = bottom - top
@@ -218,6 +216,8 @@ priv fn check_violin(mut a: Auditor, g: Glyph, h: Heap, axis: Axis, middle: f64,
         if !is_line(g.shapes[0], (left, y), (right, y), paint, 2.0) || !is_around(g.bounds, middle, width, y - 1.0, y + 1.0) { a.add(.Spread, "$name is not a line at $y") }
         return
     }
+    said.widths.push(w)
+    said.near = said.near || kind == .Near
     if tall < 2.0 - SLACK { a.add(.Spread, "$name is $tall px long and hard to see") }
     if g.shapes[0].fill != paint || g.shapes[0].stroke != .None { a.add(.Paint, "$name has the paint ${g.shapes[0].fill}") }
     if !is_around(g.bounds, middle, width, top, bottom) { a.add(.Spread, "$name does not say what room it takes") }
@@ -441,7 +441,7 @@ fn check_spread(mut a: Auditor, c: spec.Chart, s: scene.Scene, all: Vec<str>) {
     if said.short > 0 && c.form == .Violin { want.push("${many(said.short, "violin is", "violins are")} less than 2 px long, as the values are the same or close, and drawn as a line.") }
     if covers > 0 { want.push("${many(covers, "dot covers another", "dots cover others")}, as there is no room beside ${if covers == 1 { "it" } else { "them" }}.") }
     if hiding > 0 { want.push("${many(hiding, "dot lies", "dots lie")} over the end of a box or its whiskers.") }
-    let narrow = written(width) < SLENDER && said.boxes + said.violins > 0
+    let narrow = written(width) < SLENDER && said.boxes + said.widths.len() > 0
     let tiny = !seen.dots.is_empty() && written(dot) < 1.0
     let help = " A larger baseSize or canvasSize would help."
     if narrow && c.form == .Boxplot { want.push("The boxes are narrower than 3 px, so they look like their whiskers.$help") }

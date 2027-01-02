@@ -68,12 +68,6 @@ priv fn draw_violin(mut p: plot.Plot, t: data.Table, at: Place, ends: (f64, f64)
     let paint = scene.Paint.Series(at.group.series.to_u32())
     let (bottom, top) = (p.level(ends.0), p.level(ends.1))
     let (left, right) = (at.middle - width / 2.0, at.middle + width / 2.0)
-    if curve is .Some(c) {
-        said.curves += 1
-        said.low = std.f64.min(said.low, c.bandwidth)
-        said.high = std.f64.max(said.high, c.bandwidth)
-        said.near = said.near || c.near
-    }
     if bottom - top < FLAT {
         said.flat += 1
         let y = (top + bottom) / 2.0
@@ -83,6 +77,11 @@ priv fn draw_violin(mut p: plot.Plot, t: data.Table, at: Place, ends: (f64, f64)
         return
     }
     let .Some(c) = curve else { return }
+    // The note tells only of curves that are there to see.
+    said.curves += 1
+    said.low = std.f64.min(said.low, c.bandwidth)
+    said.high = std.f64.max(said.high, c.bandwidth)
+    said.near = said.near || c.near
     let (there, back): (Vec<(f64, f64)>, Vec<(f64, f64)>) = ([], [])
     let n = c.shares.len() - 1
     for i in 0..=n {
@@ -120,7 +119,7 @@ priv fn notes_of(said: Tally, t: data.Table, form: spec.Form, s: Swarm, width: f
     if said.hiding > 0 { out.push("${either(said.hiding, "dot lies", "dots lie")} over the end of a box or its whiskers.") }
     let help = "A larger baseSize or canvasSize would help."
     if said.boxes > 0 && width < NARROW - ROUNDING { out.push("The boxes are narrower than 3 px, so they look like their whiskers. $help") }
-    if said.curves + said.flat > 0 && width < NARROW - ROUNDING { out.push("The violins are narrower than 3 px, so their shapes cannot be seen. $help") }
+    if said.curves > 0 && width < NARROW - ROUNDING { out.push("The violins are narrower than 3 px, so their shapes cannot be seen. $help") }
     if !s.steps.is_empty() && 2.0 * s.r < 1.0 - ROUNDING { out.push("The dots are smaller than a pixel. $help") }
     out
 }
