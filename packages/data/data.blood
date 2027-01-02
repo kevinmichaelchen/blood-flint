@@ -50,6 +50,8 @@ pub struct Table {
     pub times: Option<Labels> = .None
     /// For a bullet chart: the goal of each category, where it has one.
     pub goals: Vec<Option<f64>> = []
+    /// For a bump chart whose ranks are worked out: what each value adds up, and from how many rows.
+    totals: Vec<(Sum, u64)> = []
 }
 
 priv fn is_measure(e: spec.Encoding) -> bool { e.aggregate != .None || e.kind == .Some(.Measure) }
@@ -66,7 +68,7 @@ priv fn is_on_x(c: spec.Chart) -> bool {
 /// What the axis of the values is called. In a Gantt or range area chart it shows both ends.
 pub fn measure_title(c: spec.Chart) -> str {
     let title = measure_of(c).title
-    if c.form == .Bump && is_ranked(c) { return if title.trim().is_empty() { "Rank" } else { "Rank (from $title)" } }
+    if c.form == .Bump && is_ranked(c) { return if title.trim().is_empty() { if c.y.title_given { "" } else { "Rank" } } else { "Rank (from $title)" } }
     if !(c.form is .Gantt | .RangeArea) { return title.clone() }
     let (from, to) = (title.trim(), if c.other is .Some(e) { e.title.trim() } else { "" })
     if from.is_empty() || to.is_empty() || from == to { "$from${if from == to { "" } else { to }}" } else { "$from to $to" }
@@ -298,6 +300,8 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
     let apart = chart.form == .Scatter && up.aggregate is .None
     let values: Vec<Value> = []
     let codes: Vec<u64> = []
+    let ranked = chart.form == .Bump && is_ranked(chart)
+    let totals: Vec<(Sum, u64)> = []
     let repeated: u64 = 0
     let i: u64 = 0
     while i < found.len() {
@@ -305,23 +309,23 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
         let sum = Sum {}
         let n: u64 = 0
         while i < found.len() && found[i].0 == code && !(apart && n > 0) { sum.add(found[i].1); n += 1; i += 1 }
-        if n > 1 { repeated += 1 }
+        // A point without a place is not drawn, so nothing is said of it here.
+        if n > 1 && !(along && code / width >= categories.placed()) { repeated += 1 }
         // A value by itself is not a sum, and stays as it is.
         let total = if n == 1 { found[i - 1].1 + 0.0 } else { sum.value() }
         if up.aggregate == .Some(.Mean) { total = total / n.to_f64() }
         values.push(Value { category: code / width, series: code % width, value: total })
         codes.push(code)
+        if ranked { totals.push((move sum, if up.aggregate == .Some(.Mean) { n } else { 1 })) }
     }
 
     let empty = holes.len()
     let gaps = gaps_of(mut holes, codes, width)
 
     let notes: Vec<str> = []
-    let round = chart.form is .Pie | .Donut | .Rose | .Radar
-    if empty > 0 {
-        let gone = if round { if empty == 1 { "is left out" } else { "are left out" } } else if chart.form != .Scatter { "left a gap" } else if empty == 1 { "is left out" } else { "are left out" }
-        notes.push("${rows_are(empty)} without a value for ${up.field} $gone.")
-    }
+    // The goal of such a row still counts.
+    if empty > 0 && chart.form == .Bullet { notes.push("${rows_are(empty)} without a value for ${up.field} ${if empty == 1 { "adds" } else { "add" }} nothing to a bar.") }
+    else { note_left_out(mut notes, empty, up.field) }
     // A bullet chart takes no aggregate.
     if repeated > 0 && chart.form == .Bullet {
         notes.push("$repeated of the bars ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category.")
@@ -329,7 +333,7 @@ pub fn group(chart: spec.Chart) -> Table fails { spec.Error } {
         let noun = if chart.form is .Line | .Area | .Streamgraph | .Bump | .Radar { "points" } else if chart.form is .Pie | .Donut { "slices" } else if chart.form is .Rose { "wedges" } else { "bars" }
         notes.push("$repeated of the $noun ${if repeated == 1 { "adds" } else { "add" }} up several rows with the same category and series. Set aggregate to choose how rows combine.")
     }
-    Table { categories, series, values, gaps, notes, sideways }
+    Table { categories, series, values, gaps, notes, sideways, totals }
 }
 
 pub fn Table.duplicate(t: Table) -> Table {

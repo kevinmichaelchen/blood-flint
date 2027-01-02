@@ -45,7 +45,7 @@ fn finder(l: data.Labels) -> Finder {
     match l {
         .Names(names) => {
             for i in 0..names.len() { f.names.push((names[i].clone(), i)) }
-            f.names.sort_by { (p: (str, u64), q: (str, u64)) -> Ordering => p.0.cmp(q.0) }
+            f.names.sort_by { (p: (str, u64), q: (str, u64)) -> Ordering => if p.0 != q.0 { p.0.cmp(q.0) } else { p.1.cmp(q.1) } }
         }
         .Dates { moments, .. } => {
             f.dated = true
@@ -188,4 +188,18 @@ fn check_verdicts(mut a: Auditor, c: spec.Chart, t: data.Table, seen: Seen, all:
         let want = if w.aim() is .None { "No" } else if w.met { "Meets" } else { "Below" }
         if says[key] != want { a.add(.Goals, "bar $i says \"${says[key]}\", not \"$want\""); return }
     }
+}
+
+priv fn gone(e: spec.Encoding) -> u64 { let n: u64 = 0; for cell in e.cells { if cell == .Missing { n += 1 } }; n }
+
+/// Checks the notes on rows without a value, word for word, in every chart that is not round or a curve.
+fn check_missing(mut a: Auditor, c: spec.Chart, t: data.Table, notes: Vec<str>) {
+    let (found, want): (Vec<str>, Vec<str>) = ([], [])
+    for n in notes { if n.contains(" without a value for ") { found.push(n.clone()) } }
+    let bullet = c.form == .Bullet
+    let up = if t.sideways || c.form == .Histogram { c.x } else { c.y }
+    let (rows, goals) = (if up.aggregate == .Some(.Count) || c.form == .Gantt { 0 } else { gone(up) }, if bullet && c.other is .Some(e) { gone(e) } else { 0 })
+    if rows > 0 { want.push("${if rows == 1 { "1 row" } else { "$rows rows" }} without a value for ${up.field} ${if bullet { if rows == 1 { "adds nothing to a bar" } else { "add nothing to a bar" } } else if rows == 1 { "is left out" } else { "are left out" }}.") }
+    if goals > 0 && c.other is .Some(e) { want.push("${if goals == 1 { "1 row" } else { "$goals rows" }} without a value for ${e.field} ${if goals == 1 { "adds" } else { "add" }} nothing to a goal.") }
+    if found != want { a.add(.Names, "the notes on rows without a value are \"${std.text.join(found, " ")}\", not \"${std.text.join(want, " ")}\"") }
 }

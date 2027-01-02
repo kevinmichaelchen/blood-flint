@@ -84,7 +84,7 @@ priv fn check_lanes(mut a: Auditor, c: spec.Chart, t: data.Table, s: scene.Scene
             events.push((extents[end].1, false))
             end += 1
         }
-        events.sort_by { (p: (f64, bool), q: (f64, bool)) -> Ordering => by_size(p.0, q.0) }
+        events.sort_by { (p: (f64, bool), q: (f64, bool)) -> Ordering => if p.0 != q.0 { by_size(p.0, q.0) } else { p.1.cmp(q.1) } }
         let (now, depth): (u64, u64) = (0, 0)
         for (_, starts) in events { if starts { now += 1; depth = std.num.max(depth, now) } else if now > 0 { now -= 1 } }
         most = std.num.max(most, depth)

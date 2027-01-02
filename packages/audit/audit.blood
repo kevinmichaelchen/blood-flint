@@ -244,7 +244,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
         return a.faults
     }
     let t = table_of(c)?
-    if is_curve(c.form) { check_rows(mut a, t, all) }
+    if is_curve(c.form) { check_rows(mut a, t, all) } else { check_missing(mut a, c, t, all) }
     check_paint(mut a, s)
     let seen = see(t, s)
     check_size(mut a, c, s, seen, notes)
@@ -283,7 +283,7 @@ pub fn check(c: spec.Chart, s: scene.Scene, all: Vec<str>) -> Vec<Fault> fails {
     check_readable(mut a, c.form, t, s, seen, notes)
     if !along { check_categories(mut a, t, seen, notes) }
     check_keys(mut a, t, seen, notes)
-    for (class, name) in [("title", c.title.clone()), ("x-title", if t.sideways { data.measure_title(c) } else { c.x.title.clone() }), ("y-title", if t.sideways { data.names_of(c).title.clone() } else { title_up(c) })] {
+    for (class, name) in [("title", c.title.clone()), ("x-title", if t.sideways { data.measure_title(c) } else { c.x.title.clone() }), ("legend-title", if t.series.is_empty() || c.group is .None { "" } else if c.group is .Some(g) { g.title.clone() } else { "" }), ("y-title", if t.sideways { data.names_of(c).title.clone() } else { title_up(c) })] {
         check_title(mut a, seen, class, name, notes)
     }
     a.faults
@@ -483,7 +483,7 @@ priv fn check_bars(mut a: Auditor, t: data.Table, bars: Vec<Ends>, slots: u64, c
         if std.f64.abs(far - want) > SLACK || std.f64.abs(back) > SLACK { a.add(.Bars, "bar $i reaches $far px from zero, not $want") }
     }
     if thin > 0 && !noted(notes, "$thin part") && !noted(notes, "$thin step") { a.add(.Bars, "$thin parts are too thin to see, with no note") }
-    sizes.sort_by { (p: (f64, f64), q: (f64, f64)) -> Ordering => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } }
+    sizes.sort_by { (p: (f64, f64), q: (f64, f64)) -> Ordering => if p.0 != q.0 { by_size(p.0, q.0) } else { by_size(p.1, q.1) } }
     for i in 1..std.num.max(sizes.len(), 1) {
         if sizes[i].0 > sizes[i - 1].0 && sizes[i].1 < sizes[i - 1].1 - SLACK { a.add(.Order, "${sizes[i].0} has a shorter bar than ${sizes[i - 1].0}") }
     }
@@ -529,7 +529,7 @@ priv fn check_readable(mut a: Auditor, form: spec.Form, t: data.Table, s: scene.
 
 /// Faults for two different names with the same label. `found` has each label and what it names.
 priv fn check_distinct(mut a: Auditor, mut found: Vec<(str, u64)>) {
-    found.sort_by { (p: (str, u64), q: (str, u64)) -> Ordering => p.0.cmp(q.0) }
+    found.sort_by { (p: (str, u64), q: (str, u64)) -> Ordering => if p.0 != q.0 { p.0.cmp(q.0) } else { p.1.cmp(q.1) } }
     for i in 1..std.num.max(found.len(), 1) {
         if found[i].0 == found[i - 1].0 { a.add(.Distinct, "\"${found[i].0}\" stands for two names, ${found[i - 1].1} and ${found[i].1}") }
     }

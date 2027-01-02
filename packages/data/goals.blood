@@ -38,7 +38,7 @@ priv fn goals(c: spec.Chart) -> Table fails { spec.Error } {
             .Text(_) | .Flag(_) => fail .Invalid { message: "Row ${i + 1}: ${goal.field} is not a number." },
         }
     }
-    if lost > 0 { t.notes.push("${rows_are(lost)} without a value for ${goal.field} left a gap.") }
+    if lost > 0 { t.notes.push("${rows_are(lost)} without a value for ${goal.field} ${if lost == 1 { "adds" } else { "add" }} nothing to a goal.") }
     let several: u64 = 0
     for i in 0..sums.len() { if sums[i].several { several += 1; t.goals[i] = .Some(sums[i].goal.value()) } }
     if several > 0 { t.notes.push("$several ${if several == 1 { "goal is" } else { "goals are" }} the sum of different goals in the same category.") }

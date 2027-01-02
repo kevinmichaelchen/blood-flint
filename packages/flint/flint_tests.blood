@@ -49,7 +49,7 @@ test "a zero is drawn and a missing value is not" {
     let d = drawn(example("{\"d\":\"2026-01-31\",\"g\":\"a\",\"v\":0},{\"d\":\"2026-01-31\",\"g\":\"b\",\"v\":null},{\"d\":\"2026-02-28\",\"g\":\"a\"}"))?
     assert check(d)?.is_empty()
     assert bars(d).len() == 1
-    assert d.notes == ["2 rows without a value for v left a gap."]
+    assert d.notes == ["2 rows without a value for v are left out."]
     assert texts(d, "y-label") == ["0"]
     // Every series and category is still named.
     assert texts(d, "legend-label") == ["a", "b"] && texts(d, "x-label").len() == 3
@@ -247,7 +247,7 @@ priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 }
 test "an area rests on the ones before it, and stops where a row has no value" {
     let d = drawn(areas("${at(1, "a", "1")},${at(2, "a", "3")},${at(3, "a", "null")},${at(4, "a", "1")},${at(1, "b", "2")},${at(3, "b", "2")},${at(4, "b", "4")}"))?
     assert check(d)?.is_empty()
-    assert d.notes == ["1 row without a value for v left a gap.", "1 missing value is estimated along a straight line, as the areas are stacked."]
+    assert d.notes == ["1 row without a value for v is left out.", "1 missing value is estimated along a straight line, as the areas are stacked."]
     let seen = audit.read(d.scene)
     let a = seen.areas[0].parts.clone()
     let b = seen.areas[1].parts.clone()

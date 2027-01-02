@@ -86,6 +86,27 @@ fn Sum.value(s: Sum) -> f64 {
 /// What is not in the limbs.
 priv fn Sum.whole_part(s: Sum) -> f64 { if s.limbs.is_empty() { s.whole } else { 0.0 } }
 
+/// The limbs of so many of this sum. Tidied first, as a limb of many rows times a count is too large for an integer.
+priv fn Sum.times(s: Sum, n: i64) -> Vec<i64> {
+    let all = Sum { limbs: if s.limbs.is_empty() { Vec.filled<i64>(LIMBS, 0) } else { s.limbs.clone() } }
+    all.put(s.whole_part())
+    let (d, below) = all.tidy()
+    for k in 0..d.len() { d[k] = d[k] * if below { -n } else { n } }
+    d
+}
+
+/// Compares the sum over `rows` with another over `others`, without dividing.
+fn Sum.against(s: Sum, rows: u64, other: Sum, others: u64) -> Ordering {
+    if rows == others && s.whole_part() == other.whole_part() && s.limbs == other.limbs { return .Equal }
+    let gap = Sum { limbs: s.times(others.to_i64()) }
+    let taken = other.times(-rows.to_i64())
+    for k in 0..taken.len() { gap.limbs[k] += taken[k] }
+    let (d, below) = gap.tidy()
+    if below { return .Less }
+    for limb in d { if limb != 0 { return .Greater } }
+    .Equal
+}
+
 /// Whether the sum is at least `other`.
 fn Sum.reaches(s: Sum, other: Sum) -> bool {
     let gap = Sum { limbs: Vec.filled<i64>(LIMBS, 0) }

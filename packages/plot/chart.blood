@@ -26,7 +26,8 @@ pub fn check_limits(t: data.Table, marks: str, most: u64) fails { spec.Error } {
 
 /// The description for readers who cannot see the chart.
 pub fn describe(mut p: Plot, name: str, t: data.Table, low: f64, high: f64) {
-    if t.values.is_empty() { p.scene.descr = .Some("$name with no values."); return }
+    let any = for v in t.values { if t.categories is .Names(_) || v.category < t.categories.placed() { break true } } else { false }
+    if !any { p.scene.descr = .Some("$name with no values."); return }
     let (a, b) = ("", "")
     std.text.push_f64_trimmed(mut a, low, 6)
     std.text.push_f64_trimmed(mut b, high, 6)

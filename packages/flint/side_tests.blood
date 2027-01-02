@@ -449,7 +449,7 @@ test "sideways types: a broken bullet chart is caught, and what is not one is re
     let rows = "{\"n\":\"a\",\"v\":80,\"g\":100},{\"n\":\"b\",\"v\":30,\"g\":25},{\"n\":\"c\",\"v\":50,\"g\":null},{\"n\":\"d\",\"v\":0,\"g\":0}"
     let d = drawn(side_spec("Bullet Chart", way, rows))?
     assert texts(d, "legend-label") == ["Meets plan", "Below plan", "No plan"]
-    assert d.notes == ["1 row without a value for g left a gap.", "1 bar is too short to be seen beside its goal."]
+    assert d.notes == ["1 row without a value for g adds nothing to a goal.", "1 bar is too short to be seen beside its goal."]
     all_caught(d, [
         ("goal", 0, .Shift(1.0, 0.0), .Goals), ("goal", 1, .Shift(0.0, 9.0), .Goals), ("goal", 2, .Drop, .Goals), ("zone", 4, .Shift(1.0, 0.0), .Goals), ("zone", 5, .Drop, .Goals), ("zone", 1, .Shift(0.0, 3.0), .Goals),
         ("bar", 0, .Shift(1.0, 0.0), .Bars), ("bar", 0, .Paint(0), .Colour), ("legend-label", 0, .Say("Below plan"), .Names), ("x-label", 0, .Say("3"), .Axis),
@@ -658,7 +658,7 @@ test "sideways types: equal goals of one category count once, and others are add
     let same = drawn(side_spec("Bullet Chart", TARGETS, "{\"n\":\"A\",\"a\":4,\"b\":12},{\"n\":\"A\",\"a\":3,\"b\":12}"))?
     assert check(same)?.is_empty() && same.notes == ["1 of the bars adds up several rows with the same category."]
     let other = drawn(side_spec("Bullet Chart", TARGETS, "{\"n\":\"A\",\"a\":4,\"b\":12},{\"n\":\"A\",\"a\":null,\"b\":14}"))?
-    assert check(other)?.is_empty() && other.notes == ["1 row without a value for a left a gap.", "1 goal is the sum of different goals in the same category."]
+    assert check(other)?.is_empty() && other.notes == ["1 row without a value for a adds nothing to a bar.", "1 goal is the sum of different goals in the same category."]
     let (x, y) = (audit.read(same.scene).goals[0].at, audit.read(other.scene).goals[0].at)
     assert x.x > bars(same)[0].right() && y.x > bars(other)[0].right()
     assert caught(other, other.scene, [], .Goals)? && caught(same, same.scene, ["1 goal is the sum of different goals in the same category."], .Goals)?

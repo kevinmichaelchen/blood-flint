@@ -257,7 +257,7 @@ test "curves: a note that is missing, wrong or not needed is caught" {
     }
     for form in CURVES {
         let d = drawn_from(usual(form, 1.0, 400.0))?
-        for n in ["1 row had the low above the high, so the two were swapped.", "1 row without a value for y left a gap.", "Ranks are worked out from the values, with the largest first.", "1 line lies under another all the way, and cannot be seen.", "1 area is zero or too thin to see.", "1 of the values has no place on the x axis, so it is left out.", "Densities are Gaussian estimates with a bandwidth of 999 by Silverman's rule. Each has an area of 1."] {
+        for n in ["1 row had the low above the high, so the two were swapped.", "1 row without a value for y is left out.", "Ranks are worked out from the values, with the largest first.", "1 line lies under another all the way, and cannot be seen.", "1 area is zero or too thin to see.", "1 of the values has no place on the x axis, so it is left out.", "Densities are Gaussian estimates with a bandwidth of 999 by Silverman's rule. Each has an area of 1."] {
             // Some of these only mean something for lines or for areas, and the others never say them.
             if (n.contains("line lies") && form is .RangeArea | .Streamgraph) || (n.contains("area is") && form is .Ecdf | .Density | .Bump) || (n.contains("no place") && form is .Ecdf | .Density) || (n.contains("Densities") && form != .Density) { continue }
             let notes = d.notes.clone()
