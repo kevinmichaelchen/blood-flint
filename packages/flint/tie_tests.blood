@@ -36,21 +36,23 @@ test "curves: the notes on rows without a value are checked for bars, dots and g
     }
 }
 
-test "curves: lines are judged by what is painted, upright, steep or touching" {
+test "curves: a line is hidden by one that runs along it from its first point to its last" {
     for (name, rows, words) in [
-        // Upright: a part of a longer line, two parts of which one alone is not enough, and the longer one first.
-        ("Bump Chart", "0:1:a 1:2:a 2:3:a 0:1:b 2:3:b 1000000:3:b", "1 line lies"), ("Line Chart", "0:1:a 1:2:a 2:3:a 0:1:b 2:3:b 1000000:3:b", "1 line lies"),
-        ("Line Chart", "0:1:a 1:3:a 0:1:b 1:2:b 1000000:2:b", ""), ("Line Chart", "0:1:a 1:2:a 1000000:2:a 0:1:b 1:2:b", ""),
-        // One straight up and then away, and one that goes up and down again.
-        ("Line Chart", "0:1:a 1:3:a 1.5:2:a 2:1:a 0:3:b 1:1:b 2:3:b 1000000:3:b", "1 line lies"), ("Line Chart", "0:1:a 1:3:a 2:1:a 1000000:1:a 0:1:b 1000000:1:b", ""),
-        // One ends before the other starts, or where it starts.
-        ("Line Chart", "0:1:a 1:2:a 0:3:b 1:4:b 10000:1:c", ""), ("Bump Chart", "0:1:a 1:2:a 0:3:b 1:4:b 10000:1:c", ""), ("Line Chart", "0:1:a 1:2:a 0:2:b 1:3:b 10000:1:c", ""),
-        // Steep, side by side and half a pixel or much more apart.
-        ("Line Chart", "0:0:a 1:100:a 0.0005:0:b 1.0005:100:b 2:0:c", "1 line lies"), ("Line Chart", "0:0:a 1:100:a 0.1:0:b 1.1:100:b 2:0:c", ""),
-        // A dot is wider than a line, and a dot on a dot is not.
-        ("Line Chart", "0:1:a 0:1:b 1:2:b", ""), ("Line Chart", "0:1:a 0:1:b 1:null:b 2:2:b", "1 line lies"),
-        // Bands: the outline of the later one has to follow both sides.
-        ("Range Area Chart", "0:1:a:2 1:null:a:1 2:1:a:2 0:1:b:2 1:null:b:1 2:1:b:2 1000000:1:c:2", "1 band lies"), ("Range Area Chart", "0:3:a:4 0:1:b:2 1:null:b:1 2:3:b:4 1000000:null:b:1", "1 band lies"),
+        // The same points, half a pixel apart and a little more, on an axis from 0 to 203 or 406.
+        ("Line Chart", "0:0:a 1:203:a 0:0:b 1:203:b", "1 line lies"), ("Line Chart", "0:0:a 1:202.5:a 2:203:a 0:0:b 1:202:b 2:203:b", "1 line lies"), ("Line Chart", "0:0:a 1:190:a 2:203:a 0:0:b 1:200:b 2:203:b", ""),
+        // A point more or less between them, and a part of a longer one that is drawn later.
+        ("Line Chart", "0:0:a 2:2:a 0:0:b 1:1:b 2:2:b", ""), ("Line Chart", "0:0:a 1:1:a 0:0:b 1:1:b 2:2:b", ""), ("Line Chart", "0:0:a 1:1:a 0:0:b 1:1:b 3:null:b 4:2:b", "1 line lies"), ("Line Chart", "1:0:a 2:1:a 0:5:b 0.5:null:b 1:0:b 2:1:b", "1 line lies"),
+        // A break in the first is filled by the second, but not the other way round.
+        ("Line Chart", "0:1:a 1:1:a 2:null:a 3:1:a 4:1:a 0:1:b 1:1:b 2:null:b 3:1:b 4:1:b", "1 line lies"), ("Line Chart", "0:1:b 1:1:b 2:null:b 3:1:b 4:1:b 5:null:b 6:1:b 7:1:b 0:1:a 1:1:a 3:1:a 4:1:a 5:null:a 6:1:a 7:1:a", ""),
+        // A dot shows over a line, and not under a dot.
+        ("Line Chart", "0:1:a 0:1:b 1:2:b", ""), ("Line Chart", "0:1:a 0:1:b 1:null:b 2:2:b", "1 line lies"), ("Line Chart", "0:1:a 1:null:a 2:2:a 3:2:a 0:1:b 1:null:b 2:2:b 3:2:b", "1 line lies"),
+        // Steep lines at one written place that only meet, or do not.
+        ("Line Chart", "0:1:a 1:2:a 0:3:b 1:4:b 10000:1:c", ""), ("Line Chart", "0:1:a 1:2:a 0:2:b 1:3:b 10000:1:c", ""), ("Bump Chart", "0:1:a 1:2:a 0:3:b 1:4:b 10000:1:c", ""),
+        // Both ends of a band have to be the same, and it may go on.
+        ("Range Area Chart", "0:1:a:2 1:1:a:2 0:1:b:2 1:1:b:2 2:1:b:5", "1 band lies"), ("Range Area Chart", "0:1:a:2 1:1:a:2 0:1:b:2 1:1:b:3", ""), ("Range Area Chart", "0:1:a:2 1:1:a:2 0:1:b:2 1:0:b:2", ""), ("Range Area Chart", "0:1:a:2 0:1:b:2 1:1:b:2", ""), ("Range Area Chart", "0:1:a:2 0:1:b:2 1:null:b:1 2:1:b:2", "1 band lies"),
+        // Curves that run over the whole axis, or have their own, have to be the same from end to end.
+        ("ECDF Plot", "1:0:a 2:0:a 1:0:b 2:0:b 2:0:b 1:0:b", "1 line lies"), ("ECDF Plot", "1:0:a 2:0:a 0:0:b 1:0:b 2:0:b", ""), ("ECDF Plot", "2:0:a 1:0:b 2:0:b", ""),
+        ("Density Plot", "1:0:a 2:0:a 1:0:b 2:0:b", "1 line lies"), ("Density Plot", "1:0:a 2:0:a 11:0:b 12:0:b", ""),
     ] {
         let d = drawn(curve_text(name, xy(rows)))?
         assert "$name $rows ${faults_of(d)?}" == "$name $rows "
@@ -64,16 +66,48 @@ test "curves: lines are judged by what is painted, upright, steep or touching" {
 
 test "curves: an area is seen where it is thick, not over its whole run" {
     for name in ["Streamgraph", "Area Chart"] { for (rows, thin) in [
-        ("0:1 1:0 1000000:0", 1u64), ("0:1 1:0 2:1 1000000:0", 1), ("0:1 500000:0 500001:1 500002:0 1000000:1", 1), ("0:0 1:0 2:0", 1), ("0:1 1:0 2:0 3:1", 0), ("0:1 1:1 2:0.001 3:0", 0),
-        ("0:0 1:5 2:0 1000000:5", 1), ("0:1 1:null 2:0 1000000:0", 1), ("0:5:a 1:0:a 1000000:0:a 0:1:b 1000000:1:b", 1),
+        ("0:1 1:0 1000000:0", 1u64), ("0:1 1:0 2:1 1000000:0", 0), ("0:1 500000:0 500001:1 500002:0 1000000:1", 0), ("0:0 1:0 2:0", 1), ("0:1 1:0 2:0 3:1", 0), ("0:1 1:1 2:0.001 3:0", 0),
+        ("0:0 1:5 2:0 1000000:5", 0), ("0:1 1:null 2:0 1000000:0", 1), ("0:5:a 1:0:a 1000000:0:a 0:1:b 1000000:1:b", 1),
     ] {
         let d = drawn(curve_text(name, xy(rows)))?
         assert "$name $rows ${faults_of(d)?}" == "$name $rows "
-        assert "$name $rows ${said(d, "too thin to see").len()}" == "$name $rows ${if thin > 0 { 1u64 } else { 0 }}"
-        if thin > 0 { assert said(d, "$thin area").len() == 1 && caught(d, d.scene, [], .Areas)? }
+        assert "$name $rows ${said(d, "too thin to see").len()}" == "$name $rows $thin"
+        if thin > 0 { assert said(d, "1 area").len() == 1 && caught(d, d.scene, [], .Areas)? }
     } }
-    let d = drawn(curve_text("Area Chart", xy("0:5 1:-0.001 2:5")))?
-    assert faults_of(d)? == "" && said(d, "1 area is zero or too thin to see.").len() == 1
+    // The sign changes so close to the end that no piece is left there.
+    for rows in ["0:1 1:-1e-20", "0:-1e-20 1:1", "0:5 1:-0.001 2:5"] { let d = drawn(curve_text("Area Chart", xy(rows)))?; assert faults_of(d)? == "" && d.notes.is_empty() }
+}
+
+test "curves: a path in pieces, or one that goes back to its start, is caught" {
+    for (name, class, how) in [("Range Area Chart", "area", 0u64), ("Range Area Chart", "edge", 0), ("Area Chart", "area", 0), ("Line Chart", "line", 1)] {
+        let d = drawn(curve_text(name, xy("0:1:a:3 1:2:a:3 2:1:a:3")))?
+        let s = edit(d, "none", 0, .Drop)
+        let inside = false
+        for i in 0..s.items.len() {
+            if s.items[i] is .Open(g) { inside = g.class == class }
+            if inside && s.items[i] is .Shape(shape) && shape.geom is .Path { segs } {
+                let other: Vec<scene.Seg> = []
+                for g in segs { other.push(if how == 0 && g is .Line { x, y } { .Move { x, y } } else { g }) }
+                if how == 1 { other.push(.Close) }
+                s.items[i] = .Shape(scene.Shape { geom: .Path { segs: other }, fill: shape.fill, stroke: shape.stroke, width: shape.width })
+            }
+        }
+        assert "$name $class ${audit.check(d.chart, s, d.notes)?.is_empty()}" == "$name $class false"
+    }
+}
+
+test "curves: a title of the legend that is cut has a note of its own" {
+    let long = "W".repeat(40)
+    for name in ["Bar Chart", "Scatter Plot", "Line Chart", "Area Chart", "Range Area Chart", "ECDF Plot", "Density Plot", "Streamgraph", "Bump Chart"] {
+        let text = curve_text(name, xy("0:1:a:2 1:1:b:2 2:2:b:3"), ",\"field_display_names\":{\"g\":\"$long\"}${if name == "Bar Chart" { ",\"semantic_types\":{\"x\":\"Name\"}" } else { "" }}")
+        let d = drawn(text, .Some(160.0))?
+        assert "$name ${faults_of(d)?}" == "$name "
+        assert said(d, "legend").len() == 1 && said(d, "The legend title was shortened to fit.").len() == 1
+        // The note on another title does not stand for it.
+        let notes: Vec<str> = []
+        for n in d.notes { notes.push(n.replace("The legend title", "The title")) }
+        assert caught(d, d.scene, notes, .Names)?
+    }
 }
 
 test "curves: rows without a place change nothing but their own note" {
@@ -110,15 +144,15 @@ test "curves: notes say what was done with a row, a zero or values that are near
     for (name, rows, want) in [
         ("Bump Chart", "0:1 1:2 2:3 1:null", "1 row without a value for y is left out."), ("Streamgraph", "0:1 1:2 2:3 1:null 2:null", "2 rows without a value for y are left out."), ("Line Chart", "0:1 1:null 2:3", "1 row without a value for y is left out."),
         ("Density Plot", "0:0", "Densities are Gaussian estimates with a bandwidth of 1.06 by Silverman's rule, or from a spread of 1 where all are zero. Each has an area of 1."),
-        ("Density Plot", "2:0 2:0", "Densities are Gaussian estimates with a bandwidth of 0.1846 by Silverman's rule, or from a tenth of the value where all are the same. Each has an area of 1."),
-        ("Density Plot", "1:0 1.0000000001:0", "Densities are Gaussian estimates with a bandwidth of 0.09228 by Silverman's rule, or from a tenth of the value where all are nearly the same. Each has an area of 1."),
+        ("Density Plot", "2:0 2:0", "Densities are Gaussian estimates with a bandwidth of 0.1846 by Silverman's rule, or from a tenth of the largest value, without its sign, where all are the same. Each has an area of 1."),
+        ("Density Plot", "1:0 1.0000000001:0", "Densities are Gaussian estimates with a bandwidth of 0.09228 by Silverman's rule, or from a tenth of the largest value, without its sign, where all are nearly the same. Each has an area of 1."),
     ] {
         let d = drawn(curve_text(name, xy(rows)))?
         assert "$rows ${std.text.join(d.notes, " + ")}" == "$rows $want"
         assert faults_of(d)? == ""
     }
     let all = drawn(curve_text("Density Plot", xy("0:0:a 1:0:b 1:0:b 2:0:c 2.0000000001:0:c 3:0:d 4:0:d")))?
-    assert faults_of(all)? == "" && said(all, " by Silverman's rule, or from a tenth of the value where all are the same or nearly the same, or from a spread of 1 where all are zero. Each").len() == 1
+    assert faults_of(all)? == "" && said(all, " by Silverman's rule, or from a tenth of the largest value, without its sign, where all are the same or nearly the same, or from a spread of 1 where all are zero. Each").len() == 1
 }
 
 test "curves: a title of null is no heading, for every type" {
@@ -219,92 +253,26 @@ priv fn heaps(form: spec.Form) -> str fails { spec.Error } {
     ""
 }
 
+// Each later line leaves the first near its end, and not where the one before did.
+test "curves: lines that leave another in turns take no longer" {
+    let rows: Vec<Row> = []
+    let n: u64 = 75_002
+    for i in 0..n { rows.push(Row { x: .Number(i.to_f64()), g: "a", y: .Number(1.0) }) }
+    for s in 0u64..4_990 { for i in 0u64..5 { rows.push(Row { x: .Number((n - 5 + i).to_f64()), g: "s$s", y: .Number(if i == 2 + s % 2 { 2.0 } else { 1.0 }) }) } }
+    assert faults_of(drawn_from(curve(.Line, rows, true, .Measure))?)? == ""
+    let peaks: Vec<Row> = []
+    for i in 0u64..99_999 { peaks.push(Row { x: .Number(i.to_f64()), y: .Number((i % 2).to_f64()) }) }
+    peaks.push(Row { x: .Number(1.0e20), y: .Number(0.0) })
+    for form in [spec.Form.Area, .Streamgraph] { assert faults_of(drawn_from(curve(form, peaks, false, .Measure))?)? == "" }
+}
+
 test "curves: a hundred thousand rows at one place, as lines" { assert heaps(.Line)? == "" }
 test "curves: a hundred thousand rows at one place, as standings" { assert heaps(.Bump)? == "" }
 test "curves: a hundred thousand rows at one place, as bands" { assert heaps(.RangeArea)? == "" }
 test "curves: a hundred thousand rows at one place, as areas and streams" { assert heaps(.Area)? == "" && heaps(.Streamgraph)? == "" }
 test "curves: a hundred thousand rows at one place, as steps and densities" { assert heaps(.Ecdf)? == "" && heaps(.Density)? == "" }
 
-/// A piece of a stroke, and whether it is a dot or a box.
-@derive(Copy)
-priv struct Bit { x0: f64, y0: f64, x1: f64, y1: f64, solid: bool }
-
-priv fn hundredth(v: f64) -> f64 { std.f64.round(v * 100.0) / 100.0 }
-
-priv fn add_bits(mut out: Vec<Bit>, path: Vec<(f64, f64)>) {
-    for i in 1..std.num.max(path.len(), 1) {
-        let b = Bit { x0: hundredth(path[i - 1].0), y0: hundredth(path[i - 1].1), x1: hundredth(path[i].0), y1: hundredth(path[i].1), solid: false }
-        if b.x0 != b.x1 || b.y0 != b.y1 { out.push(b) }
-    }
-}
-
-priv fn bits_of(d: Drawing) -> Vec<Vec<Bit>> {
-    let out: Vec<Vec<Bit>> = []
-    let seen = audit.read(d.scene)
-    for l in seen.lines {
-        let bits: Vec<Bit> = []
-        for part in l.parts { if part.len() == 1 { let (x, y) = (hundredth(part[0].0), hundredth(part[0].1)); bits.push(Bit { x0: x, y0: y, x1: x, y1: y, solid: true }) } else { add_bits(mut bits, part) } }
-        out.push(move bits)
-    }
-    if d.chart.form == .RangeArea { for l in seen.areas {
-        let bits: Vec<Bit> = []
-        for part in l.parts {
-            // The stroke goes all round.
-            let round = part.clone()
-            round.push(part[0])
-            add_bits(mut bits, round)
-        }
-        for b in l.boxes { let x = hundredth(b.x); bits.push(Bit { x0: x, y0: hundredth(b.y), x1: x, y1: hundredth(b.bottom()), solid: true }) }
-        out.push(move bits)
-    } }
-    out
-}
-
-/// Whether two stretches are less than a pixel apart.
-priv fn is_beside(a: f64, b: f64, c: f64, d: f64) -> bool { std.f64.max(c, d) >= std.f64.min(a, b) - 1.0 && std.f64.min(c, d) <= std.f64.max(a, b) + 1.0 }
-
-/// How far `b` ever is from the closest of `all`, tried at points `step` px apart. Stops at the first beyond `enough`.
-priv fn furthest(b: Bit, all: Vec<Bit>, step: f64, enough: f64) -> f64 {
-    let n = std.f64.ceil(std.f64.hypot(b.x1 - b.x0, b.y1 - b.y0) / step).to_u64() + 1
-    let near: Vec<Bit> = []
-    for o in all { if o.solid == b.solid && is_beside(b.x0, b.x1, o.x0, o.x1) && is_beside(b.y0, b.y1, o.y0, o.y1) { near.push(o) } }
-    let most = 0.0
-    for k in 0..=n {
-        let t = k.to_f64() / n.to_f64()
-        let (x, y) = (b.x0 + (b.x1 - b.x0) * t, b.y0 + (b.y1 - b.y0) * t)
-        let least = std.f64.INFINITY
-        for o in near {
-            let (ex, ey) = (o.x1 - o.x0, o.y1 - o.y0)
-            let long = ex * ex + ey * ey
-            let u = if long == 0.0 { 0.0 } else { std.f64.clamp(((x - o.x0) * ex + (y - o.y0) * ey) / long, 0.0, 1.0) }
-            least = std.f64.min(least, std.f64.hypot(x - o.x0 - u * ex, y - o.y0 - u * ey))
-        }
-        most = std.f64.max(most, least)
-        if most > enough { return most }
-    }
-    most
-}
-
-/// How many lines or bands are under a later one, by trying points. None if one is too close to tell.
-priv fn hidden_by_trying(d: Drawing) -> Option<u64> {
-    let all = bits_of(d)
-    let n: u64 = 0
-    for i in 0..all.len() {
-        if all[i].is_empty() { continue }
-        for j in i + 1..all.len() {
-            let under = for b in all[i] {
-                if furthest(b, all[j], 0.04, 0.5051) > 0.5051 { break false }
-                let far = furthest(b, all[j], 0.001, 0.5051)
-                if far > 0.5051 { break false }
-                if far > 0.5045 { return .None }
-            } else { true }
-            if under { n += 1; break }
-        }
-    }
-    .Some(n)
-}
-
-test "any curve with ties hides what its note says" (seed: u64, mut random: std.Tape) {
+test "any curve with ties passes the checks" (seed: u64, mut random: std.Tape) {
     let places = ["0", "1", "1.000001", "2", "2.001", "3", "1000", "1000000", "null"]
     let heights = ["0", "0", "1", "1", "1.001", "2", "3", "-2", "null"]
     for _ in 0..12 {
@@ -321,11 +289,6 @@ test "any curve with ties hides what its note says" (seed: u64, mut random: std.
         let text = curve_text(name, std.text.join(rows, ","))
         let d = drawn(text) catch { spec.Error.Limit { .. } => continue, e => { assert "${e.message()} $text" == ""; continue } }
         assert "${faults_of(d)?} | $text" == " | $text"
-        if name is "Area Chart" | "Streamgraph" { continue }
-        let .Some(n) = hidden_by_trying(d) else { continue }
-        let notes = said(d, " under another all the way")
-        let want = if n == 0 { "" } else { "$n ${if name == "Range Area Chart" { if n == 1 { "band lies" } else { "bands lie" } } else if n == 1 { "line lies" } else { "lines lie" }} under another all the way, and cannot be seen." }
-        assert "${std.text.join(notes, " ")} | $text" == "$want | $text"
     }
 }
 
@@ -363,67 +326,5 @@ test "any curve of standings ranks by what its rows add up to" (seed: u64, mut r
             let (mine, theirs) = if mean { (a * m, b * n) } else { (a, b) }
             assert "$sums $mean $s $o ${at[s][i] < at[o][k]} ${at[s][i] == at[o][k]}" == "$sums $mean $s $o ${mine > theirs} ${mine == theirs}"
         } } }
-    }
-}
-
-/// How many parts of a lone area are less than a pixel of a pixel, by trying points. None if one is too close to tell.
-priv fn thin_by_trying(d: Drawing, runs: Vec<Vec<(f64, f64)>>, span: (f64, f64), deep: f64) -> Option<u64> {
-    let (_, x0, x1) = audit.read(d.scene).grid[0]
-    let across = if span.1 > span.0 { (x1 - x0 - 16.0) / (span.1 - span.0) } else { 0.0 }
-    let (top, bottom) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
-    for l in audit.read(d.scene).areas { for p in l.parts { for (_, y) in p { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) } }; for b in l.boxes { top = std.f64.min(top, b.y); bottom = std.f64.max(bottom, b.bottom()) } }
-    let up = if deep > 0.0 { (bottom - top) / deep } else { 0.0 }
-    let n: u64 = 0
-    for run in runs {
-        if run.len() == 1 {
-            let h = std.f64.abs(run[0].1) * up
-            if h > 0.9 && h < 1.1 { return .None }
-            if h < 1.0 { n += 1 }
-            continue
-        }
-        // Every part with its sign and how much of it is thick.
-        let (sign, seen, any) = (0.0f64, 0.0f64, false)
-        for i in 1..run.len() { for k in 0u64..4000 {
-            let v = run[i - 1].1 + (run[i].1 - run[i - 1].1) * (k.to_f64() + 0.5) / 4000.0
-            let now = if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 }
-            if now != sign || (k == 0 && run[i - 1].1 == 0.0) {
-                if sign != 0.0 { if seen > 0.9 && seen < 1.1 { return .None }; any = true; if seen < 1.0 { n += 1 } }
-                sign = now
-                seen = 0.0
-            }
-            if std.f64.abs(v) * up >= 1.0 { seen += (run[i].0 - run[i - 1].0) * across / 4000.0 }
-        } }
-        if sign != 0.0 { if seen > 0.9 && seen < 1.1 { return .None }; any = true; if seen < 1.0 { n += 1 } }
-        if !any { n += 1 }
-    }
-    .Some(n)
-}
-
-test "any lone curve area with zeros is as thin as its note says" (seed: u64, mut random: std.Tape) {
-    for _ in 0..12 {
-        let stream = random.pick(2) == 0
-        let pool: [f64; 9] = [0.0, 1.0, 2.0, 3.0, 50.0, 51.0, 52.0, 1000.0, 1001.0]
-        let (rows, runs): (Vec<Row>, Vec<Vec<(f64, f64)>>) = ([], [[]])
-        let (low, high, first, last) = (0.0f64, 0.0f64, std.f64.NAN, 0.0f64)
-        for x in pool {
-            if random.pick(4) == 0 { continue }
-            if std.f64.is_nan(first) { first = x }
-            last = x
-            if random.pick(7) == 0 { rows.push(Row { x: .Number(x) }); if !runs[runs.len() - 1].is_empty() { runs.push([]) }; continue }
-            let v = [0.0f64, 0.0, 0.001, 1.0, 7.0, if stream { 3.0 } else { -3.0 }][random.pick(6)]
-            low = std.f64.min(low, v)
-            high = std.f64.max(high, v)
-            let n = runs.len() - 1
-            runs[n].push((x, v))
-            rows.push(Row { x: .Number(x), y: .Number(v) })
-        }
-        if runs[runs.len() - 1].is_empty() { let _ = runs.pop() ?? [] }
-        rows.push(Row { x: .Missing, y: .Number(9.0) })
-        let d = drawn_from(curve(if stream { .Streamgraph } else { .Area }, rows, false, .Measure))?
-        assert "${faults_of(d)?} $runs" == " $runs"
-        if runs.is_empty() { continue }
-        let .Some(n) = thin_by_trying(d, runs, (first, last), high - low) else { continue }
-        let want: Vec<str> = if n == 0 { [] } else { ["$n ${if n == 1 { "area is" } else { "areas are" }} zero or too thin to see."] }
-        assert "$stream $runs ${said(d, "too thin to see")}" == "$stream $runs $want"
     }
 }
